@@ -255,7 +255,7 @@ test "opening a Chat loads messages and appends chat.read cursor without duplica
   let (opened, open_commands) = update_full(model, ChatOpened(detail))
   assert_eq(opened.selected_chat, "chat_a")
   assert_true(opened.chat_messages_loaded == false)
-  assert_eq(open_commands.length(), 5)
+  assert_eq(open_commands.length(), 6)
   match open_commands[0] {
     ChatMessages(chat_id, after, limit) => {
       assert_eq(chat_id, "chat_a")
@@ -289,6 +289,10 @@ test "opening a Chat loads messages and appends chat.read cursor without duplica
       assert_eq(worktree_id, "")
     }
     _ => fail("expected workspace.gitDiff for the Chat root")
+  }
+  match open_commands[5] {
+    BotAgentList(bot_id) => assert_eq(bot_id, "bot_a")
+    _ => fail("expected bot.agent.list for the Chat's Bot")
   }
   let first = p1_message(
     "msg_1",
@@ -413,6 +417,105 @@ test "composer sends to the selected Chat and stops its AgentSession" {
       assert_eq(session_id, "asn_chat_a")
     }
     _ => fail("expected chat.stop")
+  }
+}
+
+///|
+test "sending from an inactive chat starts the Agent and then sends the queued prompt" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let agent = p1_agent(
+    "agent_1",
+    "bot_a",
+    "Ada · coding",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ENDED,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let opened = update(model, ChatOpened(detail))
+  let model = update(opened, BotAgentsLoaded("bot_a", [agent]))
+  let drafted = update(model, AgentInputDraft("  ship it  "))
+  let (starting, start_commands) = update_full(drafted, ComposerSend)
+  assert_eq(starting.chat_session_state, @contracts.AGENT_SESSION_STATE_STARTING)
+  assert_eq(starting.chat_pending_prompt, "ship it")
+  assert_eq(start_commands.length(), 1)
+  match start_commands[0] {
+    ChatAgentSessionStart(chat_id, agent_id, workspace_id, _) => {
+      assert_eq(chat_id, "chat_a")
+      assert_eq(agent_id, "agent_1")
+      assert_eq(workspace_id, "ws_1")
+    }
+    _ => fail("expected chat.agent_session.start for the inactive Chat")
+  }
+  let session = match detail.active_agent_session {
+    Some(record) => record
+    None => fail("fixture has no AgentSession")
+  }
+  let active = { ..session, state: @contracts.AGENT_SESSION_STATE_ACTIVE }
+  let (replied, send_commands) = update_full(
+    starting,
+    ChatAgentSessionStarted(active),
+  )
+  assert_eq(replied.chat_pending_prompt, "")
+  assert_eq(replied.chat_session_state, @contracts.AGENT_SESSION_STATE_ACTIVE)
+  assert_eq(send_commands.length(), 5)
+  match send_commands[4] {
+    ChatSend(chat_id, text) => {
+      assert_eq(chat_id, "chat_a")
+      assert_eq(text, "ship it")
+    }
+    _ => fail("expected the queued chat.send after the session starts")
+  }
+}
+
+///|
+test "the composer Agent choice starts the session with the chosen Agent" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let first = p1_agent(
+    "agent_1",
+    "bot_a",
+    "Ada · coding",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let second = p1_agent(
+    "agent_2",
+    "bot_a",
+    "Ada · review",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ENDED,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let opened = update(model, ChatOpened(detail))
+  let model = update(opened, BotAgentsLoaded("bot_a", [first, second]))
+  let chosen = update(model, ComposerAgent("agent_2"))
+  assert_eq(chosen.chat_agent_choice, "agent_2")
+  let (_, start_commands) = update_full(chosen, ChatStartSession)
+  assert_eq(start_commands.length(), 1)
+  match start_commands[0] {
+    ChatAgentSessionStart(_, agent_id, _, _) => assert_eq(agent_id, "agent_2")
+    _ => fail("expected chat.agent_session.start with the chosen Agent")
   }
 }
 

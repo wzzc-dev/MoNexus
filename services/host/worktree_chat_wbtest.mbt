@@ -527,7 +527,7 @@ async test "chat.agent_session.start validates worktree existence, scope, readin
 }
 
 ///|
-async test "chat.agent_session.start runs in the selected worktree and refuses Agent switching" {
+async test "chat.agent_session.start runs in the selected worktree and switches Agent after the session ends" {
   let dir = @fs.tmpdir(prefix="monexus-wt-start-runtime-") catch {
     error => fail(error.to_string())
   }
@@ -648,6 +648,24 @@ async test "chat.agent_session.start runs in the selected worktree and refuses A
   assert_eq(session.workspace_root, worktree.path)
   assert_eq(session.worktree_id, worktree.id)
 
+  // A running session must be stopped before a different Agent can take over.
+  let active_switch_error = wt_host_error(
+    wt_start_session(
+      state,
+      "req-wt-switch-active",
+      chat.id,
+      second_agent.id,
+      workspace.id,
+      worktree.id,
+    ) catch {
+      error => fail(error.to_string())
+    },
+  )
+  assert_true(active_switch_error.message.contains("Conflict"))
+  assert_true(
+    active_switch_error.message.contains("Stop the active AgentSession"),
+  )
+
   @async.sleep(500)
   let send_text = wt_host_call(
     state,
@@ -728,27 +746,53 @@ async test "chat.agent_session.start runs in the selected worktree and refuses A
   }
   assert_eq(ended.state, @contracts.AGENT_SESSION_STATE_ENDED)
 
-  let switch_error = wt_host_error(
-    wt_start_session(
-      state,
-      "req-wt-switch",
-      chat.id,
-      second_agent.id,
-      workspace.id,
-      worktree.id,
-    ) catch {
-      error => fail(error.to_string())
-    },
-  )
-  assert_true(switch_error.message.contains("Conflict"))
-  assert_true(switch_error.message.contains("Agent switching is P1"))
-  assert_true(switch_error.message.contains("start a new Chat"))
+  // The previous session is terminal, so switching the Agent is allowed.
+  let switch_text = wt_start_session(
+    state,
+    "req-wt-switch",
+    chat.id,
+    second_agent.id,
+    workspace.id,
+    worktree.id,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let switched = match
+    @contracts.chat_agent_session_from_result(wt_host_result(switch_text)) {
+    Ok(value) => value
+    Err(message) => fail("chat.agent_session.start after end: " + message)
+  }
+  assert_eq(switched.agent_id, second_agent.id)
+  assert_eq(switched.state, @contracts.AGENT_SESSION_STATE_ACTIVE)
+  let end_switch_text = wt_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req-wt-end-switch",
+      @contracts.METHOD_CHAT_AGENT_SESSION_END,
+      @contracts.chat_agent_session_end_params(
+        "cid-wt-end-switch",
+        switched.id,
+        @contracts.AGENT_SESSION_END_REASON_TURN_END,
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let ended_switch = match
+    @contracts.chat_agent_session_from_result(wt_host_result(end_switch_text)) {
+    Ok(value) => value
+    Err(message) => fail("chat.agent_session.end after switch: " + message)
+  }
+  assert_eq(ended_switch.state, @contracts.AGENT_SESSION_STATE_ENDED)
 
   state.mutex.acquire()
   let sessions = state.store.list_chat_agent_sessions(chat.id)
   state.mutex.release()
   match sessions {
-    Ok(value) => assert_eq(value.length(), 1)
+    Ok(value) => {
+      assert_eq(value.length(), 2)
+      assert_eq(value[1].agent_id, second_agent.id)
+    }
     Err(message) => fail(message)
   }
   done.put(())

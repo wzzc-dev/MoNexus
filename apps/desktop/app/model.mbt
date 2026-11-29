@@ -736,6 +736,9 @@ pub struct Model {
   chat_get_chat : String
   chat_error : String
   chat_notice : String
+  /// Prompt held while an inactive Chat's Agent session starts; sent once the
+  /// session becomes active so Enter always produces a turn.
+  chat_pending_prompt : String
   chat_draft : ChatDraft
   bot_draft : BotDraft
   worktrees : Array[WorkspaceWorktrees]
@@ -752,6 +755,9 @@ pub struct Model {
   selected_bot : String
   selected_chat : String
   composer_bot_picker_open : Bool
+  /// Agent chosen for this Chat's next session; "" means the bound Agent.
+  chat_agent_choice : String
+  composer_agent_picker_open : Bool
   composing_new_chat : Bool
   bot_work_open : String
   bot_show_all : Bool
@@ -1014,7 +1020,7 @@ pub fn Model::new_with_preferences(
       }
     None => ()
   }
-  {
+  let model = {
     page,
     manage_tab,
     bot_tab: BotHome,
@@ -1049,6 +1055,7 @@ pub fn Model::new_with_preferences(
     chat_get_chat: "",
     chat_error: "",
     chat_notice: "",
+    chat_pending_prompt: "",
     chat_draft: ChatDraft::new(),
     bot_draft: BotDraft::new(),
     worktrees: [],
@@ -1064,6 +1071,8 @@ pub fn Model::new_with_preferences(
     selected_bot: "",
     selected_chat: "",
     composer_bot_picker_open: false,
+    chat_agent_choice: "",
+    composer_agent_picker_open: false,
     composing_new_chat: false,
     bot_work_open: "",
     bot_show_all: false,
@@ -1090,6 +1099,10 @@ pub fn Model::new_with_preferences(
     scroll_epoch: 0,
     clipboard_note: "",
   }
+  match @env.get_env_var("MONEXUS_SCENE_CHAT") {
+    Some(value) if value.to_lower() == "demo" => scene_chat_model(model)
+    _ => model
+  }
 }
 
 ///|
@@ -1108,6 +1121,107 @@ fn scene_bot(
     home~,
     create_policy=policy,
   )
+}
+
+///|
+/// Deterministic Agent rows for `MONEXUS_SCENE_CHAT=demo` screenshots.
+fn scene_agent(
+  id : String,
+  bot_id : String,
+  name : String,
+) -> @contracts.AgentRecord {
+  let binding = @contracts.RuntimeBinding::new(
+    software_id="claude-code",
+    adapter_id="acp",
+    launch_kind=@contracts.RUNTIME_LAUNCH_ACP,
+    command="",
+    args=[],
+    model_profile="",
+    hash="sha256:scene",
+  )
+  @contracts.AgentRecord::new(
+    id~,
+    org_id=@contracts.ORG_LOCAL,
+    bot_id~,
+    name~,
+    runtime_binding=binding,
+    created_at="2026-01-01T00:00:00Z",
+    state=@contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+}
+
+///|
+/// A live Chat for `MONEXUS_SCENE_CHAT=demo`: an active Agent session, two
+/// switchable Agents and a short transcript, so the composer's Agent control
+/// and reply surface can be checked on a screenshot without a host.
+fn scene_chat_model(model : Model) -> Model {
+  let bot = if model.bots.is_empty() {
+    scene_bot(
+      "bot_scene_chat",
+      "Research",
+      @contracts.BOT_CREATE_POLICY_ASK,
+      "",
+    )
+  } else {
+    model.bots[0]
+  }
+  let first = scene_agent("agn_scene_first", bot.id, "Research · planner")
+  let second = scene_agent("agn_scene_second", bot.id, "Research · reviewer")
+  let workspace = scene_terminal_workspace()
+  let chat = @contracts.ChatRecord::new(
+    id="cht_scene_chat",
+    org_id=@contracts.ORG_LOCAL,
+    title="Ship the 0.1.0 desktop build",
+    created_at="2026-01-01T00:00:00Z",
+    project_id="",
+  )
+  let session = @contracts.AgentSession::new(
+    id="asn_scene_chat",
+    chat_id=chat.id,
+    agent_id=first.id,
+    permission_snapshot_hash="sha256:scene",
+    started_at="2026-01-01T00:00:00Z",
+    workspace_id=workspace.id,
+    state=@contracts.AGENT_SESSION_STATE_ACTIVE,
+    worktree_id="",
+  )
+  let detail = @contracts.ChatDetail::new(
+    chat={ ..chat, updated_at: "2026-01-02T00:00:00Z" },
+    participants=[
+      @contracts.ChatParticipant::new(
+        chat_id=chat.id,
+        bot_id=bot.id,
+        added_at="2026-01-01T00:00:00Z",
+      ),
+    ],
+    active_agent_session=Some(session),
+    agent=Some(first),
+  )
+  let user = @contracts.ChatMessage::new(
+    id="msg_scene_user",
+    chat_id=chat.id,
+    role=@contracts.CHAT_MESSAGE_ROLE_USER,
+    body_ref="",
+    body="Ship the release notes and verify the desktop build.",
+    digest="",
+    created_at="2026-01-02T00:00:00Z",
+  )
+  let assistant = @contracts.ChatMessage::new(
+    id="msg_scene_assistant",
+    chat_id=chat.id,
+    role=@contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    body_ref="",
+    body="Release notes are drafted and the desktop build is green. I am checking the remaining UI defects now.",
+    digest="",
+    created_at="2026-01-02T00:01:00Z",
+  )
+  let model = update(model, ProjectWorkspaces([workspace]))
+  let model = update(model, BotsLoaded([bot]))
+  let model = update(model, BotAgentsLoaded(bot.id, [first, second]))
+  let model = update(model, ChatsLoaded([detail]))
+  let model = update(model, ChatOpened(detail))
+  let model = update(model, AgentWorkspaceSelect(workspace.id))
+  update(model, ChatMessagesLoaded(chat.id, [user, assistant], "", false))
 }
 
 ///|
@@ -1222,6 +1336,10 @@ pub(all) enum Msg {
   /// Select the Bot whose identity owns the next Chat from the composer.
   SelectComposerBot(String)
   ComposerBotPicker(Bool)
+  /// Choose the Agent for this Chat's next session. Switching mid-turn is
+  /// rejected by the host; once the session is terminal this starts a new one.
+  ComposerAgent(String)
+  ComposerAgentPicker(Bool)
   /// Open a known Chat. The current Agent session remains the fallback when no
   /// Chat projection has been loaded yet.
   SelectChat(String)
@@ -2153,6 +2271,19 @@ fn chat_agent_id_for(model : Model, chat_id : String) -> String {
         None => ""
       }
     None => ""
+  }
+}
+
+///|
+/// Agent the composer would start: an explicit choice wins over the Chat's
+/// bound Agent so the owner can switch after a session has ended.
+fn composer_agent_id(model : Model) -> String {
+  if model.chat_agent_choice != "" {
+    model.chat_agent_choice
+  } else if model.selected_chat == "" {
+    ""
+  } else {
+    chat_agent_id_for(model, model.selected_chat)
   }
 }
 
@@ -3162,11 +3293,57 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       )
     SelectComposerBot(bot_id) =>
       (
-        { ..model, selected_bot: bot_id, composer_bot_picker_open: false, },
-        none,
+        {
+          ..model,
+          selected_bot: bot_id,
+          composer_bot_picker_open: false,
+          // A new Bot owns a different Agent catalog; never start the old Bot's
+          // Agent on this Chat.
+          chat_agent_choice: if bot_id == model.selected_bot {
+            model.chat_agent_choice
+          } else {
+            ""
+          },
+        },
+        if bot_id == "" { none } else { [BotAgentList(bot_id)] },
       )
     ComposerBotPicker(open) =>
       ({ ..model, composer_bot_picker_open: open, }, none)
+    ComposerAgent(agent_id) => {
+      let bound = if model.selected_chat == "" {
+        ""
+      } else {
+        chat_agent_id_for(model, model.selected_chat)
+      }
+      let switching = bound != "" && bound != agent_id
+      let running = chat_session_active(model.chat_session_state)
+      (
+        {
+          ..model,
+          chat_agent_choice: agent_id,
+          composer_agent_picker_open: false,
+          chat_error: "",
+          chat_notice: if switching && running {
+            tr(
+              model.lang,
+              "Stop the current Agent session before switching to another Agent.",
+              "切换到其他智能体前请先停止当前会话。",
+            )
+          } else if switching {
+            tr(
+              model.lang,
+              "Agent chosen for the next session. Start it to run this Agent.",
+              "已为下一个会话选择智能体。启动会话即可运行。",
+            )
+          } else {
+            model.chat_notice
+          },
+        },
+        none,
+      )
+    }
+    ComposerAgentPicker(open) =>
+      ({ ..model, composer_agent_picker_open: open, }, none)
     SelectChat(chat_id) =>
       match chat_by_id(model.chats, chat_id) {
         Some(chat) => {
@@ -3239,6 +3416,9 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               chat_get_chat: chat.id,
               chat_error: "",
               chat_notice: "",
+              chat_pending_prompt: "",
+              chat_agent_choice: "",
+              composer_agent_picker_open: false,
               route_target: RouteChat(chat.id),
               route_note: "",
               hover_row: "",
@@ -3764,6 +3944,12 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           commands.push(ChatGitStatus(workspace_id, worktree_id))
           commands.push(ChatGitDiff(workspace_id, "", worktree_id))
         }
+        if chat.bot_id != "" {
+          // The composer's Agent control lists this Bot's Agents; load them
+          // with the Chat instead of relying on whichever Bot was selected
+          // last in the sidebar.
+          commands.push(BotAgentList(chat.bot_id))
+        }
         (
           {
             ..model,
@@ -3798,6 +3984,9 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_read_in_flight: session_id != "",
             chat_get_chat: "",
             chat_error: "",
+            chat_pending_prompt: "",
+            chat_agent_choice: "",
+            composer_agent_picker_open: false,
             route_target: RouteChat(chat.id),
             route_note: "",
             chat_draft: { ..model.chat_draft, busy: false, message: "", },
@@ -4034,6 +4223,9 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         session.workspace_id
       }
       let selected = model.selected_chat == session.chat_id
+      // A prompt queued by `ComposerSend` while the session was down is sent as
+      // soon as the Agent is live, so the first message always gets a reply.
+      let pending = if selected { model.chat_pending_prompt } else { "" }
       let commands : Array[MachineCommand] = []
       if selected {
         commands.push(ChatRead(session.chat_id, 0L))
@@ -4044,6 +4236,9 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           commands.push(ChatGitStatus(workspace_id, session.worktree_id))
           commands.push(ChatGitDiff(workspace_id, "", session.worktree_id))
         }
+      }
+      if pending != "" {
+        commands.push(ChatSend(session.chat_id, pending))
       }
       (
         {
@@ -4078,16 +4273,35 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_read_cursor: 0L,
           chat_live_text: "",
           chat_pending_decision: "",
+          chat_pending_prompt: if selected {
+            ""
+          } else {
+            model.chat_pending_prompt
+          },
+          chat_agent_choice: if selected {
+            ""
+          } else {
+            model.chat_agent_choice
+          },
+          composer_agent_picker_open: if selected {
+            false
+          } else {
+            model.composer_agent_picker_open
+          },
           chat_poll_in_flight: false,
           chat_messages_in_flight: false,
           chat_read_in_flight: selected,
           chat_get_chat: "",
           chat_error: "",
-          chat_notice: tr(
-            model.lang,
-            "Agent session started for this Chat",
-            "此对话的智能体会话已启动",
-          ),
+          chat_notice: if pending != "" {
+            tr(model.lang, "Sending to the Chat...", "正在发送到对话...")
+          } else {
+            tr(
+              model.lang,
+              "Agent session started for this Chat",
+              "此对话的智能体会话已启动",
+            )
+          },
         },
         commands,
       )
@@ -4145,7 +4359,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           none,
         )
       } else {
-        let agent_id = chat_agent_id_for(model, model.selected_chat)
+        let agent_id = composer_agent_id(model)
         if agent_id == "" {
           (
             {
@@ -4186,6 +4400,25 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         {
           ..model,
           chat_error: message,
+          chat_pending_prompt: if chat_id == model.selected_chat ||
+            chat_id == "" {
+            ""
+          } else {
+            model.chat_pending_prompt
+          },
+          // A failed start leaves the local state at "starting"; fall back to
+          // inactive so the next send retries instead of waiting forever.
+          chat_session_state: if chat_id == model.selected_chat ||
+            chat_id == "" {
+            if model.chat_session_state ==
+              @contracts.AGENT_SESSION_STATE_STARTING {
+              ""
+            } else {
+              model.chat_session_state
+            }
+          } else {
+            model.chat_session_state
+          },
           chat_draft: if message.has_prefix("chat.") {
             { ..model.chat_draft, busy: false, message, }
           } else {
@@ -6703,18 +6936,73 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         chat_by_id(model.chats, model.selected_chat) is Some(_) {
         if prompt == "" {
           (model, none)
-        } else if !chat_session_active(model.chat_session_state) {
+        } else if model.chat_session_state ==
+          @contracts.AGENT_SESSION_STATE_STARTING {
+          // A start is already in flight; keep the draft and the queued prompt
+          // so the reply arrives once the session is up.
           (
             {
               ..model,
-              chat_error: tr(
+              chat_notice: tr(
                 model.lang,
-                "The Agent session is not active. Start it before sending.",
-                "智能体会话未运行。请先启动会话再发送。",
+                "Starting the Agent session...",
+                "正在启动智能体会话...",
               ),
             },
             none,
           )
+        } else if !chat_session_active(model.chat_session_state) {
+          let agent_id = composer_agent_id(model)
+          if agent_id == "" {
+            (
+              {
+                ..model,
+                chat_error: tr(
+                  model.lang,
+                  "This Chat has no bound Agent yet. Create or select one in the Bot page.",
+                  "此对话尚未绑定 Agent。请在 Bot 页创建或选择。",
+                ),
+              },
+              none,
+            )
+          } else if model.chat_workspace_id == "" {
+            (
+              {
+                ..model,
+                chat_error: tr(
+                  model.lang,
+                  "Choose an open workspace before starting this Agent session.",
+                  "启动此智能体会话前请选择已打开的工作区。",
+                ),
+              },
+              none,
+            )
+          } else {
+            // Sending a message is the natural way to start a Chat: queue the
+            // prompt, start the session, and send it once the session is live.
+            (
+              {
+                ..model,
+                agent: { ..model.agent, input: "", state_text: "starting", },
+                chat_session_state: "starting",
+                chat_pending_prompt: prompt,
+                chat_error: "",
+                chat_notice: tr(
+                  model.lang,
+                  "Starting the Agent session, then sending your message...",
+                  "正在启动智能体会话，随后发送消息...",
+                ),
+              },
+              [
+                ChatAgentSessionStart(
+                  model.selected_chat,
+                  agent_id,
+                  model.chat_workspace_id,
+                  model.chat_worktree_id,
+                ),
+              ],
+            )
+          }
         } else {
           (
             {

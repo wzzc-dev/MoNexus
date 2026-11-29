@@ -1382,13 +1382,26 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       170.0,
     ),
     ui_select_field(
+      tr(model.lang, "Agent", "智能体"),
+      chat_agent_menu_items(model, fn(value) { ComposerAgent(value) }),
+      composer_agent_id(model),
+      model.composer_agent_picker_open,
+      fn(open) { ComposerAgentPicker(open) },
+      if model.bot_agents_loaded {
+        tr(model.lang, "Select an Agent", "选择智能体")
+      } else {
+        tr(model.lang, "Loading Agents...", "正在加载智能体...")
+      },
+      150.0,
+    ),
+    ui_select_field(
       tr(model.lang, "Project", "项目"),
       workspace_menu_items(model, fn(value) { AgentWorkspaceSelect(value) }),
       model.agent.workspace_id,
       model.agent.workspace_picker_open,
       fn(open) { AgentWorkspacePicker(open) },
       tr(model.lang, "Select a workspace", "选择工作区"),
-      210.0,
+      180.0,
     ),
   ]
   if workspace_name != "" {

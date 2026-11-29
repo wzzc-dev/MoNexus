@@ -1117,7 +1117,10 @@ async fn handle_chat_agent_session_start(
       return
     }
   }
-  match bots_latest_session_of(existing_sessions) {
+  // Switching the Agent is allowed once the previous session is terminal.
+  // A still-active session must be stopped first so two runtimes never write
+  // to the same Chat at once.
+  match bots_active_session_of(existing_sessions) {
     Some(previous) =>
       if previous.agent_id != agent_id {
         state.mutex.release()
@@ -1128,7 +1131,7 @@ async fn handle_chat_agent_session_start(
           client_request_id,
           @contracts.bots_error(
             @contracts.BOTS_ERR_CONFLICT,
-            "Agent switching is P1; start a new Chat to run " + agent_id,
+            "Stop the active AgentSession before switching Agents",
           ),
         )
         return
