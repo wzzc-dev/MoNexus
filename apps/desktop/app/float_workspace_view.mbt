@@ -1600,16 +1600,7 @@ fn float_workspace_overlay(model : Model) -> @moui.View[Msg] {
     corner_radius=10.0,
     border=Some(ui_edge(ui_border())),
     padding=0.0,
-  )
-  .shadow(
-    @core.ShadowStyle::new(
-      color=ui_shadow(),
-      offset=@core.Point::new(x=0.0, y=10.0),
-      blur_radius=22.0,
-      spread=0.0,
-    ),
-  )
-  .theme(app_theme())
+  ).theme(app_theme())
 }
 
 ///|
@@ -1621,9 +1612,26 @@ fn float_window_layer(
     return shell
   }
   let overlay = float_workspace_overlay(model)
+  // A transparent backdrop catches taps outside the island and dismisses it.
+  // It sits above the shell but below the island, so the island keeps its own
+  // drag, resize and click handling.
+  let backdrop = @views.container(
+    @views.empty(),
+    width=ui_window_width.val,
+    height=ui_window_height.val,
+    background=clear_color(),
+    padding=0.0,
+  ).on_tap(CloseFloatWorkspace)
   @views.stage(width=ui_window_width.val, height=ui_window_height.val, [
     @views.place(
       shell,
+      x=0.0,
+      y=0.0,
+      width=ui_window_width.val,
+      height=ui_window_height.val,
+    ),
+    @views.place(
+      backdrop,
       x=0.0,
       y=0.0,
       width=ui_window_width.val,

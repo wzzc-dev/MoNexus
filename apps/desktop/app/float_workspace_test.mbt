@@ -387,6 +387,17 @@ async test "a missing index falls back to safe note filenames without collision"
 }
 
 ///|
+test "clicking outside the floating island dismisses it" {
+  let (harness, cell) = float_test_captured_harness(float_test_base_model())
+  harness.tap_text("Workspace")
+  assert_true(cell.val.float.open)
+  assert_true(harness.has_text("Floating workspace"))
+  harness.tap_at(x=60.0, y=400.0)
+  assert_false(cell.val.float.open)
+  assert_false(harness.has_text("Floating workspace"))
+}
+
+///|
 test "the Browser menu row is disabled and creates no tab" {
   let base = float_test_base_model()
   let (harness, cell) = float_test_captured_harness(base)
