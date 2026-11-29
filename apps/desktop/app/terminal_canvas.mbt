@@ -9,6 +9,10 @@ priv struct TerminalPaintSpan {
   bg : @core.Color
   bold : Bool
   underline : Bool
+  /// Last cell appended to this span. A wide cell must stay in its own draw
+  /// run: its advance is not 2x the narrow one, so merging a following narrow
+  /// glyph into the same run would shift it off the cell grid.
+  last_cell_width : Int32
 }
 
 ///|
@@ -110,6 +114,26 @@ fn terminal_cell_selected(
 }
 
 ///|
+/// Columns covered by the cell under a cursor column (wide glyphs cover 2).
+fn terminal_cursor_cell_width(
+  row : @terminal.TermRow,
+  cursor_col : Int32,
+) -> Int32 {
+  let mut col : Int32 = 0
+  for cell in row.cells {
+    if cell.width == 0 {
+      continue
+    }
+    let end = col + cell.width
+    if cursor_col >= col && cursor_col < end {
+      return cell.width
+    }
+    col = end
+  }
+  1
+}
+
+///|
 /// Render one screen row into spans. Background fills are emitted first so
 /// text never needs an expensive per-cell clipping pass.
 fn terminal_paint_row(
@@ -149,7 +173,8 @@ fn terminal_paint_row(
         span.fg == fg &&
         span.bg == bg &&
         span.bold == bold &&
-        span.underline == underline
+        span.underline == underline &&
+        (cell.ch == "" || (span.last_cell_width == 1 && width == 1))
       None => false
     }
     if continues {
@@ -158,9 +183,18 @@ fn terminal_paint_row(
         ..spans[last],
         text: spans[last].text + cell.ch,
         width: spans[last].width + width,
+        last_cell_width: width,
       }
     } else {
-      spans.push({ text: cell.ch, width, fg, bg, bold, underline, })
+      spans.push({
+        text: cell.ch,
+        width,
+        fg,
+        bg,
+        bold,
+        underline,
+        last_cell_width: width,
+      })
     }
     col = col + width
   }
@@ -314,6 +348,9 @@ impl @core.ViewNode for TerminalCanvasNode with fn paint(self, context) {
   if context.focused && emulator.scroll_offset() == 0 && screen.cursor_visible() {
     let cursor_row = screen.cursor_row().clamp(min=0, max=rows - 1)
     let cursor_col = screen.cursor_col().clamp(min=0, max=cols - 1)
+    let cursor_line = screen.line_at(first_visible + cursor_row)
+    let cursor_cells = terminal_cursor_cell_width(cursor_line, cursor_col)
+    let cursor_width = self.cell_width * cursor_cells.to_double()
     let cursor_x = pad_x + cursor_col.to_double() * self.cell_width
     let cursor_y = pad_y + cursor_row.to_double() * self.cell_height
     @views.fill_rect(
@@ -321,15 +358,14 @@ impl @core.ViewNode for TerminalCanvasNode with fn paint(self, context) {
       @core.Rect::new(
         x=cursor_x,
         y=cursor_y,
-        width=self.cell_width,
+        width=cursor_width,
         height=self.cell_height,
       ),
       ui_accent().multiply_alpha(0.68),
     )
-    let cursor_line = screen.line_at(first_visible + cursor_row)
     if cursor_col < cursor_line.cells.length() {
       let cell = cursor_line.cells[cursor_col]
-      if cell.ch != "" {
+      if cell.ch != "" && cell.width > 0 {
         @views.draw_text(
           ctx,
           @core.TextRun::new(
@@ -337,7 +373,7 @@ impl @core.ViewNode for TerminalCanvasNode with fn paint(self, context) {
             frame=@core.Rect::new(
               x=cursor_x,
               y=cursor_y,
-              width=self.cell_width * cell.width.to_double().max(1.0),
+              width=cursor_width,
               height=self.cell_height,
             ),
             font=mono_font(11.5, 400),
