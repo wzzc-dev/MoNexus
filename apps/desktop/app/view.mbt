@@ -857,7 +857,7 @@ fn sidebar(model : Model) -> @moui.View[Msg] {
           spacing=9.0,
           align=@style.CrossAlign::Center,
         ).frame(width=196.0),
-        top=2.0,
+        top=14.0,
         right=12.0,
         bottom=12.0,
         left=12.0,
