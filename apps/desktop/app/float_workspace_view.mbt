@@ -1570,11 +1570,14 @@ fn float_workspace_overlay(model : Model) -> @moui.View[Msg] {
     ),
   )
   if model.float.menu_open {
+    // Anchor the menu to the "+" that opened it: right edge on the plus,
+    // dropping just below the header instead of into the tab strip.
+    let plus_right = width - 12.0 - 24.0 - 8.0
     placed.push(
       @views.place(
         float_menu(model),
-        x=(width - float_menu_width - 14.0).max(12.0),
-        y=body_y + 6.0,
+        x=(plus_right - float_menu_width).max(12.0),
+        y=float_header_height + 6.0,
         width=float_menu_width,
         height=float_menu_height,
       ),
