@@ -167,7 +167,10 @@ test "note titles and file names cannot escape the notes directory" {
   assert_true(float_note_file_name("n1/evil") is None)
   assert_true(float_note_file_name("n1\\evil") is None)
   assert_true(float_note_file_name("n1.md") is None)
-  assert_true(float_note_path_in("/cfg/notes", "note-n1.md") is Some("/cfg/notes/note-n1.md"))
+  assert_true(
+    float_note_path_in("/cfg/notes", "note-n1.md")
+    is Some("/cfg/notes/note-n1.md"),
+  )
   assert_true(float_note_path_in("/cfg/notes", "") is None)
   assert_true(float_note_path_in("/cfg/notes", "..") is None)
   assert_true(float_note_path_in("/cfg/notes", "../note.md") is None)
@@ -179,11 +182,7 @@ test "note titles and file names cannot escape the notes directory" {
   assert_true(float_note_title_problem("a/b") is Some(_))
   assert_true(float_note_title_problem("a\\b") is Some(_))
   assert_true(float_note_title_problem("line\nbreak") is Some(_))
-  assert_true(
-    float_note_title_problem(
-      "x".repeat(121),
-    ) is Some(_),
-  )
+  assert_true(float_note_title_problem("x".repeat(121)) is Some(_))
 }
 
 ///|
@@ -201,7 +200,8 @@ test "workspace index round-trips tabs and geometry" {
     height: 480.0,
     active_tab: "tab-agent",
   }
-  let restore = match decode_float_workspace(encode_float_workspace(workspace)) {
+  let restore = match
+    decode_float_workspace(encode_float_workspace(workspace)) {
     Some(value) => value
     None => fail("expected the written index to decode")
   }
@@ -260,12 +260,7 @@ test "drafts request local note writes and stale save results are ignored" {
   assert_eq(renamed_note.file_name, "note-n1.md")
   let saved = update(
     renamed,
-    FloatNoteStored(
-      renamed_note.id,
-      renamed_note.revision,
-      true,
-      "",
-    ),
+    FloatNoteStored(renamed_note.id, renamed_note.revision, true, ""),
   )
   match float_active_note(saved.float) {
     Some(value) => assert_true(value.state is FloatNoteSaved)
@@ -336,7 +331,8 @@ async test "notes round-trip with mode 0600 and restore after restart" {
     Some(value) => value
     None => fail("expected the second note")
   }
-  let path = match float_note_path_in(float_notes_dir_in(config), note.file_name) {
+  let path = match
+    float_note_path_in(float_notes_dir_in(config), note.file_name) {
     Some(value) => value
     None => fail("expected a safe note path")
   }
@@ -347,13 +343,13 @@ async test "notes round-trip with mode 0600 and restore after restart" {
     Some(value) => value
     None => fail("expected the default note")
   }
-  assert_true(
-    write_float_note_in(config, first.file_name, "") is Ok(_),
-  )
+  assert_true(write_float_note_in(config, first.file_name, "") is Ok(_))
   assert_true(@fs.exists(path))
   assert_eq(theme_test_mode(path), "600")
   assert_false(@fs.exists(path + ".tmp"))
-  assert_true(write_float_state_in(config, encode_float_workspace(workspace)) is Ok(_))
+  assert_true(
+    write_float_state_in(config, encode_float_workspace(workspace)) is Ok(_),
+  )
   assert_eq(theme_test_mode(float_state_path_in(config)), "600")
   let restore = read_float_restore_in(config)
   assert_true(restore.has_state)
@@ -378,7 +374,9 @@ async test "a missing index falls back to safe note filenames without collision"
   let dir = @fs.tmpdir(prefix="monexus-float-fallback-")
   defer @fs.rmdir(dir, recursive=true)
   let config = dir + "/monexus"
-  assert_true(write_float_note_in(config, "note-n2.md", "existing note") is Ok(_))
+  assert_true(
+    write_float_note_in(config, "note-n2.md", "existing note") is Ok(_),
+  )
   let restore = read_float_restore_in(config)
   assert_true(restore.has_state)
   assert_eq(restore.notes.length(), 1)
@@ -480,8 +478,8 @@ test "the overlay terminal reuses the focused PTY and stops polling when closed"
   let harness = float_test_harness(opened)
   assert_true(harness.has_text("shared PTY"))
   assert_true(harness.has_text("float-demo"))
-  assert_true(harness.has_text("Send"))
   assert_true(harness.has_text("Stop"))
+  assert_true(harness.has_text("Clear"))
   let closed = update(opened, CloseFloatWorkspace)
   assert_false(float_terminal_visible(closed))
   assert_false(closed.project.terminal_focus)
@@ -504,12 +502,12 @@ test "overlay panes keep their controls inside the fixed panel" {
   let terminal = update(base, ToggleFloatWorkspace)
   let terminal = update(terminal, FloatNewTerminal)
   let terminal_harness = float_test_harness(terminal)
-  let send = match terminal_harness.text_frame("Send") {
+  let stop = match terminal_harness.text_frame("Stop") {
     Some(frame) => frame
-    None => fail("expected the terminal send button")
+    None => fail("expected the terminal stop button")
   }
-  assert_true(send.origin.y + send.size.height <= 684.0)
-  assert_true(send.origin.x >= 248.0)
+  assert_true(stop.origin.y + stop.size.height <= 684.0)
+  assert_true(stop.origin.x >= 248.0)
 }
 
 ///|

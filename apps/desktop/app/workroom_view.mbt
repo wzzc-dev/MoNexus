@@ -256,9 +256,9 @@ fn workroom_header(
   let meta : Array[@moui.View[Msg]] = []
   if workspace_name != "" {
     meta.push(
-      @views.text(workspace_name, align=@core.TextAlign::TextStart).font(
-        ui_font(10.0, 400),
-      ).foreground(ui_dim()),
+      @views.text(workspace_name, align=@core.TextAlign::TextStart)
+      .font(ui_font(10.0, 400))
+      .foreground(ui_dim()),
     )
   }
   if updated != "" {
@@ -268,10 +268,9 @@ fn workroom_header(
     meta.push(ui_meta(updated + tr(model.lang, " updated", " 更新")))
   }
   let avatar = @views.container(
-    @views.text(
-      bot_initial(bot.name),
-      align=@core.TextAlign::TextCenter,
-    ).font(ui_font(7.5, 600)).foreground(ui_on_ink()),
+    @views.text(bot_initial(bot.name), align=@core.TextAlign::TextCenter)
+    .font(ui_font(7.5, 600))
+    .foreground(ui_on_ink()),
     width=16.0,
     height=16.0,
     background=ui_ink(),
@@ -279,51 +278,63 @@ fn workroom_header(
     padding=0.0,
   )
   let bot_chip = @views.container(
-    @views.padding_xy(
-      @views.row([
-        avatar,
-        @views.text(
-          ui_truncate(bot.name, 120.0, 10.0),
-          width=120.0,
-          align=@core.TextAlign::TextStart,
-          wrap=false,
-        ).font(
-          ui_font(10.0, 550),
-        ).foreground(ui_muted()),
-      ], spacing=5.0, align=@style.CrossAlign::Center),
-      horizontal=0.0,
-    ),
-    height=20.0,
-    background=clear_color(),
-    padding=0.0,
-  ).on_tap(OpenBotDetail(bot.id)).cursor(
-    @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
-  )
+      @views.padding_xy(
+        @views.row(
+          [
+            avatar,
+            @views.text(
+              ui_truncate(bot.name, 120.0, 10.0),
+              width=120.0,
+              align=@core.TextAlign::TextStart,
+              wrap=false,
+            )
+            .font(ui_font(10.0, 550))
+            .foreground(ui_muted()),
+          ],
+          spacing=5.0,
+          align=@style.CrossAlign::Center,
+        ),
+        horizontal=0.0,
+      ),
+      height=20.0,
+      background=clear_color(),
+      padding=0.0,
+    )
+    .on_tap(OpenBotDetail(bot.id))
+    .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
   @views.container(
     @views.padding_edges(
-      @views.column([
-        @views.text(
-          tr(model.lang, "Work thread", "工作线程"),
-          align=@core.TextAlign::TextStart,
-        ).font(ui_font(9.0, 650)).foreground(ui_dim()),
-        @views.row([
+      @views.column(
+        [
           @views.text(
-            ui_truncate(title, 430.0, 18.0),
+            tr(model.lang, "Work thread", "工作线程"),
             align=@core.TextAlign::TextStart,
-            wrap=false,
-          ).font(ui_font(18.0, 650)).foreground(ui_text_color()),
-          ui_tag(workroom_status(model)),
-          @views.spacer(weight=1.0),
-          bot_chip,
-        ], spacing=9.0, align=@style.CrossAlign::Center).frame(
-          width=workroom_inner_width(),
-        ),
-        @views.row(meta, spacing=6.0, align=@style.CrossAlign::Center).frame(
-          width=workroom_inner_width(),
-        ),
-      ], spacing=7.0, align=@style.CrossAlign::Start).frame(
-        width=workroom_inner_width(),
-      ),
+          )
+          .font(ui_font(9.0, 650))
+          .foreground(ui_dim()),
+          @views.row(
+            [
+              @views.text(
+                ui_truncate(title, 430.0, 18.0),
+                align=@core.TextAlign::TextStart,
+                wrap=false,
+              )
+              .font(ui_font(18.0, 650))
+              .foreground(ui_text_color()),
+              ui_tag(workroom_status(model)),
+              @views.spacer(weight=1.0),
+              bot_chip,
+            ],
+            spacing=9.0,
+            align=@style.CrossAlign::Center,
+          ).frame(width=workroom_inner_width()),
+          @views.row(meta, spacing=6.0, align=@style.CrossAlign::Center).frame(
+            width=workroom_inner_width(),
+          ),
+        ],
+        spacing=7.0,
+        align=@style.CrossAlign::Start,
+      ).frame(width=workroom_inner_width()),
       top=22.0,
       right=28.0,
       bottom=16.0,
@@ -342,31 +353,46 @@ fn workroom_user_entry(
   when : String,
 ) -> @moui.View[Msg] {
   let body = @views.text(
-    prompt,
-    width=workroom_message_width(),
-    align=@core.TextAlign::TextStart,
-    wrap=true,
-  ).font(ui_font(13.0, 400)).foreground(ui_text_color())
+      prompt,
+      width=workroom_message_width(),
+      align=@core.TextAlign::TextStart,
+      wrap=true,
+    )
+    .font(ui_font(13.0, 400))
+    .foreground(ui_text_color())
   let wash = @views.container(
     @views.padding_edges(
-      @views.column([
-        @views.row([
-          @views.text(tr(model.lang, "You", "你"), align=@core.TextAlign::TextStart).font(
-            ui_font(11.0, 620),
-          ).foreground(ui_text_color()),
-          @views.text(
-            tr(model.lang, "started the work", "发起工作"),
-            align=@core.TextAlign::TextStart,
-          ).font(ui_font(9.5, 400)).foreground(ui_dim()),
-          @views.spacer(weight=1.0),
-          if when == "" { ui_meta("") } else { ui_mono(when, 8.5) },
-        ], spacing=7.0, align=@style.CrossAlign::Center).frame(
-          width=workroom_message_width(),
-        ),
-        body,
-      ], spacing=7.0, align=@style.CrossAlign::Start).frame(
-        width=workroom_message_width(),
-      ),
+      @views.column(
+        [
+          @views.row(
+            [
+              @views.text(
+                tr(model.lang, "You", "你"),
+                align=@core.TextAlign::TextStart,
+              )
+              .font(ui_font(11.0, 620))
+              .foreground(ui_text_color()),
+              @views.text(
+                tr(model.lang, "started the work", "发起工作"),
+                align=@core.TextAlign::TextStart,
+              )
+              .font(ui_font(9.5, 400))
+              .foreground(ui_dim()),
+              @views.spacer(weight=1.0),
+              if when == "" {
+                ui_meta("")
+              } else {
+                ui_mono(when, 8.5)
+              },
+            ],
+            spacing=7.0,
+            align=@style.CrossAlign::Center,
+          ).frame(width=workroom_message_width()),
+          body,
+        ],
+        spacing=7.0,
+        align=@style.CrossAlign::Start,
+      ).frame(width=workroom_message_width()),
       top=10.0,
       right=12.0,
       bottom=10.0,
@@ -376,12 +402,19 @@ fn workroom_user_entry(
     corner_radius=0.0,
     padding=0.0,
   )
-  @views.row([
-    @views.container(@views.empty(), width=2.0, background=ui_ink(), padding=0.0),
-    wash,
-  ], spacing=0.0, align=@style.CrossAlign::Stretch).frame(
-    width=workroom_inner_width(),
-  )
+  @views.row(
+    [
+      @views.container(
+        @views.empty(),
+        width=2.0,
+        background=ui_ink(),
+        padding=0.0,
+      ),
+      wash,
+    ],
+    spacing=0.0,
+    align=@style.CrossAlign::Stretch,
+  ).frame(width=workroom_inner_width())
 }
 
 ///|
@@ -426,33 +459,47 @@ fn workroom_assistant_body_entry(
       width=workroom_inner_width(),
       align=@core.TextAlign::TextStart,
       wrap=true,
-    ).font(ui_font(12.0, 400)).foreground(ui_dim())
+    )
+    .font(ui_font(12.0, 400))
+    .foreground(ui_dim())
   } else {
     @views.text(
       body_text,
       width=workroom_inner_width(),
       align=@core.TextAlign::TextStart,
       wrap=true,
-    ).font(ui_font(13.0, 400)).foreground(ui_text_color())
+    )
+    .font(ui_font(13.0, 400))
+    .foreground(ui_text_color())
   }
-  @views.column([
-    @views.row([
-      @views.text(name, align=@core.TextAlign::TextStart).font(
-        ui_font(11.0, 620),
-      ).foreground(ui_text_color()),
-      @views.text(
-        tr(model.lang, "agent", "智能体"),
-        align=@core.TextAlign::TextStart,
-      ).font(ui_font(9.5, 400)).foreground(ui_dim()),
-      @views.spacer(weight=1.0),
-      if when == "" { ui_meta("") } else { ui_mono(when, 8.5) },
-    ], spacing=7.0, align=@style.CrossAlign::Center).frame(
-      width=workroom_inner_width(),
-    ),
-    body,
-  ], spacing=7.0, align=@style.CrossAlign::Start).frame(
-    width=workroom_inner_width(),
-  )
+  @views.column(
+    [
+      @views.row(
+        [
+          @views.text(name, align=@core.TextAlign::TextStart)
+          .font(ui_font(11.0, 620))
+          .foreground(ui_text_color()),
+          @views.text(
+            tr(model.lang, "agent", "智能体"),
+            align=@core.TextAlign::TextStart,
+          )
+          .font(ui_font(9.5, 400))
+          .foreground(ui_dim()),
+          @views.spacer(weight=1.0),
+          if when == "" {
+            ui_meta("")
+          } else {
+            ui_mono(when, 8.5)
+          },
+        ],
+        spacing=7.0,
+        align=@style.CrossAlign::Center,
+      ).frame(width=workroom_inner_width()),
+      body,
+    ],
+    spacing=7.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=workroom_inner_width())
 }
 
 ///|
@@ -507,34 +554,40 @@ fn workroom_chat_message_entry(
   if message.role == @contracts.CHAT_MESSAGE_ROLE_USER {
     workroom_user_entry(model, message.body, when)
   } else if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT {
-    workroom_assistant_body_entry(
-      model,
-      bot.name,
-      message.body,
-      when,
-      false,
-    )
+    workroom_assistant_body_entry(model, bot.name, message.body, when, false)
   } else {
-    @views.column([
-      @views.row([
+    @views.column(
+      [
+        @views.row(
+          [
+            @views.text(
+              tr(model.lang, "System", "系统"),
+              align=@core.TextAlign::TextStart,
+            )
+            .font(ui_font(9.5, 570))
+            .foreground(ui_dim()),
+            @views.spacer(weight=1.0),
+            if when == "" {
+              ui_meta("")
+            } else {
+              ui_mono(when, 8.5)
+            },
+          ],
+          spacing=7.0,
+          align=@style.CrossAlign::Center,
+        ).frame(width=workroom_inner_width()),
         @views.text(
-          tr(model.lang, "System", "系统"),
+          message.body,
+          width=workroom_inner_width(),
           align=@core.TextAlign::TextStart,
-        ).font(ui_font(9.5, 570)).foreground(ui_dim()),
-        @views.spacer(weight=1.0),
-        if when == "" { ui_meta("") } else { ui_mono(when, 8.5) },
-      ], spacing=7.0, align=@style.CrossAlign::Center).frame(
-        width=workroom_inner_width(),
-      ),
-      @views.text(
-        message.body,
-        width=workroom_inner_width(),
-        align=@core.TextAlign::TextStart,
-        wrap=true,
-      ).font(ui_font(10.0, 400)).foreground(ui_muted()),
-    ], spacing=5.0, align=@style.CrossAlign::Start).frame(
-      width=workroom_inner_width(),
-    )
+          wrap=true,
+        )
+        .font(ui_font(10.0, 400))
+        .foreground(ui_muted()),
+      ],
+      spacing=5.0,
+      align=@style.CrossAlign::Start,
+    ).frame(width=workroom_inner_width())
   }
 }
 
@@ -565,45 +618,68 @@ fn workroom_pending_item(model : Model) -> @moui.View[Msg]? {
   Some(
     @views.container(
       @views.padding_edges(
-        @views.row([
-          @views.container(@views.empty(), width=2.0, background=ui_warning(), padding=0.0),
-          @views.padding_edges(
-            @views.column([
-              @views.row([
-                @views.lucide_icon("alert-triangle", size=13.0, color=ui_warning()),
-                @views.text(
-                  tr(model.lang, "Needs confirmation", "待确认"),
-                  align=@core.TextAlign::TextStart,
-                ).font(ui_font(10.5, 620)).foreground(ui_warning()),
-                @views.spacer(weight=1.0),
-                ui_mono(tr(model.lang, "blocking", "阻塞项"), 8.5),
-              ], spacing=7.0, align=@style.CrossAlign::Center).frame(
-                width=workroom_pending_width(),
-              ),
-              @views.text(
-                chat_pending_label(model),
-                width=workroom_pending_width(),
-                align=@core.TextAlign::TextStart,
-                wrap=true,
-              ).font(ui_font(10.0, 400)).foreground(ui_muted()),
-              @views.row([
-                ui_ghost_small(
-                  tr(model.lang, "Open Inbox", "打开收件箱"),
-                  SelectPage(Inbox),
-                ),
-                @views.spacer(weight=1.0),
-              ], spacing=6.0, align=@style.CrossAlign::Center).frame(
-                width=workroom_pending_width(),
-              ),
-            ], spacing=7.0, align=@style.CrossAlign::Start).frame(
-              width=workroom_pending_width(),
+        @views.row(
+          [
+            @views.container(
+              @views.empty(),
+              width=2.0,
+              background=ui_warning(),
+              padding=0.0,
             ),
-            top=10.0,
-            right=11.0,
-            bottom=10.0,
-            left=11.0,
-          ),
-        ], spacing=0.0, align=@style.CrossAlign::Stretch),
+            @views.padding_edges(
+              @views.column(
+                [
+                  @views.row(
+                    [
+                      @views.lucide_icon(
+                        "alert-triangle",
+                        size=13.0,
+                        color=ui_warning(),
+                      ),
+                      @views.text(
+                        tr(model.lang, "Needs confirmation", "待确认"),
+                        align=@core.TextAlign::TextStart,
+                      )
+                      .font(ui_font(10.5, 620))
+                      .foreground(ui_warning()),
+                      @views.spacer(weight=1.0),
+                      ui_mono(tr(model.lang, "blocking", "阻塞项"), 8.5),
+                    ],
+                    spacing=7.0,
+                    align=@style.CrossAlign::Center,
+                  ).frame(width=workroom_pending_width()),
+                  @views.text(
+                    chat_pending_label(model),
+                    width=workroom_pending_width(),
+                    align=@core.TextAlign::TextStart,
+                    wrap=true,
+                  )
+                  .font(ui_font(10.0, 400))
+                  .foreground(ui_muted()),
+                  @views.row(
+                    [
+                      ui_ghost_small(
+                        tr(model.lang, "Open Inbox", "打开收件箱"),
+                        SelectPage(Inbox),
+                      ),
+                      @views.spacer(weight=1.0),
+                    ],
+                    spacing=6.0,
+                    align=@style.CrossAlign::Center,
+                  ).frame(width=workroom_pending_width()),
+                ],
+                spacing=7.0,
+                align=@style.CrossAlign::Start,
+              ).frame(width=workroom_pending_width()),
+              top=10.0,
+              right=11.0,
+              bottom=10.0,
+              left=11.0,
+            ),
+          ],
+          spacing=0.0,
+          align=@style.CrossAlign::Stretch,
+        ),
       ),
       width=workroom_inner_width(),
       background=ui_surface(),
@@ -621,16 +697,22 @@ fn workroom_activity_row(
   when : String,
 ) -> @moui.View[Msg] {
   @views.container(
-    @views.row([
-      @views.lucide_icon(icon, size=12.0, color=ui_dim()),
-      @views.text(label, align=@core.TextAlign::TextStart).font(
-        ui_font(9.5, 400),
-      ).foreground(ui_muted()),
-      @views.spacer(weight=1.0),
-      if when == "" { ui_meta("") } else { ui_mono(when, 8.5) },
-    ], spacing=7.0, align=@style.CrossAlign::Center).frame(
-      width=workroom_inner_width(),
-    ),
+    @views.row(
+      [
+        @views.lucide_icon(icon, size=12.0, color=ui_dim()),
+        @views.text(label, align=@core.TextAlign::TextStart)
+        .font(ui_font(9.5, 400))
+        .foreground(ui_muted()),
+        @views.spacer(weight=1.0),
+        if when == "" {
+          ui_meta("")
+        } else {
+          ui_mono(when, 8.5)
+        },
+      ],
+      spacing=7.0,
+      align=@style.CrossAlign::Center,
+    ).frame(width=workroom_inner_width()),
     height=27.0,
     background=clear_color(),
     padding=0.0,
@@ -638,10 +720,7 @@ fn workroom_activity_row(
 }
 
 ///|
-fn workroom_activity(
-  model : Model,
-  chat : ChatIdentity?,
-) -> @moui.View[Msg] {
+fn workroom_activity(model : Model, chat : ChatIdentity?) -> @moui.View[Msg] {
   let rows : Array[@moui.View[Msg]] = []
   match model.agent.session {
     Some(record) => {
@@ -697,16 +776,21 @@ fn workroom_activity(
   }
   let body : Array[@moui.View[Msg]] = [
     @views.container(
-      @views.row([
-        @views.lucide_icon("list", size=12.0, color=ui_dim()),
-        @views.text(tr(model.lang, "Activity", "活动"), align=@core.TextAlign::TextStart).font(
-          ui_font(9.5, 570),
-        ).foreground(ui_muted()),
-        @views.spacer(weight=1.0),
-        ui_mono(tr(model.lang, "this session", "当前会话"), 8.5),
-      ], spacing=7.0, align=@style.CrossAlign::Center).frame(
-        width=workroom_inner_width(),
-      ),
+      @views.row(
+        [
+          @views.lucide_icon("list", size=12.0, color=ui_dim()),
+          @views.text(
+            tr(model.lang, "Activity", "活动"),
+            align=@core.TextAlign::TextStart,
+          )
+          .font(ui_font(9.5, 570))
+          .foreground(ui_muted()),
+          @views.spacer(weight=1.0),
+          ui_mono(tr(model.lang, "this session", "当前会话"), 8.5),
+        ],
+        spacing=7.0,
+        align=@style.CrossAlign::Center,
+      ).frame(width=workroom_inner_width()),
       height=31.0,
       background=clear_color(),
       padding=0.0,
@@ -724,7 +808,9 @@ fn workroom_activity(
           width=workroom_inner_width(),
           align=@core.TextAlign::TextStart,
           wrap=true,
-        ).font(ui_font(9.5, 400)).foreground(ui_dim()),
+        )
+        .font(ui_font(9.5, 400))
+        .foreground(ui_dim()),
         top=5.0,
       ),
     )
@@ -738,20 +824,22 @@ fn workroom_activity(
       index = index + 1
     }
   }
-  @views.column([
-    ui_divider_soft(),
-    @views.padding_edges(
-      @views.column(body, spacing=0.0, align=@style.CrossAlign::Start).frame(
-        width=workroom_inner_width(),
+  @views.column(
+    [
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.column(body, spacing=0.0, align=@style.CrossAlign::Start).frame(
+          width=workroom_inner_width(),
+        ),
+        top=12.0,
+        right=0.0,
+        bottom=0.0,
+        left=0.0,
       ),
-      top=12.0,
-      right=0.0,
-      bottom=0.0,
-      left=0.0,
-    ),
-  ], spacing=0.0, align=@style.CrossAlign::Start).frame(
-    width=workroom_inner_width(),
-  )
+    ],
+    spacing=0.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=workroom_inner_width())
 }
 
 ///|
@@ -763,66 +851,77 @@ fn workroom_thread(
   let entries : Array[@moui.View[Msg]] = []
   let updated = workroom_updated(model, chat)
   entries.push(
-    @views.column([
-      ui_mono(
-        if updated == "" {
-          tr(model.lang, "conversation", "对话记录")
-        } else {
-          compact_time(updated)
-        },
-        8.5,
-      ),
-      ui_divider_soft(),
-    ], spacing=7.0, align=@style.CrossAlign::Start).frame(
-      width=workroom_inner_width(),
-    ),
+    @views.column(
+      [
+        ui_mono(
+          if updated == "" {
+            tr(model.lang, "conversation", "对话记录")
+          } else {
+            compact_time(updated)
+          },
+          8.5,
+        ),
+        ui_divider_soft(),
+      ],
+      spacing=7.0,
+      align=@style.CrossAlign::Start,
+    ).frame(width=workroom_inner_width()),
   )
   let has_chat = match chat {
     Some(record) => !record.is_fallback
     None => false
   }
   if has_chat {
-      if model.chat_messages.is_empty() {
-        entries.push(
-          @views.text(
-            if !model.chat_messages_loaded {
-              tr(model.lang, "Loading Chat messages...", "正在加载对话消息...")
-            } else {
-              tr(
-                model.lang,
-                "No messages yet. Send the first message below.",
-                "尚无消息。请在下方发送第一条消息。",
-              )
-            },
-            width=workroom_inner_width(),
-            align=@core.TextAlign::TextStart,
-            wrap=true,
-          ).font(ui_font(12.0, 400)).foreground(ui_dim()),
+    if model.chat_messages.is_empty() {
+      entries.push(
+        @views.text(
+          if !model.chat_messages_loaded {
+            tr(
+              model.lang,
+              "Loading Chat messages...",
+              "正在加载对话消息...",
+            )
+          } else {
+            tr(
+              model.lang,
+              "No messages yet. Send the first message below.",
+              "尚无消息。请在下方发送第一条消息。",
+            )
+          },
+          width=workroom_inner_width(),
+          align=@core.TextAlign::TextStart,
+          wrap=true,
         )
-      } else {
-        for message in model.chat_messages {
-          entries.push(workroom_chat_message_entry(model, message, bot))
-        }
+        .font(ui_font(12.0, 400))
+        .foreground(ui_dim()),
+      )
+    } else {
+      for message in model.chat_messages {
+        entries.push(workroom_chat_message_entry(model, message, bot))
       }
-      if model.chat_messages_in_flight && !model.chat_messages.is_empty() {
-        entries.push(ui_meta(tr(model.lang, "Loading more messages...", "正在加载更多消息...")))
-      }
-      let live = chat_live_tail(model)
-      if live != "" {
-        entries.push(
-          workroom_assistant_body_entry(
-            model,
-            bot.name,
-            live,
-            "",
-            false,
+    }
+    if model.chat_messages_in_flight && !model.chat_messages.is_empty() {
+      entries.push(
+        ui_meta(
+          tr(
+            model.lang,
+            "Loading more messages...",
+            "正在加载更多消息...",
           ),
-        )
-      }
-      if !chat_session_active(model.chat_session_state) {
-        let interrupted = chat_has_restart_boundary(model.chat_messages)
-        entries.push(
-          @views.column([
+        ),
+      )
+    }
+    let live = chat_live_tail(model)
+    if live != "" {
+      entries.push(
+        workroom_assistant_body_entry(model, bot.name, live, "", false),
+      )
+    }
+    if !chat_session_active(model.chat_session_state) {
+      let interrupted = chat_has_restart_boundary(model.chat_messages)
+      entries.push(
+        @views.column(
+          [
             @views.text(
               if interrupted {
                 tr(
@@ -840,29 +939,38 @@ fn workroom_thread(
               width=workroom_inner_width(),
               align=@core.TextAlign::TextStart,
               wrap=true,
-            ).font(ui_font(10.0, 400)).foreground(ui_muted()),
-            @views.row([
-              ui_ghost_small(
-                if interrupted {
-                  tr(
-                    model.lang,
-                    "Continue Agent session",
-                    "继续智能体会话",
-                  )
-                } else {
-                  tr(model.lang, "Start Agent session", "启动智能体会话")
-                },
-                ChatStartSession,
-              ),
-              @views.spacer(weight=1.0),
-            ], spacing=8.0, align=@style.CrossAlign::Center).frame(
-              width=workroom_inner_width(),
-            ),
-          ], spacing=6.0, align=@style.CrossAlign::Start).frame(
-            width=workroom_inner_width(),
-          ),
-        )
-      }
+            )
+            .font(ui_font(10.0, 400))
+            .foreground(ui_muted()),
+            @views.row(
+              [
+                ui_ghost_small(
+                  if interrupted {
+                    tr(
+                      model.lang,
+                      "Continue Agent session",
+                      "继续智能体会话",
+                    )
+                  } else {
+                    tr(
+                      model.lang,
+                      "Start Agent session",
+                      "启动智能体会话",
+                    )
+                  },
+                  ChatStartSession,
+                ),
+                @views.spacer(weight=1.0),
+              ],
+              spacing=8.0,
+              align=@style.CrossAlign::Center,
+            ).frame(width=workroom_inner_width()),
+          ],
+          spacing=6.0,
+          align=@style.CrossAlign::Start,
+        ).frame(width=workroom_inner_width()),
+      )
+    }
   } else {
     let launch = model.agent.launch_prompt.trim().to_owned()
     if launch != "" {
@@ -878,33 +986,40 @@ fn workroom_thread(
     None => ()
   }
   entries.push(workroom_activity(model, chat))
-  if chat is None && model.agent.session is None &&
-    !model.composing_new_chat {
+  if chat is None && model.agent.session is None && !model.composing_new_chat {
     entries.push(
-      @views.column([
-        @views.text(
-          tr(model.lang, "Start a Chat", "开始一个对话"),
-          align=@core.TextAlign::TextStart,
-        ).font(ui_font(13.0, 600)).foreground(ui_text_color()),
-        @views.text(
-          tr(
-            model.lang,
-            "There is no Chat projection or Agent session yet. Start one below; this window will not invent a history.",
-            "尚无对话投影或智能体会话。请在下方开始；此窗口不会编造历史。",
-          ),
-          width=workroom_inner_width(),
-          align=@core.TextAlign::TextStart,
-          wrap=true,
-        ).font(ui_font(11.0, 400)).foreground(ui_muted()),
-        @views.row([
-          ui_primary(tr(model.lang, "New Chat", "新对话"), NewChat),
-          @views.spacer(weight=1.0),
-        ], spacing=8.0, align=@style.CrossAlign::Center).frame(
-          width=workroom_inner_width(),
-        ),
-      ], spacing=8.0, align=@style.CrossAlign::Start).frame(
-        width=workroom_inner_width(),
-      ),
+      @views.column(
+        [
+          @views.text(
+            tr(model.lang, "Start a Chat", "开始一个对话"),
+            align=@core.TextAlign::TextStart,
+          )
+          .font(ui_font(13.0, 600))
+          .foreground(ui_text_color()),
+          @views.text(
+            tr(
+              model.lang,
+              "There is no Chat projection or Agent session yet. Start one below; this window will not invent a history.",
+              "尚无对话投影或智能体会话。请在下方开始；此窗口不会编造历史。",
+            ),
+            width=workroom_inner_width(),
+            align=@core.TextAlign::TextStart,
+            wrap=true,
+          )
+          .font(ui_font(11.0, 400))
+          .foreground(ui_muted()),
+          @views.row(
+            [
+              ui_primary(tr(model.lang, "New Chat", "新对话"), NewChat),
+              @views.spacer(weight=1.0),
+            ],
+            spacing=8.0,
+            align=@style.CrossAlign::Center,
+          ).frame(width=workroom_inner_width()),
+        ],
+        spacing=8.0,
+        align=@style.CrossAlign::Start,
+      ).frame(width=workroom_inner_width()),
     )
   }
   @views.scroll_view(
@@ -938,7 +1053,9 @@ fn workroom_new_chat_footer(model : Model) -> @moui.View[Msg] {
       width=workroom_inner_width(),
       align=@core.TextAlign::TextStart,
       wrap=true,
-    ).font(ui_font(10.0, 400)).foreground(ui_danger())
+    )
+    .font(ui_font(10.0, 400))
+    .foreground(ui_danger())
   } else {
     ui_meta(
       tr(
@@ -950,26 +1067,30 @@ fn workroom_new_chat_footer(model : Model) -> @moui.View[Msg] {
   }
   @views.container(
     @views.padding_edges(
-      @views.column([
-        @views.row([
-          ui_primary(
-            if draft.busy {
-              tr(model.lang, "Creating...", "正在创建...")
-            } else {
-              tr(model.lang, "Create Chat", "创建对话")
-            },
-            ChatCreateSubmit,
-          ),
-          ui_ghost(tr(model.lang, "Cancel", "取消"), CancelNewChat),
-          @views.spacer(weight=1.0),
-          ui_mono(tr(model.lang, "host RPC", "主机 RPC"), 8.5),
-        ], spacing=8.0, align=@style.CrossAlign::Center).frame(
-          width=workroom_inner_width(),
-        ),
-        message,
-      ], spacing=8.0, align=@style.CrossAlign::Start).frame(
-        width=workroom_inner_width(),
-      ),
+      @views.column(
+        [
+          @views.row(
+            [
+              ui_primary(
+                if draft.busy {
+                  tr(model.lang, "Creating...", "正在创建...")
+                } else {
+                  tr(model.lang, "Create Chat", "创建对话")
+                },
+                ChatCreateSubmit,
+              ),
+              ui_ghost(tr(model.lang, "Cancel", "取消"), CancelNewChat),
+              @views.spacer(weight=1.0),
+              ui_mono(tr(model.lang, "host RPC", "主机 RPC"), 8.5),
+            ],
+            spacing=8.0,
+            align=@style.CrossAlign::Center,
+          ).frame(width=workroom_inner_width()),
+          message,
+        ],
+        spacing=8.0,
+        align=@style.CrossAlign::Start,
+      ).frame(width=workroom_inner_width()),
       top=12.0,
       right=28.0,
       bottom=16.0,
@@ -995,11 +1116,11 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
   let workspace_items = chat_workspace_menu_items(model, fn(value) {
     ChatDraftWorkspace(value)
   })
-  let worktree_items = chat_worktree_menu_items(
-    model,
-    draft.workspace_id,
-    fn(value) { ChatDraftWorktree(value) },
-  )
+  let worktree_items = chat_worktree_menu_items(model, draft.workspace_id, fn(
+    value,
+  ) {
+    ChatDraftWorktree(value)
+  })
   let agent_items = chat_agent_menu_items(model, fn(value) {
     ChatDraftAgent(value)
   })
@@ -1008,61 +1129,77 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
       tr(model.lang, "Chat title", "对话标题"),
       draft.title,
       fn(value) { ChatDraftTitle(value) },
-      tr(model.lang, "Optional; defaults to the Bot name", "可选；默认为 Bot 名称"),
+      tr(
+        model.lang,
+        "Optional; defaults to the Bot name",
+        "可选；默认为 Bot 名称",
+      ),
       483.0,
     ),
-    @views.row([
-      ui_select_field(
-        tr(model.lang, "Bot", "Bot"),
-        bot_items,
-        draft.bot_id,
-        draft.bot_picker_open,
-        ChatDraftPicker(ChatPickerBot),
-        if model.bots_loaded {
-          tr(model.lang, "Select a Bot", "选择 Bot")
-        } else {
-          tr(model.lang, "Loading Bots...", "正在加载 Bot...")
-        },
-        236.0,
-      ),
-      ui_select_field(
-        tr(model.lang, "Project", "项目"),
-        project_items,
-        draft.project_id,
-        draft.project_picker_open,
-        ChatDraftPicker(ChatPickerProject),
-        tr(model.lang, "No project", "无项目"),
-        236.0,
-      ),
-    ], spacing=11.0, align=@style.CrossAlign::Center).frame(width=483.0),
-    @views.row([
-      ui_select_field(
-        tr(model.lang, "Workspace", "工作区"),
-        workspace_items,
-        draft.workspace_id,
-        draft.workspace_picker_open,
-        ChatDraftPicker(ChatPickerWorkspace),
-        if model.project.workspaces_loaded {
-          tr(model.lang, "Select an open workspace", "选择已打开的工作区")
-        } else {
-          tr(model.lang, "Loading workspaces...", "正在加载工作区...")
-        },
-        320.0,
-      ),
-      ui_select_field(
-        tr(model.lang, "Agent", "智能体"),
-        agent_items,
-        draft.agent_id,
-        draft.agent_picker_open,
-        ChatDraftPicker(ChatPickerAgent),
-        if model.bot_agents_loaded {
-          tr(model.lang, "Select an Agent", "选择智能体")
-        } else {
-          tr(model.lang, "Loading Agents...", "正在加载智能体...")
-        },
-        152.0,
-      ),
-    ], spacing=11.0, align=@style.CrossAlign::Center).frame(width=483.0),
+    @views.row(
+      [
+        ui_select_field(
+          tr(model.lang, "Bot", "Bot"),
+          bot_items,
+          draft.bot_id,
+          draft.bot_picker_open,
+          fn(open) { ChatDraftPickerExpanded(ChatPickerBot, open) },
+          if model.bots_loaded {
+            tr(model.lang, "Select a Bot", "选择 Bot")
+          } else {
+            tr(model.lang, "Loading Bots...", "正在加载 Bot...")
+          },
+          236.0,
+        ),
+        ui_select_field(
+          tr(model.lang, "Project", "项目"),
+          project_items,
+          draft.project_id,
+          draft.project_picker_open,
+          fn(open) { ChatDraftPickerExpanded(ChatPickerProject, open) },
+          tr(model.lang, "No project", "无项目"),
+          236.0,
+        ),
+      ],
+      spacing=11.0,
+      align=@style.CrossAlign::Center,
+    ).frame(width=483.0),
+    @views.row(
+      [
+        ui_select_field(
+          tr(model.lang, "Workspace", "工作区"),
+          workspace_items,
+          draft.workspace_id,
+          draft.workspace_picker_open,
+          fn(open) { ChatDraftPickerExpanded(ChatPickerWorkspace, open) },
+          if model.project.workspaces_loaded {
+            tr(
+              model.lang,
+              "Select an open workspace",
+              "选择已打开的工作区",
+            )
+          } else {
+            tr(model.lang, "Loading workspaces...", "正在加载工作区...")
+          },
+          320.0,
+        ),
+        ui_select_field(
+          tr(model.lang, "Agent", "智能体"),
+          agent_items,
+          draft.agent_id,
+          draft.agent_picker_open,
+          fn(open) { ChatDraftPickerExpanded(ChatPickerAgent, open) },
+          if model.bot_agents_loaded {
+            tr(model.lang, "Select an Agent", "选择智能体")
+          } else {
+            tr(model.lang, "Loading Agents...", "正在加载智能体...")
+          },
+          152.0,
+        ),
+      ],
+      spacing=11.0,
+      align=@style.CrossAlign::Center,
+    ).frame(width=483.0),
     ui_select_field(
       tr(model.lang, "Worktree", "工作树"),
       worktree_items,
@@ -1072,7 +1209,7 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
         draft.worktree_id
       },
       draft.worktree_picker_open,
-      ChatDraftPicker(ChatPickerWorktree),
+      fn(open) { ChatDraftPickerExpanded(ChatPickerWorktree, open) },
       if draft.workspace_id == "" {
         tr(model.lang, "Choose a workspace first", "请先选择工作区")
       } else if worktrees_loaded_for(model, draft.workspace_id) {
@@ -1103,7 +1240,9 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
         width=workroom_inner_width(),
         align=@core.TextAlign::TextStart,
         wrap=true,
-      ).font(ui_font(10.0, 400)).foreground(ui_warning()),
+      )
+      .font(ui_font(10.0, 400))
+      .foreground(ui_warning()),
     )
   }
   fields.push(
@@ -1116,7 +1255,9 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
       width=workroom_inner_width(),
       align=@core.TextAlign::TextStart,
       wrap=true,
-    ).font(ui_font(9.5, 400)).foreground(ui_dim()),
+    )
+    .font(ui_font(9.5, 400))
+    .foreground(ui_dim()),
   )
   @views.scroll_view(
     @views.padding_edges(
@@ -1141,15 +1282,16 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
 ///|
 fn workroom_new_chat_page(model : Model) -> @moui.View[Msg] {
   let bot = active_bot_identity(model)
-  @views.column([
-    workroom_header(model, None, bot),
-    ui_divider_soft(),
-    workroom_new_chat_form(model),
-    workroom_new_chat_footer(model),
-  ], spacing=0.0, align=@style.CrossAlign::Start).frame(
-    width=workroom_column_width(),
-    height=ui_scroll_height.val,
-  )
+  @views.column(
+    [
+      workroom_header(model, None, bot),
+      ui_divider_soft(),
+      workroom_new_chat_form(model),
+      workroom_new_chat_footer(model),
+    ],
+    spacing=0.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=workroom_column_width(), height=ui_scroll_height.val)
 }
 
 ///|
@@ -1162,7 +1304,9 @@ fn workroom_tool(icon : String, msg : Msg) -> @moui.View[Msg] {
     corner_radius=3.0,
     border=Some(ui_edge(ui_border())),
     padding=0.0,
-  ).on_tap(msg).cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+  )
+  .on_tap(msg)
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
 }
 
 ///|
@@ -1174,16 +1318,13 @@ fn workroom_send_button() -> @moui.View[Msg] {
     background=ui_ink(),
     corner_radius=3.0,
     padding=0.0,
-  ).on_tap(ComposerSend).cursor(
-    @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
   )
+  .on_tap(ComposerSend)
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
 }
 
 ///|
-fn workroom_composer(
-  model : Model,
-  bot : BotIdentity,
-) -> @moui.View[Msg] {
+fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
   let bot_items = workroom_bot_items(model)
   let workspace_name = workspace_context_name(model, model.agent.workspace_id)
   let meta : Array[@moui.View[Msg]] = [
@@ -1192,7 +1333,7 @@ fn workroom_composer(
       bot_items,
       bot.id,
       model.composer_bot_picker_open,
-      ComposerBotPicker(!model.composer_bot_picker_open),
+      fn(open) { ComposerBotPicker(open) },
       tr(model.lang, "Select a Bot", "选择 Bot"),
       170.0,
     ),
@@ -1201,7 +1342,7 @@ fn workroom_composer(
       workspace_menu_items(model, fn(value) { AgentWorkspaceSelect(value) }),
       model.agent.workspace_id,
       model.agent.workspace_picker_open,
-      AgentWorkspaceToggle,
+      fn(open) { AgentWorkspacePicker(open) },
       tr(model.lang, "Select a workspace", "选择工作区"),
       210.0,
     ),
@@ -1226,8 +1367,7 @@ fn workroom_composer(
     workroom_tool("list", SelectPage(Tasks)),
     @views.spacer(weight=1.0),
   ]
-  if model.selected_chat != "" &&
-    !chat_session_active(model.chat_session_state) {
+  if model.selected_chat != "" && !chat_session_active(model.chat_session_state) {
     tools.push(
       ui_ghost_small(
         tr(model.lang, "Start session", "启动会话"),
@@ -1245,9 +1385,9 @@ fn workroom_composer(
         corner_radius=3.0,
         border=Some(ui_edge(ui_border())),
         padding=0.0,
-      ).on_tap(AgentStopSession).cursor(
-        @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
-      ),
+      )
+      .on_tap(AgentStopSession)
+      .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer)),
     )
   } else if chat_session_active(model.chat_session_state) {
     tools.push(
@@ -1259,9 +1399,9 @@ fn workroom_composer(
         corner_radius=3.0,
         border=Some(ui_edge(ui_border())),
         padding=0.0,
-      ).on_tap(AgentStopSession).cursor(
-        @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
-      ),
+      )
+      .on_tap(AgentStopSession)
+      .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer)),
     )
   }
   tools.push(ui_mono(tr(model.lang, "↵ send", "↵ 发送"), 8.5))
@@ -1274,39 +1414,43 @@ fn workroom_composer(
         width=workroom_inner_width(),
         align=@core.TextAlign::TextStart,
         wrap=true,
-      ).font(ui_font(9.5, 400)).foreground(ui_danger()),
+      )
+      .font(ui_font(9.5, 400))
+      .foreground(ui_danger()),
     )
   } else if model.chat_notice != "" {
     feedback.push(ui_meta(model.chat_notice))
   }
   @views.container(
     @views.padding_edges(
-      @views.column([
-        @views.row(meta, spacing=8.0, align=@style.CrossAlign::Center).frame(
-          width=workroom_inner_width(),
-        ),
-        @views.column(feedback, spacing=3.0, align=@style.CrossAlign::Start),
-        @views.text_area(
-          model.agent.input,
-          on_input=fn(value) { AgentInputDraft(value) },
-          on_submit=Some(ComposerSend),
-          placeholder=tr(
-            model.lang,
-            "Reply in this thread, assign work, or record progress…",
-            "在这个线程里回复、分配工作，或记录进展…",
+      @views.column(
+        [
+          @views.row(meta, spacing=8.0, align=@style.CrossAlign::Center).frame(
+            width=workroom_inner_width(),
           ),
-          lines=3,
-          variant=@style.TextFieldVariant::Filled,
-          theme=field_theme(),
-          width=workroom_inner_width(),
-          line_height=20.0,
-        ),
-        @views.row(tools, spacing=7.0, align=@style.CrossAlign::Center).frame(
-          width=workroom_inner_width(),
-        ),
-      ], spacing=7.0, align=@style.CrossAlign::Start).frame(
-        width=workroom_inner_width(),
-      ),
+          @views.column(feedback, spacing=3.0, align=@style.CrossAlign::Start),
+          @views.text_area(
+            model.agent.input,
+            on_input=fn(value) { AgentInputDraft(value) },
+            on_submit=Some(ComposerSend),
+            placeholder=tr(
+              model.lang,
+              "Reply in this thread, assign work, or record progress…",
+              "在这个线程里回复、分配工作，或记录进展…",
+            ),
+            lines=3,
+            variant=@style.TextFieldVariant::Filled,
+            theme=field_theme(),
+            width=workroom_inner_width(),
+            line_height=20.0,
+          ),
+          @views.row(tools, spacing=7.0, align=@style.CrossAlign::Center).frame(
+            width=workroom_inner_width(),
+          ),
+        ],
+        spacing=7.0,
+        align=@style.CrossAlign::Start,
+      ).frame(width=workroom_inner_width()),
       top=10.0,
       right=28.0,
       bottom=16.0,
@@ -1322,9 +1466,9 @@ fn workroom_composer(
 ///|
 fn detail_label(label : String) -> @moui.View[Msg] {
   @views.padding_edges(
-    @views.text(label, align=@core.TextAlign::TextStart).font(
-      ui_font(8.5, 650),
-    ).foreground(ui_dim()),
+    @views.text(label, align=@core.TextAlign::TextStart)
+    .font(ui_font(8.5, 650))
+    .foreground(ui_dim()),
     top=0.0,
     right=0.0,
     bottom=8.0,
@@ -1333,23 +1477,25 @@ fn detail_label(label : String) -> @moui.View[Msg] {
 }
 
 ///|
-fn detail_row(
-  label : String,
-  value : String,
-  msg? : Msg,
-) -> @moui.View[Msg] {
-  let content = @views.row([
-    @views.text(label, align=@core.TextAlign::TextStart).font(
-      ui_font(9.5, 400),
-    ).foreground(ui_dim()),
-    @views.spacer(weight=1.0),
-    @views.text(
-      ui_truncate(value, 165.0, 9.5),
-      width=165.0,
-      align=@core.TextAlign::TextEnd,
-      wrap=false,
-    ).font(ui_font(9.5, 520)).foreground(ui_text_color()),
-  ], spacing=8.0, align=@style.CrossAlign::Center).frame(width=258.0)
+fn detail_row(label : String, value : String, msg? : Msg) -> @moui.View[Msg] {
+  let content = @views.row(
+    [
+      @views.text(label, align=@core.TextAlign::TextStart)
+      .font(ui_font(9.5, 400))
+      .foreground(ui_dim()),
+      @views.spacer(weight=1.0),
+      @views.text(
+        ui_truncate(value, 165.0, 9.5),
+        width=165.0,
+        align=@core.TextAlign::TextEnd,
+        wrap=false,
+      )
+      .font(ui_font(9.5, 520))
+      .foreground(ui_text_color()),
+    ],
+    spacing=8.0,
+    align=@style.CrossAlign::Center,
+  ).frame(width=258.0)
   let row_view = @views.container(
     @views.padding_xy(content, horizontal=0.0, vertical=2.0),
     height=21.0,
@@ -1358,9 +1504,9 @@ fn detail_row(
   )
   match msg {
     Some(action) =>
-      row_view.on_tap(action).cursor(
-        @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
-      )
+      row_view
+      .on_tap(action)
+      .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
     None => row_view
   }
 }
@@ -1373,12 +1519,9 @@ fn detail_member(
   msg? : Msg,
 ) -> @moui.View[Msg] {
   let avatar = @views.container(
-    @views.text(
-      bot_initial(name),
-      align=@core.TextAlign::TextCenter,
-    ).font(ui_font(8.5, 600)).foreground(
-      if dark { ui_on_ink() } else { ui_muted() },
-    ),
+    @views.text(bot_initial(name), align=@core.TextAlign::TextCenter)
+    .font(ui_font(8.5, 600))
+    .foreground(if dark { ui_on_ink() } else { ui_muted() }),
     width=21.0,
     height=21.0,
     background=if dark { ui_ink() } else { ui_surface_alt() },
@@ -1386,18 +1529,36 @@ fn detail_member(
     border=Some(ui_edge(ui_border())),
     padding=0.0,
   )
-  let content = @views.row([
-    avatar,
-    @views.column([
-      @views.text(name, width=200.0, align=@core.TextAlign::TextStart, wrap=false).font(
-        ui_font(9.5, 570),
-      ).foreground(ui_text_color()),
-      @views.text(role, width=200.0, align=@core.TextAlign::TextStart, wrap=false).font(
-        ui_font(8.5, 400),
-      ).foreground(ui_dim()),
-    ], spacing=2.0, align=@style.CrossAlign::Start),
-    @views.spacer(weight=1.0),
-  ], spacing=7.0, align=@style.CrossAlign::Center).frame(width=258.0)
+  let content = @views.row(
+    [
+      avatar,
+      @views.column(
+        [
+          @views.text(
+            name,
+            width=200.0,
+            align=@core.TextAlign::TextStart,
+            wrap=false,
+          )
+          .font(ui_font(9.5, 570))
+          .foreground(ui_text_color()),
+          @views.text(
+            role,
+            width=200.0,
+            align=@core.TextAlign::TextStart,
+            wrap=false,
+          )
+          .font(ui_font(8.5, 400))
+          .foreground(ui_dim()),
+        ],
+        spacing=2.0,
+        align=@style.CrossAlign::Start,
+      ),
+      @views.spacer(weight=1.0),
+    ],
+    spacing=7.0,
+    align=@style.CrossAlign::Center,
+  ).frame(width=258.0)
   let row_view = @views.container(
     @views.padding_xy(content, horizontal=0.0, vertical=2.0),
     height=26.0,
@@ -1406,9 +1567,9 @@ fn detail_member(
   )
   match msg {
     Some(action) =>
-      row_view.on_tap(action).cursor(
-        @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
-      )
+      row_view
+      .on_tap(action)
+      .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
     None => row_view
   }
 }
@@ -1427,42 +1588,59 @@ fn workroom_pending_rows(model : Model) -> Array[@moui.View[Msg]] {
     rows.push(
       @views.container(
         @views.padding_edges(
-          @views.row([
-            @views.container(@views.empty(), width=2.0, background=ui_warning(), padding=0.0),
-            @views.padding_edges(
-              @views.column([
-                @views.text(
-                  decision.title,
-                  width=234.0,
-                  align=@core.TextAlign::TextStart,
-                  wrap=true,
-                ).font(ui_font(9.5, 590)).foreground(ui_warning()),
-                @views.text(
-                  if decision.detail == "" {
-                    decision.kind
-                  } else {
-                    decision.detail
-                  },
-                  width=234.0,
-                  align=@core.TextAlign::TextStart,
-                  wrap=true,
-                ).font(ui_font(8.5, 400)).foreground(ui_muted()),
-              ], spacing=3.0, align=@style.CrossAlign::Start).frame(width=234.0),
-              top=7.0,
-              right=8.0,
-              bottom=7.0,
-              left=8.0,
-            ),
-          ], spacing=0.0, align=@style.CrossAlign::Stretch),
+          @views.row(
+            [
+              @views.container(
+                @views.empty(),
+                width=2.0,
+                background=ui_warning(),
+                padding=0.0,
+              ),
+              @views.padding_edges(
+                @views.column(
+                  [
+                    @views.text(
+                      decision.title,
+                      width=234.0,
+                      align=@core.TextAlign::TextStart,
+                      wrap=true,
+                    )
+                    .font(ui_font(9.5, 590))
+                    .foreground(ui_warning()),
+                    @views.text(
+                      if decision.detail == "" {
+                        decision.kind
+                      } else {
+                        decision.detail
+                      },
+                      width=234.0,
+                      align=@core.TextAlign::TextStart,
+                      wrap=true,
+                    )
+                    .font(ui_font(8.5, 400))
+                    .foreground(ui_muted()),
+                  ],
+                  spacing=3.0,
+                  align=@style.CrossAlign::Start,
+                ).frame(width=234.0),
+                top=7.0,
+                right=8.0,
+                bottom=7.0,
+                left=8.0,
+              ),
+            ],
+            spacing=0.0,
+            align=@style.CrossAlign::Stretch,
+          ),
         ),
         width=258.0,
         background=ui_surface(),
         corner_radius=3.0,
         border=Some(ui_edge(ui_border_soft())),
         padding=0.0,
-      ).on_tap(SelectPage(Inbox)).cursor(
-        @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
-      ),
+      )
+      .on_tap(SelectPage(Inbox))
+      .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer)),
     )
     shown = shown + 1
   }
@@ -1478,21 +1656,31 @@ fn workroom_files(model : Model) -> Array[@moui.View[Msg]] {
         let name = artifact_basename(artifact)
         rows.push(
           @views.container(
-            @views.row([
-              @views.lucide_icon("file", size=12.0, color=ui_dim()),
-              @views.text(
-                ui_truncate(
-                  if name == "" { artifact } else { name },
-                  190.0,
-                  9.5,
-                ),
-                width=190.0,
-                align=@core.TextAlign::TextStart,
-                wrap=false,
-              ).font(ui_font(9.5, 400)).foreground(ui_muted()),
-              @views.spacer(weight=1.0),
-              ui_mono(file_extension(name), 8.5),
-            ], spacing=7.0, align=@style.CrossAlign::Center).frame(width=258.0),
+            @views.row(
+              [
+                @views.lucide_icon("file", size=12.0, color=ui_dim()),
+                @views.text(
+                  ui_truncate(
+                    if name == "" {
+                      artifact
+                    } else {
+                      name
+                    },
+                    190.0,
+                    9.5,
+                  ),
+                  width=190.0,
+                  align=@core.TextAlign::TextStart,
+                  wrap=false,
+                )
+                .font(ui_font(9.5, 400))
+                .foreground(ui_muted()),
+                @views.spacer(weight=1.0),
+                ui_mono(file_extension(name), 8.5),
+              ],
+              spacing=7.0,
+              align=@style.CrossAlign::Center,
+            ).frame(width=258.0),
             height=25.0,
             background=clear_color(),
             padding=0.0,
@@ -1541,10 +1729,7 @@ fn workroom_detail_rail(
 ) -> @moui.View[Msg] {
   let status_rows : Array[@moui.View[Msg]] = [
     detail_label(tr(model.lang, "Status", "状态")),
-    detail_row(
-      tr(model.lang, "Current", "当前"),
-      workroom_status(model),
-    ),
+    detail_row(tr(model.lang, "Current", "当前"), workroom_status(model)),
     detail_row(
       tr(model.lang, "Updated", "最近更新"),
       match workroom_updated(model, chat) {
@@ -1603,11 +1788,12 @@ fn workroom_detail_rail(
   } else {
     match selected_worktree {
       Some(record) => worktree_label(model.lang, record)
-      None => tr(
-        model.lang,
-        "not in loaded worktrees",
-        "不在已加载的工作树中",
-      )
+      None =>
+        tr(
+          model.lang,
+          "not in loaded worktrees",
+          "不在已加载的工作树中",
+        )
     }
   }
   let context_rows : Array[@moui.View[Msg]] = [
@@ -1626,10 +1812,7 @@ fn workroom_detail_rail(
       },
       msg=SelectManageTab(ManageProjects),
     ),
-    detail_row(
-      tr(model.lang, "Worktree", "工作树"),
-      worktree_name,
-    ),
+    detail_row(tr(model.lang, "Worktree", "工作树"), worktree_name),
   ]
   match selected_worktree {
     Some(record) =>
@@ -1689,7 +1872,9 @@ fn workroom_detail_rail(
         width=258.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
-      ).font(ui_font(9.0, 400)).foreground(ui_dim()),
+      )
+      .font(ui_font(9.0, 400))
+      .foreground(ui_dim()),
     )
   } else {
     for item in pending {
@@ -1707,7 +1892,9 @@ fn workroom_detail_rail(
         width=258.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
-      ).font(ui_font(9.0, 400)).foreground(ui_dim()),
+      )
+      .font(ui_font(9.0, 400))
+      .foreground(ui_dim()),
     )
   } else {
     for item in files {
@@ -1732,16 +1919,13 @@ fn workroom_detail_rail(
     detail_label(tr(model.lang, "Git review", "Git 审阅")),
     @views.padding_edges(
       @views.text(
-        tr(
-          model.lang,
-          "Scope: ",
-          "范围：",
-        ) +
-        worktree_name,
+        tr(model.lang, "Scope: ", "范围：") + worktree_name,
         width=258.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
-      ).font(ui_font(9.0, 520)).foreground(ui_muted()),
+      )
+      .font(ui_font(9.0, 520))
+      .foreground(ui_muted()),
       bottom=7.0,
     ),
     detail_label(tr(model.lang, "Status", "状态")),
@@ -1785,118 +1969,129 @@ fn workroom_detail_rail(
         width=258.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
-      ).font(ui_font(9.0, 400)).foreground(
-        if latest_result == "" {
-          ui_dim()
-        } else {
-          ui_muted()
-        },
-      ),
+      )
+      .font(ui_font(9.0, 400))
+      .foreground(if latest_result == "" { ui_dim() } else { ui_muted() }),
       top=6.0,
     ),
   ]
   let heading = @views.padding_edges(
-    @views.row([
-      @views.text(tr(model.lang, "Details", "详情"), align=@core.TextAlign::TextStart).font(
-        ui_font(13.0, 620),
-      ).foreground(ui_text_color()),
-      @views.spacer(weight=1.0),
-      ui_mono(tr(model.lang, "context", "上下文"), 8.5),
-    ], spacing=8.0, align=@style.CrossAlign::Center).frame(width=258.0),
+    @views.row(
+      [
+        @views.text(
+          tr(model.lang, "Details", "详情"),
+          align=@core.TextAlign::TextStart,
+        )
+        .font(ui_font(13.0, 620))
+        .foreground(ui_text_color()),
+        @views.spacer(weight=1.0),
+        ui_mono(tr(model.lang, "context", "上下文"), 8.5),
+      ],
+      spacing=8.0,
+      align=@style.CrossAlign::Center,
+    ).frame(width=258.0),
     bottom=11.0,
   )
-  let participants_section = @views.column([
-    detail_label(tr(model.lang, "Participants", "参与者")),
-    detail_member(
-      bot.name,
-      if bot.status == "" {
-        tr(model.lang, "Bot identity", "Bot 身份")
-      } else {
-        bot.status
-      },
-      true,
-      msg=OpenBotDetail(bot.id),
-    ),
-    detail_member(
-      tr(model.lang, "Owner", "所有者"),
-      tr(model.lang, "decisions · approval", "决策 · 审批"),
-      false,
-    ),
-  ], spacing=0.0, align=@style.CrossAlign::Start).frame(width=258.0)
-  let body = @views.column([
-    heading,
-    ui_divider_soft(),
-    @views.padding_edges(
-      @views.column(status_rows, spacing=0.0, align=@style.CrossAlign::Start).frame(
-        width=258.0,
+  let participants_section = @views.column(
+    [
+      detail_label(tr(model.lang, "Participants", "参与者")),
+      detail_member(
+        bot.name,
+        if bot.status == "" {
+          tr(model.lang, "Bot identity", "Bot 身份")
+        } else {
+          bot.status
+        },
+        true,
+        msg=OpenBotDetail(bot.id),
       ),
-      top=11.0,
-      bottom=11.0,
-    ),
-    ui_divider_soft(),
-    @views.padding_edges(
-      participants_section,
-      top=11.0,
-      bottom=11.0,
-    ),
-    ui_divider_soft(),
-    @views.padding_edges(
-      @views.column(context_rows, spacing=0.0, align=@style.CrossAlign::Start).frame(
-        width=258.0,
+      detail_member(
+        tr(model.lang, "Owner", "所有者"),
+        tr(model.lang, "decisions · approval", "决策 · 审批"),
+        false,
       ),
-      top=11.0,
-      bottom=11.0,
-    ),
-    ui_divider_soft(),
-    @views.padding_edges(
-      @views.column(git_section, spacing=0.0, align=@style.CrossAlign::Start).frame(
-        width=258.0,
-      ),
-      top=11.0,
-      bottom=11.0,
-    ),
-    ui_divider_soft(),
-    @views.padding_edges(
-      @views.column(
-        execution_section,
-        spacing=0.0,
-        align=@style.CrossAlign::Start,
-      ).frame(width=258.0),
-      top=11.0,
-      bottom=11.0,
-    ),
-    ui_divider_soft(),
-    @views.padding_edges(
-      @views.column(pending_section, spacing=6.0, align=@style.CrossAlign::Start).frame(
-        width=258.0,
-      ),
-      top=11.0,
-      bottom=11.0,
-    ),
-    ui_divider_soft(),
-    @views.padding_edges(
-      @views.column(file_section, spacing=4.0, align=@style.CrossAlign::Start).frame(
-        width=258.0,
-      ),
-      top=11.0,
-      bottom=11.0,
-    ),
-    ui_divider_soft(),
-    @views.padding_edges(
-      @views.text(
-        tr(
-          model.lang,
-          "This surface addresses Bots and Chats by name; route ids stay in window metadata.",
-          "此界面按名称定位 Bot 与对话；路由 ID 仅保留在窗口元数据中。",
+    ],
+    spacing=0.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=258.0)
+  let body = @views.column(
+    [
+      heading,
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.column(status_rows, spacing=0.0, align=@style.CrossAlign::Start).frame(
+          width=258.0,
         ),
-        width=258.0,
-        align=@core.TextAlign::TextStart,
-        wrap=true,
-      ).font(ui_font(8.5, 400)).foreground(ui_dim()),
-      top=11.0,
-      bottom=0.0,
-    ),
-  ], spacing=0.0, align=@style.CrossAlign::Start).frame(width=258.0)
+        top=11.0,
+        bottom=11.0,
+      ),
+      ui_divider_soft(),
+      @views.padding_edges(participants_section, top=11.0, bottom=11.0),
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.column(context_rows, spacing=0.0, align=@style.CrossAlign::Start).frame(
+          width=258.0,
+        ),
+        top=11.0,
+        bottom=11.0,
+      ),
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.column(git_section, spacing=0.0, align=@style.CrossAlign::Start).frame(
+          width=258.0,
+        ),
+        top=11.0,
+        bottom=11.0,
+      ),
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.column(
+          execution_section,
+          spacing=0.0,
+          align=@style.CrossAlign::Start,
+        ).frame(width=258.0),
+        top=11.0,
+        bottom=11.0,
+      ),
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.column(
+          pending_section,
+          spacing=6.0,
+          align=@style.CrossAlign::Start,
+        ).frame(width=258.0),
+        top=11.0,
+        bottom=11.0,
+      ),
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.column(file_section, spacing=4.0, align=@style.CrossAlign::Start).frame(
+          width=258.0,
+        ),
+        top=11.0,
+        bottom=11.0,
+      ),
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.text(
+          tr(
+            model.lang,
+            "This surface addresses Bots and Chats by name; route ids stay in window metadata.",
+            "此界面按名称定位 Bot 与对话；路由 ID 仅保留在窗口元数据中。",
+          ),
+          width=258.0,
+          align=@core.TextAlign::TextStart,
+          wrap=true,
+        )
+        .font(ui_font(8.5, 400))
+        .foreground(ui_dim()),
+        top=11.0,
+        bottom=0.0,
+      ),
+    ],
+    spacing=0.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=258.0)
   @views.container(
     @views.padding_edges(
       @views.scroll_view(
@@ -1928,25 +2123,23 @@ fn workroom_page(model : Model) -> @moui.View[Msg] {
   let work_column = if model.composing_new_chat {
     workroom_new_chat_page(model)
   } else {
-    @views.column([
-      workroom_header(model, chat, bot),
-      ui_divider_soft(),
-      workroom_thread(model, chat, bot),
-      workroom_composer(model, bot),
-    ], spacing=0.0, align=@style.CrossAlign::Start).frame(
-      width=workroom_column_width(),
-      height=ui_scroll_height.val,
-    )
+    @views.column(
+      [
+        workroom_header(model, chat, bot),
+        ui_divider_soft(),
+        workroom_thread(model, chat, bot),
+        workroom_composer(model, bot),
+      ],
+      spacing=0.0,
+      align=@style.CrossAlign::Start,
+    ).frame(width=workroom_column_width(), height=ui_scroll_height.val)
   }
   let rail = workroom_detail_rail(model, chat, bot)
-  let split = @views.row([
-    work_column,
-    ui_vertical_rule(ui_scroll_height.val),
-    rail,
-  ], spacing=0.0, align=@style.CrossAlign::Start).frame(
-    width=ui_main_width.val,
-    height=ui_scroll_height.val,
-  )
+  let split = @views.row(
+    [work_column, ui_vertical_rule(ui_scroll_height.val), rail],
+    spacing=0.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=ui_main_width.val, height=ui_scroll_height.val)
   @views.container(
     split,
     width=ui_main_width.val,

@@ -92,10 +92,16 @@ Notes:
 ## 3. Workspaces and worktrees
 
 Desktop: **Projects** → machine + root → **Open project**. The page provides
-a one-level file list, atomic read/write, git status/diff, a terminal, and a
-worktree form. In the terminal input, plain Ctrl+C (or **Stop**) sends the raw
-interrupt byte, while Cmd+C, Ctrl+Shift+C and Ctrl+Insert copy; the same
-shortcuts work in the focused Projects terminal and the floating terminal.
+a one-level file list, atomic read/write, git status/diff, an interactive
+terminal, and a worktree form. Click the terminal surface and type directly:
+Ctrl+C (or **Stop**) interrupts, Cmd+C / Ctrl+Shift+C / Ctrl+Insert copy,
+Cmd/Ctrl+V paste, and Cmd/Ctrl+A select all. Drag to select text, double-click
+for a word, triple-click for a line, Shift-click to extend, and use the wheel or
+Shift+PageUp/PageDown to browse scrollback (unmodified PageUp/PageDown still
+reach full-screen programs). Bracketed paste and application cursor keys are
+honoured, and terminal cursor/device queries are answered through the PTY. The
+same terminal and shortcuts are shared by the focused Projects view and the
+floating workspace.
 
 ```bash
 monexus host rpc --method workspace.open \
@@ -1602,7 +1608,7 @@ no orphan can ever exist.
 | `MONEXUS_RECOVERY_POLL_MS` | durable Run poll interval |
 | `MONEXUS_RECOVERY_UNVERIFIABLE_MS` | transport-error window before `unverifiable` |
 | `MONEXUS_LINK_TRACE=1` | desktop stdout trace of link connecting/online/offline |
-| `MONEXUS_SCENE_PAGE`, `MONEXUS_SCENE_HOST`, `MONEXUS_SCENE_MACHINES` | deterministic `moui screenshot` scenes (tests) |
+| `MONEXUS_SCENE_PAGE`, `MONEXUS_SCENE_HOST`, `MONEXUS_SCENE_MACHINES`, `MONEXUS_SCENE_FLOAT`, `MONEXUS_SCENE_TERMINAL` | deterministic `moui screenshot` scenes (tests); `MONEXUS_SCENE_TERMINAL=running` injects a live PTY transcript for focused or floating terminal captures |
 | `TMUX_TMPDIR` | isolate the tmux server used by tests |
 | `ACCEPTANCE_SKIP_PACKAGE=1` | acceptance uses repo binaries instead of a tarball |
 | `M7_REAL_ACP=1` | acceptance also probes a real ACP adapter |

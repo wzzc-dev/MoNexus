@@ -39,13 +39,12 @@ test "the focused terminal draws its controls and workspace context" {
   assert_true(harness.has_text("/tmp/demo"))
   assert_true(harness.has_text("session sess_test"))
   assert_true(harness.has_text("running"))
-  assert_true(harness.has_text("$"))
+  assert_true(harness.has_text("$ ok"))
   assert_true(
     harness.has_text(
-      "Enter sends · Ctrl+C or Stop interrupts · Cmd+C / Ctrl+Shift+C copies",
+      "Click to focus · type directly · Ctrl+C interrupts · Cmd+C copies · Cmd/Ctrl+V pastes · wheel/Shift+PageUp/PageDown scrolls history",
     ),
   )
-  assert_true(harness.has_text("Send"))
   assert_true(harness.has_text("Stop"))
   assert_true(harness.has_text("Clear"))
   assert_true(harness.has_text("Close"))

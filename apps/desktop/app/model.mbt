@@ -375,7 +375,7 @@ pub(all) struct HostProjection {
   token_status : String
   state_dir : String
   event_seq : Int64
-  event_count : Int
+  event_count : Int32
   last_event : String
   last_error : String
 }
@@ -449,7 +449,6 @@ pub(all) struct ProjectState {
   diff_text : String
   terminal_id : String
   terminal_text : String
-  terminal_input : String
   terminal_cursor : Int64
   terminal_focus : Bool
   terminal_state : TerminalState
@@ -458,10 +457,11 @@ pub(all) struct ProjectState {
   terminal_read_in_flight : Bool
   terminal_target_rows : Int32
   terminal_target_cols : Int32
+  terminal_viewport_pending : Bool
   terminal_pty_rows : Int32
   terminal_pty_cols : Int32
-  terminal_history : Array[String]
   terminal_scroll_epoch : Int32
+  terminal_emulator : @terminal.TerminalEmulator
   worktree_branch : String
   worktree_path : String
   worktree_message : String
@@ -493,7 +493,6 @@ pub fn ProjectState::new() -> ProjectState {
     diff_text: "",
     terminal_id: "",
     terminal_text: "",
-    terminal_input: "",
     terminal_cursor: 0L,
     terminal_focus: false,
     terminal_state: TerminalClosed,
@@ -502,10 +501,11 @@ pub fn ProjectState::new() -> ProjectState {
     terminal_read_in_flight: false,
     terminal_target_rows: 0,
     terminal_target_cols: 0,
+    terminal_viewport_pending: false,
     terminal_pty_rows: 0,
     terminal_pty_cols: 0,
-    terminal_history: [],
     terminal_scroll_epoch: 0,
+    terminal_emulator: terminal_new_emulator(),
     worktree_branch: "",
     worktree_path: "",
     worktree_message: "",
@@ -661,7 +661,7 @@ pub(all) struct SearchState {
 
 ///|
 pub fn SearchState::new() -> SearchState {
-  { query: "", hits: [], backend: "", message: "" }
+  { query: "", hits: [], backend: "", message: "", }
 }
 
 ///|
@@ -800,8 +800,7 @@ pub fn Model::new_with_preferences(
 ) -> Model {
   let state_dir = @client.default_state_dir()
   let route_value = match @env.get_env_var("MONEXUS_ROUTE") {
-    Some(value) if value.trim() != "" =>
-      Some(value)
+    Some(value) if value.trim() != "" => Some(value)
     _ =>
       match @env.get_env_var("MONEXUS_SCENE_PAGE") {
         Some(value) if value.contains("/") => Some(value)
@@ -845,7 +844,7 @@ pub fn Model::new_with_preferences(
   match @env.get_env_var("MONEXUS_SCENE_HOST") {
     Some(value) =>
       match value.to_lower() {
-        "online" => {
+        "online" =>
           host = {
             ..host,
             link: Online,
@@ -857,14 +856,12 @@ pub fn Model::new_with_preferences(
             event_count: 3,
             last_event: "host.heartbeat",
           }
-        }
-        "offline" => {
+        "offline" =>
           host = {
             ..host,
             link: Offline,
             last_error: "host.json not found (scene)",
           }
-        }
         _ => ()
       }
     None => ()
@@ -901,7 +898,7 @@ pub fn Model::new_with_preferences(
     Some(value) => {
       let scene = value.to_lower()
       if scene != "" && scene != "off" && scene != "closed" {
-        float = { ..float, open: true }
+        float = { ..float, open: true, }
         if scene.contains("agent") {
           float = float_new_kind_tab(float, FloatAgent)
         }
@@ -909,7 +906,7 @@ pub fn Model::new_with_preferences(
           float = float_new_kind_tab(float, FloatTerminal)
         }
         if scene.contains("menu") {
-          float = { ..float, menu_open: true }
+          float = { ..float, menu_open: true, }
         }
         if scene.contains("note") {
           match float_active_note(float) {
@@ -918,23 +915,48 @@ pub fn Model::new_with_preferences(
                 note,
                 scene_float_note_content(),
               )
-              let seeded = {
-                ..seeded,
-                state: FloatNoteSaved,
-                revision: 0,
-              }
+              let seeded = { ..seeded, state: FloatNoteSaved, revision: 0, }
               let seeded = float_note_set_source_mode(
                 seeded,
                 scene.contains("source"),
               )
-              float = float_note_updated(
-                float,
-                note.id,
-                fn(_current) { seeded },
-              )
+              float = float_note_updated(float, note.id, fn(_current) { seeded })
             }
             None => ()
           }
+        }
+      }
+    }
+    None => ()
+  }
+  let mut project = ProjectState::new()
+  match @env.get_env_var("MONEXUS_SCENE_TERMINAL") {
+    Some(value) => {
+      let scene = value.to_lower()
+      if scene != "" && scene != "off" && scene != "closed" {
+        let workspace = scene_terminal_workspace()
+        let transcript = scene_terminal_transcript()
+        let (rows, cols) = terminal_focused_pty_size()
+        let emulator = terminal_emulator_for_size(rows, cols)
+        emulator.feed(transcript)
+        project = {
+          ..project,
+          root: workspace.root,
+          workspace: Some(workspace),
+          workspaces: [workspace],
+          workspaces_loaded: true,
+          terminal_id: "sess_scene",
+          terminal_text: transcript,
+          terminal_cursor: 0L,
+          terminal_focus: true,
+          terminal_state: TerminalRunning,
+          terminal_eof: false,
+          terminal_target_rows: rows,
+          terminal_target_cols: cols,
+          terminal_pty_rows: rows,
+          terminal_pty_cols: cols,
+          terminal_scroll_epoch: 1,
+          terminal_emulator: emulator,
         }
       }
     }
@@ -1000,7 +1022,7 @@ pub fn Model::new_with_preferences(
     machine_busy: "",
     machine_message: "",
     draft: MachineDraft::new(),
-    project: ProjectState::new(),
+    project,
     agent: AgentState::new(),
     float,
     inbox: InboxState::new(),
@@ -1063,6 +1085,50 @@ fn scene_machine(
 }
 
 ///|
+/// Representative workspace used by `MONEXUS_SCENE_TERMINAL=running`
+/// screenshots. It mirrors the real local-workspace projection so the focused
+/// terminal owns the same header, geometry and controls as an interactive
+/// session.
+fn scene_terminal_workspace() -> @contracts.WorkspaceRecord {
+  {
+    id: "wsp_scene_terminal",
+    machine_id: "",
+    kind: "local",
+    root: "/Users/scene/Code/MoNexus",
+    name: "monexus",
+    git_root: "/Users/scene/Code/MoNexus",
+    is_git: true,
+    state: "open",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  }
+}
+
+///|
+/// Deterministic shell transcript for terminal screenshots. It deliberately
+/// covers indexed colors, CJK glyph widths and a live prompt so captures catch
+/// broken ANSI parsing or cursor placement instead of only an empty surface.
+fn scene_terminal_transcript() -> String {
+  "\u{1b}]0;monexus — zsh\u{7}" +
+  "\u{1b}[38;5;45mmonexus\u{1b}[0m " +
+  "\u{1b}[38;5;114m~/Code/MoNexus\u{1b}[0m on " +
+  "\u{1b}[38;5;214mmain\u{1b}[0m\r\n" +
+  "$ monexus status\r\n" +
+  "host      online · ws://127.0.0.1:4771/ws\r\n" +
+  "workspace monexus · /Users/scene/Code/MoNexus\r\n" +
+  "terminal  sess_scene · PTY attached\r\n" +
+  "$ moon test --target native --no-parallelize\r\n" +
+  "\u{1b}[38;5;114m158 / 158 tests passed\u{1b}[0m\r\n" +
+  "$ git status --short\r\n" +
+  " M apps/desktop/app/ui.mbt\r\n" +
+  " M apps/desktop/app/terminal_canvas.mbt\r\n" +
+  "?? apps/desktop/app/terminal_emulator.mbt\r\n" +
+  "$ printf '你好，MoNexus\\n'\r\n" +
+  "你好，MoNexus\r\n" +
+  "$ "
+}
+
+///|
 pub(all) struct HostStatusSnapshot {
   host_id : String
   version : String
@@ -1102,12 +1168,7 @@ pub(all) enum Msg {
   BotsLoaded(Array[@contracts.BotRecord])
   ChatsLoaded(Array[@contracts.ChatDetail])
   ChatOpened(@contracts.ChatDetail)
-  ChatMessagesLoaded(
-    String,
-    Array[@contracts.ChatMessage],
-    String,
-    Bool,
-  )
+  ChatMessagesLoaded(String, Array[@contracts.ChatMessage], String, Bool)
   ChatReadLoaded(String, @contracts.ChatReadResult)
   ChatSent(@contracts.ChatMessage, @contracts.AgentSession)
   ChatStopped(@contracts.AgentSession, Bool)
@@ -1124,6 +1185,7 @@ pub(all) enum Msg {
   ChatDraftWorktree(String)
   ChatDraftAgent(String)
   ChatDraftPicker(ChatPicker)
+  ChatDraftPickerExpanded(ChatPicker, Bool)
   ChatGitStatusLoaded(String, String, String)
   ChatGitDiffLoaded(String, String, String, String)
   ChatGitReviewFailed(String, String, String)
@@ -1218,7 +1280,6 @@ pub(all) enum Msg {
   ProjectSaveFile
   ProjectRefresh
   ProjectRefreshDiff
-  ProjectTerminalInput(String)
   ProjectTerminalOpened(String, String, Int64, Bool)
   ProjectTerminalOutput(String, Int64, String, Bool)
   ProjectTerminalFailed(String, String)
@@ -1230,9 +1291,13 @@ pub(all) enum Msg {
   ProjectTerminalClear
   ProjectTerminalClose
   ProjectTerminalStop
-  ProjectTerminalHistory(String)
-  ProjectTerminalTranscriptEdited(String)
-  ProjectTerminalSend
+  ProjectTerminalKey(String)
+  ProjectTerminalScroll(Int32)
+  ProjectTerminalSelectBegin(Int32, Int32)
+  ProjectTerminalSelectMove(Int32, Int32)
+  ProjectTerminalSelectEnd
+  ProjectTerminalSelectRange(Int32, Int32, Int32, Int32)
+  ProjectTerminalSelectAll
   ProjectWorktreeBranch(String)
   ProjectWorktreePath(String)
   ProjectCreateWorktree
@@ -1327,7 +1392,7 @@ pub(all) enum Msg {
   FloatNoteSelection(String, Int32, @core.TextRange?)
   FloatNoteCommand(String, @richtext.MarkdownEditorCommand)
   FloatNoteSourceMode(String, Bool)
-  FloatNoteStored(String, Int, Bool, String)
+  FloatNoteStored(String, Int32, Bool, String)
   FloatWorkspaceRestored(FloatWorkspaceRestore)
   FloatHeaderDrag(@core.DragGesturePhase, Double, Double)
   FloatResizeDrag(@core.DragGesturePhase, Double, Double)
@@ -1391,15 +1456,7 @@ pub(all) enum MachineCommand {
   ChatSend(String, String)
   ChatStop(String, String)
   BotAgentList(String)
-  BotAgentCreate(
-    String,
-    String,
-    String,
-    String,
-    String,
-    Array[String],
-    String,
-  )
+  BotAgentCreate(String, String, String, String, String, Array[String], String)
   BotAgentSuspend(String, String)
   BotAgentRetire(String, String)
   ProjectCatalog
@@ -1522,17 +1579,19 @@ pub fn token_status_text_in(status : String, lang : Lang) -> String {
       tr(lang, "unknown (host not connected)", "未知（主机未连接）")
     "missing" => tr(lang, "missing", "缺失")
     "present (host.json, never displayed)" =>
-      tr(lang, "present (host.json, never displayed)", "存在（host.json，从不显示）")
+      tr(
+        lang, "present (host.json, never displayed)", "存在（host.json，从不显示）",
+      )
     "present (host.json 0600, scene)" =>
-      tr(lang, "present (host.json 0600, scene)", "存在（host.json 0600，场景）")
+      tr(
+        lang, "present (host.json 0600, scene)", "存在（host.json 0600，场景）",
+      )
     _ => status
   }
 }
 
 ///|
-pub fn machine_profile_summary(
-  record : @contracts.MachineRecord,
-) -> String {
+pub fn machine_profile_summary(record : @contracts.MachineRecord) -> String {
   machine_profile_summary_in(record, English)
 }
 
@@ -1550,7 +1609,11 @@ pub fn machine_profile_summary_in(
       profile.max_parallel.to_string() +
       tr(lang, " cpus", " 核") +
       (if profile.has_docker { " · docker" } else { "" }) +
-      (if profile.has_gui { tr(lang, " · gui", " · 图形界面") } else { "" })
+      (if profile.has_gui {
+        tr(lang, " · gui", " · 图形界面")
+      } else {
+        ""
+      })
     None => tr(lang, "not probed yet", "尚未探测")
   }
 }
@@ -1712,8 +1775,10 @@ fn most_recent_workspace(
       None => true
       Some(current) =>
         workspace_recency(record) > workspace_recency(current) ||
-        (workspace_recency(record) == workspace_recency(current) &&
-          record.id < current.id)
+        (
+          workspace_recency(record) == workspace_recency(current) &&
+          record.id < current.id
+        )
     }
     if replace {
       best = Some(record)
@@ -1780,9 +1845,9 @@ fn apply_workspace_defaults(
   }
   {
     ..model,
-    agent: { ..model.agent, workspace_id: agent_workspace },
-    task: { ..model.task, workspace_id: task_workspace },
-    chat_draft: { ..model.chat_draft, workspace_id: chat_workspace },
+    agent: { ..model.agent, workspace_id: agent_workspace, },
+    task: { ..model.task, workspace_id: task_workspace, },
+    chat_draft: { ..model.chat_draft, workspace_id: chat_workspace, },
   }
 }
 
@@ -1805,8 +1870,10 @@ fn most_recent_session(
       None => true
       Some(current) =>
         session_recency(record) > session_recency(current) ||
-        (session_recency(record) == session_recency(current) &&
-          record.id < current.id)
+        (
+          session_recency(record) == session_recency(current) &&
+          record.id < current.id
+        )
     }
     if replace {
       best = Some(record)
@@ -1855,7 +1922,9 @@ fn chat_detail_by_id(
 }
 
 ///|
-fn chat_projection_from_detail(detail : @contracts.ChatDetail) -> ChatProjection {
+fn chat_projection_from_detail(
+  detail : @contracts.ChatDetail,
+) -> ChatProjection {
   let chat = detail.chat
   let agent_name = match detail.agent {
     Some(agent) => agent.name
@@ -1909,10 +1978,7 @@ fn chats_with_detail(
   let mut replaced = false
   for record in records {
     if record.id == next.id {
-      out.push({
-        ..next,
-        pending_decision: record.pending_decision,
-      })
+      out.push({ ..next, pending_decision: record.pending_decision, })
       replaced = true
     } else {
       out.push(record)
@@ -2099,7 +2165,10 @@ fn membership_bot_label(model : Model, bot_id : String) -> String {
 }
 
 ///|
-fn bots_in_project(model : Model, project_id : String) -> Array[@contracts.BotRecord] {
+fn bots_in_project(
+  model : Model,
+  project_id : String,
+) -> Array[@contracts.BotRecord] {
   if project_id == "" {
     return model.bots.copy()
   }
@@ -2198,19 +2267,14 @@ fn reconcile_chat_draft_membership(model : Model) -> Model {
   } else {
     ""
   }
-  {
-    ..model,
-    chat_draft: {
-      ..model.chat_draft,
-      bot_id,
-      agent_id,
-      message,
-    },
-  }
+  { ..model, chat_draft: { ..model.chat_draft, bot_id, agent_id, message, }, }
 }
 
 ///|
-fn chats_in_project(model : Model, project_id : String) -> Array[ChatProjection] {
+fn chats_in_project(
+  model : Model,
+  project_id : String,
+) -> Array[ChatProjection] {
   if project_id == "" {
     return model.chats.copy()
   }
@@ -2269,10 +2333,7 @@ fn project_chats_filtered(
 }
 
 ///|
-fn chats_for_bot(
-  model : Model,
-  bot_id : String,
-) -> Array[ChatProjection] {
+fn chats_for_bot(model : Model, bot_id : String) -> Array[ChatProjection] {
   let out : Array[ChatProjection] = []
   for chat in model.chats {
     if bot_id == "" ||
@@ -2401,14 +2462,14 @@ fn remember_worktrees(
   let mut replaced = false
   for entry in model.worktrees {
     if entry.workspace_id == workspace_id {
-      next.push({ workspace_id, records, loaded: true })
+      next.push({ workspace_id, records, loaded: true, })
       replaced = true
     } else {
       next.push(entry)
     }
   }
   if !replaced {
-    next.push({ workspace_id, records, loaded: true })
+    next.push({ workspace_id, records, loaded: true, })
   }
   next
 }
@@ -2526,11 +2587,15 @@ pub fn model_route(model : Model) -> String {
         RouteBot(id) => id
         _ => ""
       }
-      route_path(RouteBot(if model.selected_bot != "" {
-        model.selected_bot
-      } else {
-        route_id
-      }))
+      route_path(
+        RouteBot(
+          if model.selected_bot != "" {
+            model.selected_bot
+          } else {
+            route_id
+          },
+        ),
+      )
     }
     Workroom =>
       if model.selected_chat != "" && !model.composing_new_chat {
@@ -2547,21 +2612,22 @@ pub fn model_route(model : Model) -> String {
         RouteProjects(id) => id
         _ => ""
       }
-      route_path(RouteProjects(if model.project.selected_project != "" {
-        model.project.selected_project
-      } else {
-        route_id
-      }))
+      route_path(
+        RouteProjects(
+          if model.project.selected_project != "" {
+            model.project.selected_project
+          } else {
+            route_id
+          },
+        ),
+      )
     }
     _ => model.page.label().to_lower()
   }
 }
 
 ///|
-fn chat_by_id(
-  records : Array[ChatProjection],
-  id : String,
-) -> ChatProjection? {
+fn chat_by_id(records : Array[ChatProjection], id : String) -> ChatProjection? {
   for record in records {
     if record.id == id {
       return Some(record)
@@ -2603,19 +2669,13 @@ fn bot_name(record : @contracts.BotRecord) -> String {
 }
 
 ///|
-fn bot_identity_for(model : Model, record : @contracts.BotRecord) -> BotIdentity {
-  let summary =
-    tr(model.lang, "Bot identity", "Bot 身份") +
-    (if record.state == "" {
-      ""
-    } else {
-      " · " + record.state
-    }) +
-    (if record.home == "" {
-      ""
-    } else {
-      " · " + record.home
-    })
+fn bot_identity_for(
+  model : Model,
+  record : @contracts.BotRecord,
+) -> BotIdentity {
+  let summary = tr(model.lang, "Bot identity", "Bot 身份") +
+    (if record.state == "" { "" } else { " · " + record.state }) +
+    (if record.home == "" { "" } else { " · " + record.home })
   {
     id: record.id,
     name: bot_name(record),
@@ -2635,17 +2695,12 @@ fn session_bot_identity(
   } else {
     record.agent_name
   }
-  let summary =
-    (if record.workspace_id == "" {
+  let summary = (if record.workspace_id == "" {
       tr(model.lang, "Current agent session", "当前智能体会话")
     } else {
       workspace_context_name(model, record.workspace_id)
     }) +
-    (if record.mode == "" {
-      ""
-    } else {
-      " · " + record.mode
-    })
+    (if record.mode == "" { "" } else { " · " + record.mode })
   {
     id: record.agent_id,
     name,
@@ -2656,10 +2711,7 @@ fn session_bot_identity(
 }
 
 ///|
-fn chat_identity_for(
-  model : Model,
-  record : ChatProjection,
-) -> ChatIdentity {
+fn chat_identity_for(model : Model, record : ChatProjection) -> ChatIdentity {
   {
     id: record.id,
     bot_id: record.bot_id,
@@ -2804,14 +2856,12 @@ fn compact_time(value : String) -> String {
 fn task_group_of(status : String) -> BotWorkGroup {
   match status {
     @contracts.TASK_STATUS_RUNNING => BotWorkActive
-    @contracts.TASK_STATUS_WAITING_APPROVAL |
-    @contracts.TASK_STATUS_WAITING_OWNER |
-    @contracts.TASK_STATUS_BLOCKED =>
-      BotWorkWaiting
-    @contracts.TASK_STATUS_DRAFT |
-    @contracts.TASK_STATUS_PLANNED |
-    @contracts.TASK_STATUS_READY =>
-      BotWorkPlanned
+    @contracts.TASK_STATUS_WAITING_APPROVAL
+    | @contracts.TASK_STATUS_WAITING_OWNER
+    | @contracts.TASK_STATUS_BLOCKED => BotWorkWaiting
+    @contracts.TASK_STATUS_DRAFT
+    | @contracts.TASK_STATUS_PLANNED
+    | @contracts.TASK_STATUS_READY => BotWorkPlanned
     _ => BotWorkClosed
   }
 }
@@ -2828,109 +2878,111 @@ fn short_metadata_id(value : String) -> String {
 ///|
 /// Pure update: returns the next model plus the commands the command worker
 /// should run. `update` below is the model-only view used by tests.
-pub fn update_full(
-  model : Model,
-  msg : Msg,
-) -> (Model, Array[MachineCommand]) {
+pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
   let none : Array[MachineCommand] = []
   match msg {
-    SelectPage(page) => (
-      {
-        ..model,
-        page,
-        selected_bot: if page == BotDetail && model.selected_bot == "" {
-          active_bot_identity(model).id
-        } else {
-          model.selected_bot
+    SelectPage(page) =>
+      (
+        {
+          ..model,
+          page,
+          selected_bot: if page == BotDetail && model.selected_bot == "" {
+            active_bot_identity(model).id
+          } else {
+            model.selected_bot
+          },
+          route_target: match page {
+            Workroom =>
+              if model.selected_chat != "" && !model.composing_new_chat {
+                RouteChat(model.selected_chat)
+              } else {
+                RouteWorkroom
+              }
+            BotDetail =>
+              RouteBot(
+                if model.selected_bot == "" {
+                  active_bot_identity(model).id
+                } else {
+                  model.selected_bot
+                },
+              )
+            Manage => RouteProjects(model.project.selected_project)
+            _ => RouteWorkroom
+          },
+          hover_row: "",
+          scroll_epoch: model.scroll_epoch + 1,
         },
-        route_target: match page {
+        match page {
           Workroom =>
-            if model.selected_chat != "" && !model.composing_new_chat {
-              RouteChat(model.selected_chat)
-            } else {
-              RouteWorkroom
-            }
+            [
+              AgentList,
+              BotList,
+              ChatList("", ""),
+              ProjectList,
+              ProjectCatalog,
+              RefreshMachines,
+              TaskRefresh(model.task.event_seq),
+              DecisionList(""),
+            ]
           BotDetail =>
-            RouteBot(if model.selected_bot == "" {
-              active_bot_identity(model).id
-            } else {
-              model.selected_bot
-            })
-          Manage => RouteProjects(model.project.selected_project)
-          _ => RouteWorkroom
+            [
+              AgentList,
+              BotList,
+              ChatList("", ""),
+              ProjectList,
+              ProjectCatalog,
+              RefreshMachines,
+              TaskRefresh(model.task.event_seq),
+            ]
+          Inbox => [DecisionList("")]
+          Tasks =>
+            [TaskRefresh(model.task.event_seq), ProjectList, RefreshMachines]
+          Manage =>
+            match model.manage_tab {
+              ManageProjects =>
+                [
+                  ProjectList,
+                  ProjectCatalog,
+                  BotList,
+                  ChatList("", ""),
+                  RefreshMachines,
+                ]
+              ManageMachines => [RefreshMachines]
+            }
+          _ => none
         },
-        hover_row: "",
-        scroll_epoch: model.scroll_epoch + 1,
-      },
-      match page {
-        Workroom => [
-          AgentList,
-          BotList,
-          ChatList("", ""),
-          ProjectList,
-          ProjectCatalog,
-          RefreshMachines,
-          TaskRefresh(model.task.event_seq),
-          DecisionList(""),
-        ]
-        BotDetail => [
-          AgentList,
-          BotList,
-          ChatList("", ""),
-          ProjectList,
-          ProjectCatalog,
-          RefreshMachines,
-          TaskRefresh(model.task.event_seq),
-        ]
-        Inbox => [DecisionList("")]
-        Tasks => [TaskRefresh(model.task.event_seq), ProjectList, RefreshMachines]
-        Manage =>
-          match model.manage_tab {
-            ManageProjects => [
+      )
+    SelectManageTab(tab) =>
+      (
+        {
+          ..model,
+          page: Manage,
+          manage_tab: tab,
+          route_target: match tab {
+            ManageProjects => RouteProjects(model.project.selected_project)
+            ManageMachines => RouteWorkroom
+          },
+          hover_row: "",
+          scroll_epoch: model.scroll_epoch + 1,
+        },
+        match tab {
+          ManageProjects =>
+            [
               ProjectList,
               ProjectCatalog,
               BotList,
               ChatList("", ""),
               RefreshMachines,
             ]
-            ManageMachines => [RefreshMachines]
-          }
-        _ => none
-      },
-    )
-    SelectManageTab(tab) => (
-      {
-        ..model,
-        page: Manage,
-        manage_tab: tab,
-        route_target: match tab {
-          ManageProjects => RouteProjects(model.project.selected_project)
-          ManageMachines => RouteWorkroom
+          ManageMachines => [RefreshMachines]
         },
-        hover_row: "",
-        scroll_epoch: model.scroll_epoch + 1,
-      },
-      match tab {
-        ManageProjects => [
-          ProjectList,
-          ProjectCatalog,
-          BotList,
-          ChatList("", ""),
-          RefreshMachines,
-        ]
-        ManageMachines => [RefreshMachines]
-      },
-    )
+      )
     SelectBot(bot_id) => {
       let latest = latest_chat_for_bot(model.chats, bot_id)
       match latest {
         Some(chat) =>
           update_full(
-            {
-              ..model,
-              selected_bot: bot_id,
-              hover_row: "",
-            },
+            { ..model, selected_bot: bot_id, hover_row: "", },
             SelectChat(chat.id),
           )
         None =>
@@ -2959,56 +3011,56 @@ pub fn update_full(
           )
       }
     }
-    OpenBotDetail(bot_id) => (
-      {
-        ..model,
-        page: BotDetail,
-        bot_tab: BotHome,
-        selected_bot: if bot_id == "" {
-          active_bot_identity(model).id
-        } else {
-          bot_id
+    OpenBotDetail(bot_id) =>
+      (
+        {
+          ..model,
+          page: BotDetail,
+          bot_tab: BotHome,
+          selected_bot: if bot_id == "" {
+            active_bot_identity(model).id
+          } else {
+            bot_id
+          },
+          bot_work_open: "",
+          bot_agent_manage: false,
+          bot_comment_note: "",
+          composing_new_chat: false,
+          route_target: RouteBot(
+            if bot_id == "" {
+              active_bot_identity(model).id
+            } else {
+              bot_id
+            },
+          ),
+          hover_row: "",
+          scroll_epoch: model.scroll_epoch + 1,
         },
-        bot_work_open: "",
-        bot_agent_manage: false,
-        bot_comment_note: "",
-        composing_new_chat: false,
-        route_target: RouteBot(if bot_id == "" {
-          active_bot_identity(model).id
-        } else {
-          bot_id
-        }),
-        hover_row: "",
-        scroll_epoch: model.scroll_epoch + 1,
-      },
-      [
-        AgentList,
-        BotList,
-        ChatList("", ""),
-        BotAgentList(if bot_id == "" {
-          active_bot_identity(model).id
-        } else {
-          bot_id
-        }),
-        ProjectList,
-        ProjectCatalog,
-        ProjectMembershipList,
-        RefreshMachines,
-        TaskRefresh(model.task.event_seq),
-      ],
-    )
-    SelectComposerBot(bot_id) => (
-      {
-        ..model,
-        selected_bot: bot_id,
-        composer_bot_picker_open: false,
-      },
-      none,
-    )
-    ComposerBotPicker(open) => (
-      { ..model, composer_bot_picker_open: open },
-      none,
-    )
+        [
+          AgentList,
+          BotList,
+          ChatList("", ""),
+          BotAgentList(
+            if bot_id == "" {
+              active_bot_identity(model).id
+            } else {
+              bot_id
+            },
+          ),
+          ProjectList,
+          ProjectCatalog,
+          ProjectMembershipList,
+          RefreshMachines,
+          TaskRefresh(model.task.event_seq),
+        ],
+      )
+    SelectComposerBot(bot_id) =>
+      (
+        { ..model, selected_bot: bot_id, composer_bot_picker_open: false, },
+        none,
+      )
+    ComposerBotPicker(open) =>
+      ({ ..model, composer_bot_picker_open: open, }, none)
     SelectChat(chat_id) =>
       match chat_by_id(model.chats, chat_id) {
         Some(chat) => {
@@ -3091,17 +3143,18 @@ pub fn update_full(
             [ChatGet(chat.id)],
           )
         }
-        None => (
-          {
-            ..model,
-            chat_error: tr(
-              model.lang,
-              "Chat is not in the loaded projection",
-              "对话不在已加载的投影中",
-            ),
-          },
-          none,
-        )
+        None =>
+          (
+            {
+              ..model,
+              chat_error: tr(
+                model.lang,
+                "Chat is not in the loaded projection",
+                "对话不在已加载的投影中",
+              ),
+            },
+            none,
+          )
       }
     NewChat => {
       let project_id = if model.page == Manage {
@@ -3240,77 +3293,71 @@ pub fn update_full(
         },
       )
     }
-    CancelNewChat => (
-      {
-        ..model,
-        composing_new_chat: false,
-        page: Workroom,
-        chat_draft: { ..model.chat_draft, busy: false, message: "" },
-        chat_get_chat: "",
-        chat_messages_in_flight: false,
-        chat_read_in_flight: false,
-        chat_poll_in_flight: false,
-        route_target: if model.selected_chat == "" {
-          RouteWorkroom
-        } else {
-          RouteChat(model.selected_chat)
+    CancelNewChat =>
+      (
+        {
+          ..model,
+          composing_new_chat: false,
+          page: Workroom,
+          chat_draft: { ..model.chat_draft, busy: false, message: "", },
+          chat_get_chat: "",
+          chat_messages_in_flight: false,
+          chat_read_in_flight: false,
+          chat_poll_in_flight: false,
+          route_target: if model.selected_chat == "" {
+            RouteWorkroom
+          } else {
+            RouteChat(model.selected_chat)
+          },
+          scroll_epoch: model.scroll_epoch + 1,
         },
-        scroll_epoch: model.scroll_epoch + 1,
-      },
-      none,
-    )
-    SelectBotTab(tab) => (
-      {
-        ..model,
-        page: BotDetail,
-        bot_tab: tab,
-        selected_bot: if model.selected_bot == "" {
-          active_bot_identity(model).id
-        } else {
-          model.selected_bot
+        none,
+      )
+    SelectBotTab(tab) =>
+      (
+        {
+          ..model,
+          page: BotDetail,
+          bot_tab: tab,
+          selected_bot: if model.selected_bot == "" {
+            active_bot_identity(model).id
+          } else {
+            model.selected_bot
+          },
+          bot_agent_manage: false,
+          route_target: RouteBot(
+            if model.selected_bot == "" {
+              active_bot_identity(model).id
+            } else {
+              model.selected_bot
+            },
+          ),
+          scroll_epoch: model.scroll_epoch + 1,
         },
-        bot_agent_manage: false,
-        route_target: RouteBot(if model.selected_bot == "" {
-          active_bot_identity(model).id
-        } else {
-          model.selected_bot
-        }),
-        scroll_epoch: model.scroll_epoch + 1,
-      },
-      match tab {
-        BotAgents => [BotAgentList(model.selected_bot)]
-        BotChats => [ChatList("", "")]
-        _ => none
-      },
-    )
-    ToggleBotWorkItem(task_id) => (
-      {
-        ..model,
-        bot_work_open: if model.bot_work_open == task_id {
-          ""
-        } else {
-          task_id
+        match tab {
+          BotAgents => [BotAgentList(model.selected_bot)]
+          BotChats => [ChatList("", "")]
+          _ => none
         },
-      },
-      none,
-    )
-    OpenBotWorkItem(task_id) => (
-      { ..model, bot_work_open: task_id },
-      none,
-    )
-    CloseBotWorkItem => ({ ..model, bot_work_open: "" }, none)
-    ToggleBotShowAll => (
-      { ..model, bot_show_all: !model.bot_show_all },
-      none,
-    )
-    SetBotAgentManage(open) => (
-      { ..model, bot_agent_manage: open },
-      none,
-    )
-    BotCommentDraft(value) => (
-      { ..model, bot_comment: value, bot_comment_note: "" },
-      none,
-    )
+      )
+    ToggleBotWorkItem(task_id) =>
+      (
+        {
+          ..model,
+          bot_work_open: if model.bot_work_open == task_id {
+            ""
+          } else {
+            task_id
+          },
+        },
+        none,
+      )
+    OpenBotWorkItem(task_id) => ({ ..model, bot_work_open: task_id, }, none)
+    CloseBotWorkItem => ({ ..model, bot_work_open: "", }, none)
+    ToggleBotShowAll => ({ ..model, bot_show_all: !model.bot_show_all, }, none)
+    SetBotAgentManage(open) => ({ ..model, bot_agent_manage: open, }, none)
+    BotCommentDraft(value) =>
+      ({ ..model, bot_comment: value, bot_comment_note: "", }, none)
     BotCommentSave =>
       if model.bot_comment.trim() == "" {
         (
@@ -3394,7 +3441,7 @@ pub fn update_full(
           chat_draft: if model.composing_new_chat &&
             model.chat_draft.bot_id == "" &&
             selected_bot != "" {
-            { ..model.chat_draft, bot_id: selected_bot }
+            { ..model.chat_draft, bot_id: selected_bot, }
           } else {
             model.chat_draft
           },
@@ -3403,7 +3450,11 @@ pub fn update_full(
           route_target,
           route_note,
         },
-        if selected_bot == "" { none } else { [BotAgentList(selected_bot)] },
+        if selected_bot == "" {
+          none
+        } else {
+          [BotAgentList(selected_bot)]
+        },
       )
     }
     ChatsLoaded(records) => {
@@ -3460,8 +3511,11 @@ pub fn update_full(
           }
         _ => ()
       }
-      if open_chat == "" && page == Workroom && model.selected_chat == "" &&
-        selected_chat != "" && !model.composing_new_chat {
+      if open_chat == "" &&
+        page == Workroom &&
+        model.selected_chat == "" &&
+        selected_chat != "" &&
+        !model.composing_new_chat {
         open_chat = selected_chat
       }
       let commands : Array[MachineCommand] = []
@@ -3487,87 +3541,86 @@ pub fn update_full(
     ChatOpened(detail) =>
       if model.page != Workroom ||
         (model.composing_new_chat && !model.chat_draft.busy) ||
-        (model.chat_get_chat != "" &&
-          model.chat_get_chat != detail.chat.id) {
+        (model.chat_get_chat != "" && model.chat_get_chat != detail.chat.id) {
         // A late chat.get must not pull the owner back from another route, a
         // fresh New Chat draft, or a newer Chat selection.
         (model, none)
       } else {
-      let chats = chats_with_detail(model.chats, detail)
-      let details = details_with(model.chat_details, detail)
-      let chat = chat_projection_from_detail(detail)
-      let session_id = detail_session_id(detail)
-      let workspace_id = match detail.active_agent_session {
-        Some(session) =>
-          if session.workspace_id == "" {
-            chat_default_workspace_id(model)
-          } else {
-            session.workspace_id
-          }
-        None => chat_default_workspace_id(model)
-      }
-      let worktree_id = match detail.active_agent_session {
-        Some(session) => session.worktree_id
-        None => ""
-      }
-      let commands : Array[MachineCommand] = [
-        ChatMessages(chat.id, "", 50),
-      ]
-      if session_id != "" {
-        commands.push(ChatRead(chat.id, 0L))
-      }
-      if workspace_id != "" {
-        commands.push(ProjectListWorktrees(workspace_id))
-        commands.push(ChatGitStatus(workspace_id, worktree_id))
-        commands.push(ChatGitDiff(workspace_id, "", worktree_id))
-      }
-      (
-        {
-          ..model,
-          page: Workroom,
-          chats,
-          chat_details: details,
-          chats_loaded: true,
-          selected_chat: chat.id,
-          selected_bot: if chat.bot_id == "" {
-            model.selected_bot
-          } else {
-            chat.bot_id
+        let chats = chats_with_detail(model.chats, detail)
+        let details = details_with(model.chat_details, detail)
+        let chat = chat_projection_from_detail(detail)
+        let session_id = detail_session_id(detail)
+        let workspace_id = match detail.active_agent_session {
+          Some(session) =>
+            if session.workspace_id == "" {
+              chat_default_workspace_id(model)
+            } else {
+              session.workspace_id
+            }
+          None => chat_default_workspace_id(model)
+        }
+        let worktree_id = match detail.active_agent_session {
+          Some(session) => session.worktree_id
+          None => ""
+        }
+        let commands : Array[MachineCommand] = [ChatMessages(chat.id, "", 50)]
+        if session_id != "" {
+          commands.push(ChatRead(chat.id, 0L))
+        }
+        if workspace_id != "" {
+          commands.push(ProjectListWorktrees(workspace_id))
+          commands.push(ChatGitStatus(workspace_id, worktree_id))
+          commands.push(ChatGitDiff(workspace_id, "", worktree_id))
+        }
+        (
+          {
+            ..model,
+            page: Workroom,
+            chats,
+            chat_details: details,
+            chats_loaded: true,
+            selected_chat: chat.id,
+            selected_bot: if chat.bot_id == "" {
+              model.selected_bot
+            } else {
+              chat.bot_id
+            },
+            composing_new_chat: false,
+            chat_messages_chat: chat.id,
+            chat_messages_after: "",
+            chat_messages_loaded: false,
+            chat_read_cursor: 0L,
+            chat_live_text: "",
+            chat_session_state: chat.agent_state,
+            chat_pending_decision: "",
+            chat_workspace_id: workspace_id,
+            chat_worktree_id: worktree_id,
+            chat_git_status_text: "",
+            chat_git_diff_text: "",
+            chat_git_status_loading: workspace_id != "",
+            chat_git_diff_loading: workspace_id != "",
+            chat_git_review_workspace: workspace_id,
+            chat_git_review_worktree: worktree_id,
+            chat_poll_in_flight: false,
+            chat_messages_in_flight: true,
+            chat_read_in_flight: session_id != "",
+            chat_get_chat: "",
+            chat_error: "",
+            route_target: RouteChat(chat.id),
+            route_note: "",
+            chat_draft: { ..model.chat_draft, busy: false, message: "", },
+            scroll_epoch: model.scroll_epoch + 1,
           },
-          composing_new_chat: false,
-          chat_messages_chat: chat.id,
-          chat_messages_after: "",
-          chat_messages_loaded: false,
-          chat_read_cursor: 0L,
-          chat_live_text: "",
-          chat_session_state: chat.agent_state,
-          chat_pending_decision: "",
-          chat_workspace_id: workspace_id,
-          chat_worktree_id: worktree_id,
-          chat_git_status_text: "",
-          chat_git_diff_text: "",
-          chat_git_status_loading: workspace_id != "",
-          chat_git_diff_loading: workspace_id != "",
-          chat_git_review_workspace: workspace_id,
-          chat_git_review_worktree: worktree_id,
-          chat_poll_in_flight: false,
-          chat_messages_in_flight: true,
-          chat_read_in_flight: session_id != "",
-          chat_get_chat: "",
-          chat_error: "",
-          route_target: RouteChat(chat.id),
-          route_note: "",
-          chat_draft: { ..model.chat_draft, busy: false, message: "" },
-          scroll_epoch: model.scroll_epoch + 1,
-        },
-        commands,
-      )
+          commands,
+        )
       }
     ChatMessagesLoaded(chat_id, records, after, has_more) =>
       if chat_id != model.chat_messages_chat ||
-        (model.page == Workroom &&
+        (
+          model.page == Workroom &&
           model.selected_chat != "" &&
-          chat_id != model.selected_chat) {
+          chat_id != model.selected_chat
+        ) {
         (model, none)
       } else {
         let merged = merge_chat_messages(model.chat_messages, records)
@@ -3595,9 +3648,11 @@ pub fn update_full(
       }
     ChatReadLoaded(chat_id, read) =>
       if chat_id != model.chat_messages_chat ||
-        (model.page == Workroom &&
+        (
+          model.page == Workroom &&
           model.selected_chat != "" &&
-          chat_id != model.selected_chat) {
+          chat_id != model.selected_chat
+        ) {
         (model, none)
       } else {
         let live = if read.cursor > model.chat_read_cursor {
@@ -3635,41 +3690,39 @@ pub fn update_full(
             chat_read_in_flight: false,
             chat_error: "",
           },
-          if pending_changed { [DecisionList("")] } else { none },
+          if pending_changed {
+            [DecisionList("")]
+          } else {
+            none
+          },
         )
       }
     ChatSent(message, session) => {
       let messages = merge_chat_messages(model.chat_messages, [message])
       let chats = match chat_by_id(model.chats, message.chat_id) {
         Some(chat) =>
-          chats_with_detail(
-            model.chats,
-            {
-              chat: {
-                id: chat.id,
-                org_id: "",
-                title: chat.title,
-                project_id: chat.project_id,
-                summary_ref: "",
-                state: chat.state,
-                created_at: chat.created_at,
-                updated_at: message.created_at,
-                archived_at: "",
-              },
-              participants: match chat_detail_by_id(
-                model.chat_details,
-                chat.id,
-              ) {
-                Some(detail) => detail.participants
-                None => []
-              },
-              active_agent_session: Some(session),
-              agent: match chat_detail_by_id(model.chat_details, chat.id) {
-                Some(detail) => detail.agent
-                None => None
-              },
+          chats_with_detail(model.chats, {
+            chat: {
+              id: chat.id,
+              org_id: "",
+              title: chat.title,
+              project_id: chat.project_id,
+              summary_ref: "",
+              state: chat.state,
+              created_at: chat.created_at,
+              updated_at: message.created_at,
+              archived_at: "",
             },
-          )
+            participants: match chat_detail_by_id(model.chat_details, chat.id) {
+              Some(detail) => detail.participants
+              None => []
+            },
+            active_agent_session: Some(session),
+            agent: match chat_detail_by_id(model.chat_details, chat.id) {
+              Some(detail) => detail.agent
+              None => None
+            },
+          })
         None => model.chats
       }
       (
@@ -3685,41 +3738,44 @@ pub fn update_full(
           chat_notice: tr(model.lang, "Message sent", "消息已发送"),
           chat_error: "",
         },
-        [ChatMessages(message.chat_id, last_chat_message_id(model.chat_messages), 50)],
+        [
+          ChatMessages(
+            message.chat_id,
+            last_chat_message_id(model.chat_messages),
+            50,
+          ),
+        ],
       )
     }
     ChatStopped(session, stopped) => {
       let mut chats = model.chats
       match chat_by_id(model.chats, session.chat_id) {
         Some(chat) =>
-          chats = chats_with_detail(
-            model.chats,
-            {
-              chat: {
-                id: chat.id,
-                org_id: "",
-                title: chat.title,
-                project_id: chat.project_id,
-                summary_ref: "",
-                state: chat.state,
-                created_at: chat.created_at,
-                updated_at: session.updated_at,
-                archived_at: "",
-              },
-              participants: chat.participants.map(fn(bot_id) {
-                @contracts.ChatParticipant::new(
-                  chat_id=chat.id,
-                  bot_id~,
-                  added_at="",
-                )
-              }),
-              active_agent_session: Some(session),
-              agent: match chat_detail_by_id(model.chat_details, chat.id) {
-                Some(detail) => detail.agent
-                None => None
-              },
+          chats = chats_with_detail(model.chats, {
+            chat: {
+              id: chat.id,
+              org_id: "",
+              title: chat.title,
+              project_id: chat.project_id,
+              summary_ref: "",
+              state: chat.state,
+              created_at: chat.created_at,
+              updated_at: session.updated_at,
+              archived_at: "",
             },
-          )
+            participants: chat.participants.map(fn(bot_id) {
+              @contracts.ChatParticipant::new(
+                chat_id=chat.id,
+                bot_id~,
+                added_at="",
+              )
+            }),
+            active_agent_session: Some(session),
+            agent: match chat_detail_by_id(model.chat_details, chat.id) {
+              Some(detail) => detail.agent
+              None => None
+            },
+          })
         None => ()
       }
       (
@@ -3933,48 +3989,49 @@ pub fn update_full(
           )
         }
       }
-    ChatError(chat_id, message) => (
-      {
-        ..model,
-        chat_error: message,
-        chat_draft: if message.has_prefix("chat.") {
-          { ..model.chat_draft, busy: false, message }
-        } else {
-          model.chat_draft
+    ChatError(chat_id, message) =>
+      (
+        {
+          ..model,
+          chat_error: message,
+          chat_draft: if message.has_prefix("chat.") {
+            { ..model.chat_draft, busy: false, message, }
+          } else {
+            model.chat_draft
+          },
+          agent_draft: if message.has_prefix("bot.agent.") {
+            { ..model.agent_draft, busy: false, message, }
+          } else {
+            model.agent_draft
+          },
+          chat_poll_in_flight: if chat_id == model.selected_chat ||
+            chat_id == "" {
+            false
+          } else {
+            model.chat_poll_in_flight
+          },
+          chat_messages_in_flight: if chat_id == model.selected_chat ||
+            chat_id == "" {
+            false
+          } else {
+            model.chat_messages_in_flight
+          },
+          chat_read_in_flight: if chat_id == model.selected_chat ||
+            chat_id == "" {
+            false
+          } else {
+            model.chat_read_in_flight
+          },
+          chat_get_chat: if chat_id != "" &&
+            (chat_id == model.selected_chat || chat_id == model.chat_get_chat) {
+            ""
+          } else {
+            model.chat_get_chat
+          },
         },
-        agent_draft: if message.has_prefix("bot.agent.") {
-          { ..model.agent_draft, busy: false, message }
-        } else {
-          model.agent_draft
-        },
-        chat_poll_in_flight: if chat_id == model.selected_chat ||
-          chat_id == "" {
-          false
-        } else {
-          model.chat_poll_in_flight
-        },
-        chat_messages_in_flight: if chat_id == model.selected_chat ||
-          chat_id == "" {
-          false
-        } else {
-          model.chat_messages_in_flight
-        },
-        chat_read_in_flight: if chat_id == model.selected_chat ||
-          chat_id == "" {
-          false
-        } else {
-          model.chat_read_in_flight
-        },
-        chat_get_chat: if chat_id != "" &&
-          (chat_id == model.selected_chat || chat_id == model.chat_get_chat) {
-          ""
-        } else {
-          model.chat_get_chat
-        },
-      },
-      none,
-    )
-    ChatNotice(text) => ({ ..model, chat_notice: text }, none)
+        none,
+      )
+    ChatNotice(text) => ({ ..model, chat_notice: text, }, none)
     ChatGitStatusLoaded(workspace_id, worktree_id, text) =>
       if workspace_id != model.chat_git_review_workspace ||
         worktree_id != model.chat_git_review_worktree {
@@ -3995,11 +4052,7 @@ pub fn update_full(
         (model, none)
       } else {
         (
-          {
-            ..model,
-            chat_git_diff_text: text,
-            chat_git_diff_loading: false,
-          },
+          { ..model, chat_git_diff_text: text, chat_git_diff_loading: false, },
           none,
         )
       }
@@ -4038,7 +4091,6 @@ pub fn update_full(
                 root: record.root,
                 terminal_id: "",
                 terminal_text: "",
-                terminal_input: "",
                 terminal_cursor: 0L,
                 terminal_focus: false,
                 terminal_state: TerminalClosed,
@@ -4049,28 +4101,27 @@ pub fn update_full(
                 terminal_target_cols: 0,
                 terminal_pty_rows: 0,
                 terminal_pty_cols: 0,
-                terminal_history: [],
+                terminal_emulator: terminal_new_emulator(),
               },
             }
           }
           update_full(base, ProjectTerminalFocus)
         }
-        None => (
-          {
-            ..model,
-            chat_error: tr(
-              model.lang,
-              "Load the Chat workspace before opening its terminal.",
-              "打开终端前请先加载对话工作区。",
-            ),
-          },
-          none,
-        )
+        None =>
+          (
+            {
+              ..model,
+              chat_error: tr(
+                model.lang,
+                "Load the Chat workspace before opening its terminal.",
+                "打开终端前请先加载对话工作区。",
+              ),
+            },
+            none,
+          )
       }
-    ChatDraftTitle(value) => (
-      { ..model, chat_draft: { ..model.chat_draft, title: value } },
-      none,
-    )
+    ChatDraftTitle(value) =>
+      ({ ..model, chat_draft: { ..model.chat_draft, title: value, }, }, none)
     ChatDraftBot(bot_id) => {
       let project_id = model.chat_draft.project_id
       let allowed = if project_id == "" || bot_id == "" {
@@ -4114,7 +4165,11 @@ pub fn update_full(
             bot_agents: [],
             bot_agents_loaded: false,
           },
-          if bot_id == "" { none } else { [BotAgentList(bot_id)] },
+          if bot_id == "" {
+            none
+          } else {
+            [BotAgentList(bot_id)]
+          },
         )
       }
     }
@@ -4168,89 +4223,113 @@ pub fn update_full(
         },
       }
       (
-        {
-          ..model,
-          chat_draft: draft,
-          selected_bot: draft.bot_id,
+        { ..model, chat_draft: draft, selected_bot: draft.bot_id, },
+        if draft.bot_id == "" {
+          none
+        } else {
+          [BotAgentList(draft.bot_id)]
         },
-        if draft.bot_id == "" { none } else { [BotAgentList(draft.bot_id)] },
       )
     }
-    ChatDraftWorkspace(workspace_id) => (
-      {
-        ..model,
-        chat_draft: {
-          ..model.chat_draft,
-          workspace_id,
-          worktree_id: "",
-          create_worktree: false,
-          workspace_picker_open: false,
-          worktree_picker_open: false,
+    ChatDraftWorkspace(workspace_id) =>
+      (
+        {
+          ..model,
+          chat_draft: {
+            ..model.chat_draft,
+            workspace_id,
+            worktree_id: "",
+            create_worktree: false,
+            workspace_picker_open: false,
+            worktree_picker_open: false,
+          },
+          agent: { ..model.agent, workspace_id, },
         },
-        agent: { ..model.agent, workspace_id },
-      },
-      if workspace_id == "" {
-        none
-      } else {
-        [ProjectListWorktrees(workspace_id)]
-      },
-    )
-    ChatDraftWorktree(value) => (
-      {
-        ..model,
-        chat_draft: {
-          ..model.chat_draft,
-          worktree_id: if value == CHAT_WORKTREE_NEW { "" } else { value },
-          create_worktree: value == CHAT_WORKTREE_NEW,
-          worktree_picker_open: false,
-          message: if value == CHAT_WORKTREE_NEW {
-            tr(
-              model.lang,
-              "A new isolated worktree will be created as monexus/<short> beside the workspace root.",
-              "将在工作区根目录旁创建 monexus/<short> 隔离工作树。",
-            )
-          } else {
-            ""
+        if workspace_id == "" {
+          none
+        } else {
+          [ProjectListWorktrees(workspace_id)]
+        },
+      )
+    ChatDraftWorktree(value) =>
+      (
+        {
+          ..model,
+          chat_draft: {
+            ..model.chat_draft,
+            worktree_id: if value == CHAT_WORKTREE_NEW {
+              ""
+            } else {
+              value
+            },
+            create_worktree: value == CHAT_WORKTREE_NEW,
+            worktree_picker_open: false,
+            message: if value == CHAT_WORKTREE_NEW {
+              tr(
+                model.lang,
+                "A new isolated worktree will be created as monexus/<short> beside the workspace root.",
+                "将在工作区根目录旁创建 monexus/<short> 隔离工作树。",
+              )
+            } else {
+              ""
+            },
           },
         },
-      },
-      none,
-    )
-    ChatDraftAgent(agent_id) => (
-      {
-        ..model,
-        chat_draft: {
-          ..model.chat_draft,
-          agent_id,
-          agent_picker_open: false,
+        none,
+      )
+    ChatDraftAgent(agent_id) =>
+      (
+        {
+          ..model,
+          chat_draft: {
+            ..model.chat_draft,
+            agent_id,
+            agent_picker_open: false,
+          },
         },
-      },
-      none,
-    )
+        none,
+      )
     ChatDraftPicker(picker) => {
       let draft = match picker {
-        ChatPickerBot => {
-          ..model.chat_draft,
-          bot_picker_open: !model.chat_draft.bot_picker_open,
-        }
-        ChatPickerProject => {
-          ..model.chat_draft,
-          project_picker_open: !model.chat_draft.project_picker_open,
-        }
-        ChatPickerWorkspace => {
-          ..model.chat_draft,
-          workspace_picker_open: !model.chat_draft.workspace_picker_open,
-        }
-        ChatPickerWorktree => {
-          ..model.chat_draft,
-          worktree_picker_open: !model.chat_draft.worktree_picker_open,
-        }
-        ChatPickerAgent => {
-          ..model.chat_draft,
-          agent_picker_open: !model.chat_draft.agent_picker_open,
-        }
+        ChatPickerBot =>
+          {
+            ..model.chat_draft,
+            bot_picker_open: !model.chat_draft.bot_picker_open,
+          }
+        ChatPickerProject =>
+          {
+            ..model.chat_draft,
+            project_picker_open: !model.chat_draft.project_picker_open,
+          }
+        ChatPickerWorkspace =>
+          {
+            ..model.chat_draft,
+            workspace_picker_open: !model.chat_draft.workspace_picker_open,
+          }
+        ChatPickerWorktree =>
+          {
+            ..model.chat_draft,
+            worktree_picker_open: !model.chat_draft.worktree_picker_open,
+          }
+        ChatPickerAgent =>
+          {
+            ..model.chat_draft,
+            agent_picker_open: !model.chat_draft.agent_picker_open,
+          }
       }
-      ({ ..model, chat_draft: draft }, none)
+      ({ ..model, chat_draft: draft, }, none)
+    }
+    ChatDraftPickerExpanded(picker, open) => {
+      let draft = match picker {
+        ChatPickerBot => { ..model.chat_draft, bot_picker_open: open, }
+        ChatPickerProject => { ..model.chat_draft, project_picker_open: open, }
+        ChatPickerWorkspace =>
+          { ..model.chat_draft, workspace_picker_open: open, }
+        ChatPickerWorktree =>
+          { ..model.chat_draft, worktree_picker_open: open, }
+        ChatPickerAgent => { ..model.chat_draft, agent_picker_open: open, }
+      }
+      ({ ..model, chat_draft: draft, }, none)
     }
     ChatCreateSubmit => {
       let draft = model.chat_draft
@@ -4351,8 +4430,7 @@ pub fn update_full(
           if bot_name == "" {
             tr(model.lang, "New Chat", "新对话")
           } else {
-            tr(model.lang, "Chat with ", "与 ") +
-            bot_name
+            tr(model.lang, "Chat with ", "与 ") + bot_name
           }
         } else {
           draft.title
@@ -4397,63 +4475,62 @@ pub fn update_full(
         )
       }
     }
-    BotAgentsLoaded(bot_id, records) => (
-      {
-        ..model,
-        bot_agents: records,
-        bot_agents_bot: bot_id,
-        bot_agents_loaded: true,
-        chat_draft: if bot_id == model.chat_draft.bot_id &&
-          model.chat_draft.agent_id == "" {
-          let agent_id = sole_selectable_agent_id(records)
-          { ..model.chat_draft, agent_id }
-        } else {
-          model.chat_draft
+    BotAgentsLoaded(bot_id, records) =>
+      (
+        {
+          ..model,
+          bot_agents: records,
+          bot_agents_bot: bot_id,
+          bot_agents_loaded: true,
+          chat_draft: if bot_id == model.chat_draft.bot_id &&
+            model.chat_draft.agent_id == "" {
+            let agent_id = sole_selectable_agent_id(records)
+            { ..model.chat_draft, agent_id, }
+          } else {
+            model.chat_draft
+          },
         },
-      },
-      none,
-    )
-    AgentDraftName(value) => (
-      { ..model, agent_draft: { ..model.agent_draft, name: value } },
-      none,
-    )
-    AgentDraftSoftware(value) => (
-      {
-        ..model,
-        agent_draft: {
-          ..model.agent_draft,
-          software: value,
-          software_picker_open: false,
+        none,
+      )
+    AgentDraftName(value) =>
+      ({ ..model, agent_draft: { ..model.agent_draft, name: value, }, }, none)
+    AgentDraftSoftware(value) =>
+      (
+        {
+          ..model,
+          agent_draft: {
+            ..model.agent_draft,
+            software: value,
+            software_picker_open: false,
+          },
         },
-      },
-      none,
-    )
-    AgentDraftLaunch(value) => (
-      { ..model, agent_draft: { ..model.agent_draft, launch_kind: value } },
-      none,
-    )
-    AgentDraftCommand(value) => (
-      { ..model, agent_draft: { ..model.agent_draft, command: value } },
-      none,
-    )
-    AgentDraftArgs(value) => (
-      { ..model, agent_draft: { ..model.agent_draft, args: value } },
-      none,
-    )
-    AgentDraftSpecialty(value) => (
-      { ..model, agent_draft: { ..model.agent_draft, specialty: value } },
-      none,
-    )
-    AgentDraftSoftwarePicker(open) => (
-      {
-        ..model,
-        agent_draft: {
-          ..model.agent_draft,
-          software_picker_open: open,
+        none,
+      )
+    AgentDraftLaunch(value) =>
+      (
+        { ..model, agent_draft: { ..model.agent_draft, launch_kind: value, }, },
+        none,
+      )
+    AgentDraftCommand(value) =>
+      (
+        { ..model, agent_draft: { ..model.agent_draft, command: value, }, },
+        none,
+      )
+    AgentDraftArgs(value) =>
+      ({ ..model, agent_draft: { ..model.agent_draft, args: value, }, }, none)
+    AgentDraftSpecialty(value) =>
+      (
+        { ..model, agent_draft: { ..model.agent_draft, specialty: value, }, },
+        none,
+      )
+    AgentDraftSoftwarePicker(open) =>
+      (
+        {
+          ..model,
+          agent_draft: { ..model.agent_draft, software_picker_open: open, },
         },
-      },
-      none,
-    )
+        none,
+      )
     BotAgentCreateSubmit => {
       let draft = model.agent_draft
       let bot = bot_by_id(model.bots, model.selected_bot)
@@ -4597,49 +4674,59 @@ pub fn update_full(
         [BotAgentList(model.selected_bot)],
       )
     }
-    SuspendBotAgent(agent_id) => (
-      {
-        ..model,
-        chat_notice: tr(model.lang, "Suspending Agent...", "正在暂停 Agent..."),
-      },
-      [BotAgentSuspend(agent_id, "owner request")],
-    )
-    RetireBotAgent(agent_id) => (
-      {
-        ..model,
-        chat_notice: tr(model.lang, "Retiring Agent...", "正在停用 Agent..."),
-      },
-      [BotAgentRetire(agent_id, "owner request")],
-    )
-    BotProjectFilter(project_id) => (
-      {
-        ..model,
-        bot_project_filter: project_id,
-        bot_project_filter_open: false,
-      },
-      [ChatList("", "")],
-    )
-    BotProjectFilterPicker(open) => (
-      { ..model, bot_project_filter_open: open },
-      none,
-    )
-    SelectProject(project_id) => (
-      {
-        ..model,
-        page: Manage,
-        manage_tab: ManageProjects,
-        project: {
-          ..model.project,
-          selected_project: project_id,
-          project_picker_open: false,
-          chat_bot_filter: "",
-          chat_bot_picker_open: false,
+    SuspendBotAgent(agent_id) =>
+      (
+        {
+          ..model,
+          chat_notice: tr(
+            model.lang,
+            "Suspending Agent...",
+            "正在暂停 Agent...",
+          ),
         },
-        route_target: RouteProjects(project_id),
-        route_note: "",
-      },
-      [ProjectMembershipList, ChatList("", "")],
-    )
+        [BotAgentSuspend(agent_id, "owner request")],
+      )
+    RetireBotAgent(agent_id) =>
+      (
+        {
+          ..model,
+          chat_notice: tr(
+            model.lang,
+            "Retiring Agent...",
+            "正在停用 Agent...",
+          ),
+        },
+        [BotAgentRetire(agent_id, "owner request")],
+      )
+    BotProjectFilter(project_id) =>
+      (
+        {
+          ..model,
+          bot_project_filter: project_id,
+          bot_project_filter_open: false,
+        },
+        [ChatList("", "")],
+      )
+    BotProjectFilterPicker(open) =>
+      ({ ..model, bot_project_filter_open: open, }, none)
+    SelectProject(project_id) =>
+      (
+        {
+          ..model,
+          page: Manage,
+          manage_tab: ManageProjects,
+          project: {
+            ..model.project,
+            selected_project: project_id,
+            project_picker_open: false,
+            chat_bot_filter: "",
+            chat_bot_picker_open: false,
+          },
+          route_target: RouteProjects(project_id),
+          route_note: "",
+        },
+        [ProjectMembershipList, ChatList("", "")],
+      )
     ProjectCatalogLoaded(records) => {
       let route_project = match model.route_target {
         RouteProjects(id) => id
@@ -4677,10 +4764,11 @@ pub fn update_full(
         },
       )
     }
-    ProjectCatalogPicker(open) => (
-      { ..model, project: { ..model.project, project_picker_open: open } },
-      none,
-    )
+    ProjectCatalogPicker(open) =>
+      (
+        { ..model, project: { ..model.project, project_picker_open: open, }, },
+        none,
+      )
     ProjectMembershipsLoaded(records) => {
       let active : Array[@contracts.ProjectMembership] = []
       for record in records {
@@ -4699,10 +4787,7 @@ pub fn update_full(
     ProjectMembershipAdded(record) => {
       let next = {
         ..model,
-        project_memberships: memberships_with(
-          model.project_memberships,
-          record,
-        ),
+        project_memberships: memberships_with(model.project_memberships, record),
         project_memberships_loaded: true,
         project_membership_message: tr(
           model.lang,
@@ -4747,33 +4832,35 @@ pub fn update_full(
         [ProjectMembershipList, ChatList("", "")],
       )
     }
-    AddProjectMembership(project_id, bot_id) => (
-      { ..model, project_membership_message: "" },
-      [ProjectMembershipAdd(project_id, bot_id)],
-    )
-    RemoveProjectMembership(project_id, bot_id) => (
-      { ..model, project_membership_message: "" },
-      [ProjectMembershipRemove(project_id, bot_id, "owner request")],
-    )
-    ProjectMembershipError(message) => (
-      { ..model, project_membership_message: message },
-      none,
-    )
-    ProjectChatBotFilter(bot_id) => (
-      {
-        ..model,
-        project: {
-          ..model.project,
-          chat_bot_filter: bot_id,
-          chat_bot_picker_open: false,
+    AddProjectMembership(project_id, bot_id) =>
+      (
+        { ..model, project_membership_message: "", },
+        [ProjectMembershipAdd(project_id, bot_id)],
+      )
+    RemoveProjectMembership(project_id, bot_id) =>
+      (
+        { ..model, project_membership_message: "", },
+        [ProjectMembershipRemove(project_id, bot_id, "owner request")],
+      )
+    ProjectMembershipError(message) =>
+      ({ ..model, project_membership_message: message, }, none)
+    ProjectChatBotFilter(bot_id) =>
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            chat_bot_filter: bot_id,
+            chat_bot_picker_open: false,
+          },
         },
-      },
-      [ChatList("", "")],
-    )
-    ProjectChatBotPicker(open) => (
-      { ..model, project: { ..model.project, chat_bot_picker_open: open } },
-      none,
-    )
+        [ChatList("", "")],
+      )
+    ProjectChatBotPicker(open) =>
+      (
+        { ..model, project: { ..model.project, chat_bot_picker_open: open, }, },
+        none,
+      )
     RouteArrived(target) => {
       let mut page = model.page
       let route_target = target
@@ -4797,53 +4884,42 @@ pub fn update_full(
             id
           }
         }
-        RouteProjects(_) => {
-          page = Manage
-        }
+        RouteProjects(_) => page = Manage
       }
       match target {
         RouteProjects(id) =>
-          selected_project = if id == "" {
-            selected_project
-          } else {
-            id
-          }
+          selected_project = if id == "" { selected_project } else { id }
         _ => ()
       }
       match target {
-        RouteChat(id) => selected_bot = match chat_by_id(model.chats, id) {
-          Some(chat) => chat.bot_id
-          None => selected_bot
-        }
+        RouteChat(id) =>
+          selected_bot = match chat_by_id(model.chats, id) {
+            Some(chat) => chat.bot_id
+            None => selected_bot
+          }
         _ => ()
       }
       let commands : Array[MachineCommand] = match target {
-        RouteChat(id) => [
-          BotList,
-          ChatList("", ""),
-          ProjectCatalog,
-          ProjectMembershipList,
-          ChatGet(id),
-        ]
-        RouteBot(_) => [
-          BotList,
-          ChatList("", ""),
-          ProjectCatalog,
-          ProjectMembershipList,
-          BotAgentList(selected_bot),
-        ]
-        RouteProjects(_) => [
-          ProjectCatalog,
-          ProjectMembershipList,
-          BotList,
-          ChatList("", ""),
-        ]
-        RouteWorkroom => [
-          BotList,
-          ChatList("", ""),
-          ProjectCatalog,
-          ProjectMembershipList,
-        ]
+        RouteChat(id) =>
+          [
+            BotList,
+            ChatList("", ""),
+            ProjectCatalog,
+            ProjectMembershipList,
+            ChatGet(id),
+          ]
+        RouteBot(_) =>
+          [
+            BotList,
+            ChatList("", ""),
+            ProjectCatalog,
+            ProjectMembershipList,
+            BotAgentList(selected_bot),
+          ]
+        RouteProjects(_) =>
+          [ProjectCatalog, ProjectMembershipList, BotList, ChatList("", "")]
+        RouteWorkroom =>
+          [BotList, ChatList("", ""), ProjectCatalog, ProjectMembershipList]
       }
       (
         {
@@ -4855,10 +4931,7 @@ pub fn update_full(
           },
           selected_chat,
           selected_bot,
-          project: {
-            ..model.project,
-            selected_project,
-          },
+          project: { ..model.project, selected_project, },
           composing_new_chat: false,
           chat_get_chat: match target {
             RouteChat(id) => id
@@ -4872,50 +4945,55 @@ pub fn update_full(
         commands,
       )
     }
-    SetTheme(mode) => ({ ..model, theme_mode: mode }, none)
-    ThemeChoiceStored(status) => (
-      {
-        ..model,
-        theme_note: match status {
-          ThemeSaveOk => ""
-          ThemeSaveFailed(message) =>
-            tr(model.lang, "Appearance not saved: ", "外观偏好未保存：") + message
+    SetTheme(mode) => ({ ..model, theme_mode: mode, }, none)
+    ThemeChoiceStored(status) =>
+      (
+        {
+          ..model,
+          theme_note: match status {
+            ThemeSaveOk => ""
+            ThemeSaveFailed(message) =>
+              tr(
+                model.lang,
+                "Appearance not saved: ",
+                "外观偏好未保存：",
+              ) +
+              message
+          },
         },
-      },
-      none,
-    )
-    SetLanguage(lang) => ({ ..model, lang }, none)
-    LanguageStored(status) => (
-      {
-        ..model,
-        lang_note: match status {
-          LanguageSaveOk => ""
-          LanguageSaveFailed(message) =>
-            tr(model.lang, "Language not saved: ", "语言偏好未保存：") + message
+        none,
+      )
+    SetLanguage(lang) => ({ ..model, lang, }, none)
+    LanguageStored(status) =>
+      (
+        {
+          ..model,
+          lang_note: match status {
+            LanguageSaveOk => ""
+            LanguageSaveFailed(message) =>
+              tr(model.lang, "Language not saved: ", "语言偏好未保存：") +
+              message
+          },
         },
-      },
-      none,
-    )
-    HoverRow(key, hovered) => (
-      {
-        ..model,
-        hover_row: if hovered {
-          key
-        } else if model.hover_row == key {
-          ""
-        } else {
-          model.hover_row
+        none,
+      )
+    HoverRow(key, hovered) =>
+      (
+        {
+          ..model,
+          hover_row: if hovered {
+            key
+          } else if model.hover_row == key {
+            ""
+          } else {
+            model.hover_row
+          },
         },
-      },
-      none,
-    )
+        none,
+      )
     LinkConnecting => {
-      let host = {
-        ..model.host,
-        link: Connecting,
-        last_error: "",
-      }
-      ({ ..model, host }, none)
+      let host = { ..model.host, link: Connecting, last_error: "", }
+      ({ ..model, host, }, none)
     }
     LinkOnline(snapshot) => {
       let host = {
@@ -4933,15 +5011,11 @@ pub fn update_full(
         event_seq: snapshot.event_seq,
         last_error: "",
       }
-      ({ ..model, host }, none)
+      ({ ..model, host, }, none)
     }
     LinkOffline(reason) => {
-      let host = {
-        ..model.host,
-        link: Offline,
-        last_error: reason,
-      }
-      ({ ..model, host }, none)
+      let host = { ..model.host, link: Offline, last_error: reason, }
+      ({ ..model, host, }, none)
     }
     EventArrived(event_type, seq) => {
       let host = {
@@ -4963,7 +5037,7 @@ pub fn update_full(
       } else {
         none
       }
-      ({ ..model, host }, commands)
+      ({ ..model, host, }, commands)
     }
     MachinesLoaded(records) => {
       let machines : Array[@contracts.MachineRecord] = []
@@ -4971,74 +5045,53 @@ pub fn update_full(
         machines.push(record)
       }
       sort_machines(machines)
-      ({ ..model, machines, machines_loaded: true }, none)
+      ({ ..model, machines, machines_loaded: true, }, none)
     }
-    MachineUpserted(record) => (
-      {
-        ..model,
-        machines: machines_with(model.machines, record),
-        machines_loaded: true,
-      },
-      none,
-    )
-    MachineRemoved(machine_id) => (
-      { ..model, machines: machines_without(model.machines, machine_id) },
-      none,
-    )
-    MachineNotice(text) => (
-      { ..model, machine_message: text, machine_busy: "" },
-      none,
-    )
-    MachineError(text) => (
-      { ..model, machine_message: text, machine_busy: "" },
-      none,
-    )
-    DraftName(value) => (
-      { ..model, draft: { ..model.draft, name: value } },
-      none,
-    )
-    DraftHost(value) => (
-      { ..model, draft: { ..model.draft, host: value } },
-      none,
-    )
-    DraftPort(value) => (
-      { ..model, draft: { ..model.draft, port: value } },
-      none,
-    )
-    DraftUser(value) => (
-      { ..model, draft: { ..model.draft, user: value } },
-      none,
-    )
-    DraftIdentity(value) => (
-      { ..model, draft: { ..model.draft, identity: value } },
-      none,
-    )
-    DraftKnownHosts(value) => (
-      { ..model, draft: { ..model.draft, known_hosts_file: value } },
-      none,
-    )
-    DraftUseConfig(value) => (
-      { ..model, draft: { ..model.draft, use_ssh_config: value } },
-      none,
-    )
-    DraftCleared => (
-      {
-        ..model,
-        draft: MachineDraft::new(),
-        machine_busy: "",
-      },
-      none,
-    )
-    CycleDraftPolicy => (
-      {
-        ..model,
-        draft: {
-          ..model.draft,
-          host_key_policy: next_host_key_policy(model.draft.host_key_policy),
+    MachineUpserted(record) =>
+      (
+        {
+          ..model,
+          machines: machines_with(model.machines, record),
+          machines_loaded: true,
         },
-      },
-      none,
-    )
+        none,
+      )
+    MachineRemoved(machine_id) =>
+      (
+        { ..model, machines: machines_without(model.machines, machine_id), },
+        none,
+      )
+    MachineNotice(text) =>
+      ({ ..model, machine_message: text, machine_busy: "", }, none)
+    MachineError(text) =>
+      ({ ..model, machine_message: text, machine_busy: "", }, none)
+    DraftName(value) =>
+      ({ ..model, draft: { ..model.draft, name: value, }, }, none)
+    DraftHost(value) =>
+      ({ ..model, draft: { ..model.draft, host: value, }, }, none)
+    DraftPort(value) =>
+      ({ ..model, draft: { ..model.draft, port: value, }, }, none)
+    DraftUser(value) =>
+      ({ ..model, draft: { ..model.draft, user: value, }, }, none)
+    DraftIdentity(value) =>
+      ({ ..model, draft: { ..model.draft, identity: value, }, }, none)
+    DraftKnownHosts(value) =>
+      ({ ..model, draft: { ..model.draft, known_hosts_file: value, }, }, none)
+    DraftUseConfig(value) =>
+      ({ ..model, draft: { ..model.draft, use_ssh_config: value, }, }, none)
+    DraftCleared =>
+      ({ ..model, draft: MachineDraft::new(), machine_busy: "", }, none)
+    CycleDraftPolicy =>
+      (
+        {
+          ..model,
+          draft: {
+            ..model.draft,
+            host_key_policy: next_host_key_policy(model.draft.host_key_policy),
+          },
+        },
+        none,
+      )
     SubmitMachine => {
       let draft = model.draft
       let host = draft.host.trim().to_owned()
@@ -5070,44 +5123,44 @@ pub fn update_full(
           none,
         )
       } else {
-        let name = if draft.name.trim() == "" {
-          host
-        } else {
-          draft.name
-        }
-        let next_draft = { ..draft, name, host }
+        let name = if draft.name.trim() == "" { host } else { draft.name }
+        let next_draft = { ..draft, name, host, }
         (
           {
             ..model,
             draft: next_draft,
             machine_busy: "add",
-            machine_message: tr(model.lang, "adding ", "正在添加 ") + host + "...",
+            machine_message: tr(model.lang, "adding ", "正在添加 ") +
+            host +
+            "...",
           },
           [AddMachine(next_draft)],
         )
       }
     }
-    ProbeMachine(machine_id) => (
-      {
-        ..model,
-        machine_busy: machine_id,
-        machine_message: tr(model.lang, "probing ", "正在探测 ") +
-        machine_id +
-        "...",
-      },
-      [ProbeMachine(machine_id)],
-    )
-    RemoveMachine(machine_id) => (
-      {
-        ..model,
-        machine_busy: machine_id,
-        machine_message: tr(model.lang, "removing ", "正在移除 ") +
-        machine_id +
-        "...",
-      },
-      [RemoveMachine(machine_id)],
-    )
-    RefreshMachines => ({ ..model, machine_message: "" }, [RefreshMachines])
+    ProbeMachine(machine_id) =>
+      (
+        {
+          ..model,
+          machine_busy: machine_id,
+          machine_message: tr(model.lang, "probing ", "正在探测 ") +
+          machine_id +
+          "...",
+        },
+        [ProbeMachine(machine_id)],
+      )
+    RemoveMachine(machine_id) =>
+      (
+        {
+          ..model,
+          machine_busy: machine_id,
+          machine_message: tr(model.lang, "removing ", "正在移除 ") +
+          machine_id +
+          "...",
+        },
+        [RemoveMachine(machine_id)],
+      )
+    RefreshMachines => ({ ..model, machine_message: "", }, [RefreshMachines])
     ProjectOpen => {
       let root = model.project.root.trim().to_owned()
       if root == "" {
@@ -5133,53 +5186,49 @@ pub fn update_full(
               ..model.project,
               root,
               busy: true,
-              message: tr(model.lang, "opening ", "正在打开 ") + root + "...",
+              message: tr(model.lang, "opening ", "正在打开 ") +
+              root +
+              "...",
             },
           },
           [OpenProject(model.project.machine_id, root)],
         )
       }
     }
-    ProjectRoot(value) => (
-      { ..model, project: { ..model.project, root: value } },
-      none,
-    )
-    ProjectMachine(value) => (
-      { ..model, project: { ..model.project, machine_id: value } },
-      none,
-    )
-    ProjectMachineSelect(value) => (
-      {
-        ..model,
-        project: {
-          ..model.project,
-          machine_id: value,
-          machine_picker_open: false,
+    ProjectRoot(value) =>
+      ({ ..model, project: { ..model.project, root: value, }, }, none)
+    ProjectMachine(value) =>
+      ({ ..model, project: { ..model.project, machine_id: value, }, }, none)
+    ProjectMachineSelect(value) =>
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            machine_id: value,
+            machine_picker_open: false,
+          },
         },
-      },
-      none,
-    )
-    ProjectMachinePicker(open) => (
-      {
-        ..model,
-        project: { ..model.project, machine_picker_open: open },
-      },
-      none,
-    )
-    ProjectMachineToggle => (
-      {
-        ..model,
-        project: {
-          ..model.project,
-          machine_picker_open: !model.project.machine_picker_open,
+        none,
+      )
+    ProjectMachinePicker(open) =>
+      (
+        { ..model, project: { ..model.project, machine_picker_open: open, }, },
+        none,
+      )
+    ProjectMachineToggle =>
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            machine_picker_open: !model.project.machine_picker_open,
+          },
         },
-      },
-      none,
-    )
-    ProjectAdvanced(open) => (
-      { ..model, project: { ..model.project, advanced: open } },
-      none,
-    )
+        none,
+      )
+    ProjectAdvanced(open) =>
+      ({ ..model, project: { ..model.project, advanced: open, }, }, none)
     ProjectOpened(record) => {
       let same_workspace = match model.project.workspace {
         Some(current) => current.id == record.id
@@ -5224,11 +5273,6 @@ pub fn update_full(
           },
           terminal_text: if same_workspace {
             model.project.terminal_text
-          } else {
-            ""
-          },
-          terminal_input: if same_workspace {
-            model.project.terminal_input
           } else {
             ""
           },
@@ -5282,10 +5326,10 @@ pub fn update_full(
           } else {
             0
           },
-          terminal_history: if same_workspace {
-            model.project.terminal_history
+          terminal_emulator: if same_workspace {
+            model.project.terminal_emulator
           } else {
-            []
+            terminal_new_emulator()
           },
           busy: false,
           message: tr(model.lang, "opened ", "已打开 ") + record.root,
@@ -5320,133 +5364,127 @@ pub fn update_full(
     }
     ProjectSelectWorkspace(workspace_id) =>
       match workspace_by_id(model.project.workspaces, workspace_id) {
-        Some(record) => (
-          {
-            ..model,
-            project: {
-              ..model.project,
-              machine_id: record.machine_id,
-              root: record.root,
-              busy: true,
-              message: tr(model.lang, "restoring ", "正在恢复 ") +
-              record.root +
-              "...",
+        Some(record) =>
+          (
+            {
+              ..model,
+              project: {
+                ..model.project,
+                machine_id: record.machine_id,
+                root: record.root,
+                busy: true,
+                message: tr(model.lang, "restoring ", "正在恢复 ") +
+                record.root +
+                "...",
+              },
             },
-          },
-          [OpenProject(record.machine_id, record.root)],
-        )
-        None => (
-          {
-            ..model,
-            project: {
-              ..model.project,
-              message: tr(model.lang, "workspace ", "工作区 ") +
-              workspace_id +
-              tr(model.lang, " is no longer open", " 已不再打开"),
+            [OpenProject(record.machine_id, record.root)],
+          )
+        None =>
+          (
+            {
+              ..model,
+              project: {
+                ..model.project,
+                message: tr(model.lang, "workspace ", "工作区 ") +
+                workspace_id +
+                tr(model.lang, " is no longer open", " 已不再打开"),
+              },
             },
-          },
-          none,
-        )
+            none,
+          )
       }
-    ProjectEntries(entries) => (
-      {
-        ..model,
-        project: {
-          ..model.project,
-          entries: sort_entries(entries),
-          busy: false,
+    ProjectEntries(entries) =>
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            entries: sort_entries(entries),
+            busy: false,
+          },
         },
-      },
-      none,
-    )
-    ProjectFile(path, content) => (
-      {
-        ..model,
-        project: {
-          ..model.project,
-          selected: path,
-          content,
-          dirty: false,
-          busy: false,
+        none,
+      )
+    ProjectFile(path, content) =>
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            selected: path,
+            content,
+            dirty: false,
+            busy: false,
+          },
         },
-      },
-      none,
-    )
-    ProjectStatus(text) => (
-      { ..model, project: { ..model.project, status_text: text } },
-      none,
-    )
-    ProjectDiff(text) => (
-      { ..model, project: { ..model.project, diff_text: text } },
-      none,
-    )
-    ProjectDraft(content) => (
-      {
-        ..model,
-        project: { ..model.project, content, dirty: true },
-      },
-      none,
-    )
-    ProjectNotice(text) => (
-      {
-        ..model,
-        project: { ..model.project, message: text, busy: false },
-      },
-      none,
-    )
-    ProjectError(text) => (
-      {
-        ..model,
-        project: { ..model.project, message: text, busy: false },
-      },
-      none,
-    )
-    ProjectSelectFile(path) => (
-      {
-        ..model,
-        project: {
-          ..model.project,
-          selected: path,
-          content: "",
-          dirty: false,
-          diff_text: "",
+        none,
+      )
+    ProjectStatus(text) =>
+      ({ ..model, project: { ..model.project, status_text: text, }, }, none)
+    ProjectDiff(text) =>
+      ({ ..model, project: { ..model.project, diff_text: text, }, }, none)
+    ProjectDraft(content) =>
+      ({ ..model, project: { ..model.project, content, dirty: true, }, }, none)
+    ProjectNotice(text) =>
+      (
+        { ..model, project: { ..model.project, message: text, busy: false, }, },
+        none,
+      )
+    ProjectError(text) =>
+      (
+        { ..model, project: { ..model.project, message: text, busy: false, }, },
+        none,
+      )
+    ProjectSelectFile(path) =>
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            selected: path,
+            content: "",
+            dirty: false,
+            diff_text: "",
+          },
         },
-      },
-      none,
-    )
+        none,
+      )
     ProjectOpenDir(path) =>
       match model.project.workspace {
-        Some(record) => (
-          {
-            ..model,
-            project: {
-              ..model.project,
-              busy: true,
-              message: tr(model.lang, "listing...", "正在列出..."),
+        Some(record) =>
+          (
+            {
+              ..model,
+              project: {
+                ..model.project,
+                busy: true,
+                message: tr(model.lang, "listing...", "正在列出..."),
+              },
             },
-          },
-          [ProjectListFiles(record.id, path)],
-        )
+            [ProjectListFiles(record.id, path)],
+          )
         None => (model, none)
       }
-    ProjectOpenFile(path) => (
-      {
-        ..model,
-        project: {
-          ..model.project,
-          selected: path,
-          content: "",
-          dirty: false,
-          diff_text: "",
-          busy: true,
-          message: tr(model.lang, "reading ", "正在读取 ") + path + "...",
+    ProjectOpenFile(path) =>
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            selected: path,
+            content: "",
+            dirty: false,
+            diff_text: "",
+            busy: true,
+            message: tr(model.lang, "reading ", "正在读取 ") + path + "...",
+          },
         },
-      },
-      match model.project.workspace {
-        Some(record) => [ProjectReadFile(record.id, path)]
-        None => none
-      },
-    )
+        match model.project.workspace {
+          Some(record) => [ProjectReadFile(record.id, path)]
+          None => none
+        },
+      )
     ProjectSaveFile =>
       match model.project.workspace {
         Some(record) =>
@@ -5484,53 +5522,56 @@ pub fn update_full(
               ],
             )
           }
-        None => (
-          {
-            ..model,
-            project: {
-              ..model.project,
-              message: tr(
-                model.lang,
-                "open a project first",
-                "请先打开一个项目",
-              ),
+        None =>
+          (
+            {
+              ..model,
+              project: {
+                ..model.project,
+                message: tr(
+                  model.lang,
+                  "open a project first",
+                  "请先打开一个项目",
+                ),
+              },
             },
-          },
-          none,
-        )
+            none,
+          )
       }
     ProjectRefresh =>
       match model.project.workspace {
-        Some(record) => (
-          {
-            ..model,
-            project: {
-              ..model.project,
-              busy: true,
-              message: tr(model.lang, "refreshing...", "正在刷新..."),
+        Some(record) =>
+          (
+            {
+              ..model,
+              project: {
+                ..model.project,
+                busy: true,
+                message: tr(model.lang, "refreshing...", "正在刷新..."),
+              },
             },
-          },
-          [
-            ProjectList,
-            ProjectListFiles(record.id, ""),
-            ProjectGitStatus(record.id),
-            ProjectListWorktrees(record.id),
-          ],
-        )
-        None => (
-          {
-            ..model,
-            project: {
-              ..model.project,
-              message: tr(
-                model.lang,
-                "refreshing projects...",
-                "正在刷新项目...",
-              ),
+            [
+              ProjectList,
+              ProjectListFiles(record.id, ""),
+              ProjectGitStatus(record.id),
+              ProjectListWorktrees(record.id),
+            ],
+          )
+        None =>
+          (
+            {
+              ..model,
+              project: {
+                ..model.project,
+                message: tr(
+                  model.lang,
+                  "refreshing projects...",
+                  "正在刷新项目...",
+                ),
+              },
             },
-          },
-          [ProjectList],
-        )
+            [ProjectList],
+          )
       }
     ProjectRefreshDiff =>
       match model.project.workspace {
@@ -5538,17 +5579,10 @@ pub fn update_full(
           if model.project.selected == "" {
             (model, none)
           } else {
-            (
-              model,
-              [ProjectGitDiff(record.id, model.project.selected)],
-            )
+            (model, [ProjectGitDiff(record.id, model.project.selected)])
           }
         None => (model, none)
       }
-    ProjectTerminalInput(value) => (
-      { ..model, project: { ..model.project, terminal_input: value } },
-      none,
-    )
     ProjectTerminalFocus =>
       match model.project.workspace {
         Some(record) => {
@@ -5568,6 +5602,15 @@ pub fn update_full(
               None => none
             }
           }
+          let emulator = if should_open {
+            terminal_emulator_for_size(target_rows, target_cols)
+          } else {
+            terminal_emulator_fit(
+              model.project.terminal_emulator,
+              target_rows,
+              target_cols,
+            )
+          }
           (
             {
               ..model,
@@ -5584,6 +5627,7 @@ pub fn update_full(
                 },
                 terminal_target_rows: target_rows,
                 terminal_target_cols: target_cols,
+                terminal_viewport_pending: false,
                 terminal_pty_rows: if should_open || resize is Some(_) {
                   target_rows
                 } else {
@@ -5594,6 +5638,7 @@ pub fn update_full(
                 } else {
                   model.project.terminal_pty_cols
                 },
+                terminal_emulator: emulator,
                 // Re-entering the focused view must not overlap a read that
                 // was already in flight when the user left the page.
                 terminal_read_in_flight: model.project.terminal_read_in_flight,
@@ -5622,7 +5667,7 @@ pub fn update_full(
       (
         {
           ..model,
-          project: { ..model.project, terminal_focus: false },
+          project: { ..model.project, terminal_focus: false, },
           scroll_epoch: model.scroll_epoch + 1,
         },
         none,
@@ -5656,9 +5701,13 @@ pub fn update_full(
                 terminal_read_in_flight: false,
                 terminal_target_rows: target_rows,
                 terminal_target_cols: target_cols,
+                terminal_viewport_pending: false,
                 terminal_pty_rows: target_rows,
                 terminal_pty_cols: target_cols,
                 terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+                terminal_emulator: terminal_emulator_for_size(
+                  target_rows, target_cols,
+                ),
               },
             },
             commands,
@@ -5681,7 +5730,8 @@ pub fn update_full(
           )
       }
     }
-    ProjectTerminalClear =>
+    ProjectTerminalClear => {
+      model.project.terminal_emulator.clear()
       (
         {
           ..model,
@@ -5693,6 +5743,7 @@ pub fn update_full(
         },
         none,
       )
+    }
     ProjectTerminalClose => {
       let commands : Array[MachineCommand] = if model.project.terminal_id != "" {
         [ProjectCloseTerminal(model.project.terminal_id)]
@@ -5706,7 +5757,6 @@ pub fn update_full(
             ..model.project,
             terminal_id: "",
             terminal_text: "",
-            terminal_input: "",
             terminal_cursor: 0L,
             terminal_eof: false,
             terminal_error: "",
@@ -5717,6 +5767,7 @@ pub fn update_full(
             terminal_pty_rows: 0,
             terminal_pty_cols: 0,
             terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+            terminal_emulator: terminal_new_emulator(),
           },
         },
         commands,
@@ -5729,20 +5780,117 @@ pub fn update_full(
       } else {
         (model, none)
       }
-    ProjectTerminalPoll =>
-      if terminal_should_poll(model) && !model.project.terminal_read_in_flight {
-        (
-          {
-            ..model,
-            project: { ..model.project, terminal_read_in_flight: true },
+    ProjectTerminalKey(data) =>
+      if data == "" ||
+        model.project.terminal_id == "" ||
+        model.project.terminal_state != TerminalRunning {
+        (model, none)
+      } else {
+        model.project.terminal_emulator.scroll_to_bottom()
+        (model, [ProjectTerminalWrite(model.project.terminal_id, data)])
+      }
+    ProjectTerminalScroll(delta) => {
+      model.project.terminal_emulator.scroll_by(delta)
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
           },
-          [
-            ProjectTerminalRead(
-              model.project.terminal_id,
-              model.project.terminal_cursor,
-            ),
-          ],
+        },
+        none,
+      )
+    }
+    ProjectTerminalSelectBegin(row, col) => {
+      model.project.terminal_emulator.begin_selection(row, col)
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+          },
+        },
+        none,
+      )
+    }
+    ProjectTerminalSelectMove(row, col) => {
+      model.project.terminal_emulator.move_selection(row, col)
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+          },
+        },
+        none,
+      )
+    }
+    ProjectTerminalSelectEnd => {
+      model.project.terminal_emulator.end_selection()
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+          },
+        },
+        none,
+      )
+    }
+    ProjectTerminalSelectRange(anchor_row, anchor_col, active_row, active_col) => {
+      model.project.terminal_emulator.select_range(
+        anchor_row, anchor_col, active_row, active_col,
+      )
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+          },
+        },
+        none,
+      )
+    }
+    ProjectTerminalSelectAll => {
+      model.project.terminal_emulator.select_all()
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+          },
+        },
+        none,
+      )
+    }
+    ProjectTerminalPoll =>
+      if terminal_should_poll(model) {
+        // Window resizes are delivered to the shell before the next timer
+        // tick. Fold the newly computed PTY geometry into that tick so a live
+        // session follows the visible canvas without an extra subscription.
+        let (target_rows, target_cols) = terminal_target_size(model)
+        let (project, resize) = terminal_fit_project(
+          model, target_rows, target_cols,
         )
+        let commands = terminal_resize_commands(resize)
+        let project = if !model.project.terminal_read_in_flight {
+          commands.push(
+            ProjectTerminalRead(
+              project.terminal_id,
+              project.terminal_cursor,
+            ),
+          )
+          { ..project, terminal_read_in_flight: true, }
+        } else {
+          project
+        }
+        ({ ..model, project, }, commands)
       } else {
         (model, none)
       }
@@ -5751,6 +5899,11 @@ pub fn update_full(
         (model, none)
       } else {
         let resize = terminal_resize_command(model, rows, cols)
+        let emulator = terminal_emulator_fit(
+          model.project.terminal_emulator,
+          rows,
+          cols,
+        )
         (
           {
             ..model,
@@ -5758,6 +5911,7 @@ pub fn update_full(
               ..model.project,
               terminal_target_rows: rows,
               terminal_target_cols: cols,
+              terminal_viewport_pending: true,
               terminal_pty_rows: if resize is Some(_) {
                 rows
               } else {
@@ -5768,6 +5922,7 @@ pub fn update_full(
               } else {
                 model.project.terminal_pty_cols
               },
+              terminal_emulator: emulator,
             },
           },
           match resize {
@@ -5793,16 +5948,61 @@ pub fn update_full(
           none,
         )
       } else {
-        let target_rows = model.project.terminal_target_rows
-        let target_cols = model.project.terminal_target_cols
+        let (surface_rows, surface_cols) = terminal_target_size(model)
+        let pending_valid = model.project.terminal_viewport_pending &&
+          @contracts.terminal_size_is_valid(
+            model.project.terminal_target_rows,
+            model.project.terminal_target_cols,
+          )
+        let (target_rows, target_cols) = if pending_valid {
+          (
+            model.project.terminal_target_rows,
+            model.project.terminal_target_cols,
+          )
+        } else {
+          (surface_rows, surface_cols)
+        }
         let target_valid = @contracts.terminal_size_is_valid(
-          target_rows,
-          target_cols,
+          target_rows, target_cols,
         )
         let needs_resize = !eof &&
           target_valid &&
-          (target_rows != model.project.terminal_pty_rows ||
-            target_cols != model.project.terminal_pty_cols)
+          (
+            target_rows != model.project.terminal_pty_rows ||
+            target_cols != model.project.terminal_pty_cols
+          )
+        let emulator_rows = if target_valid {
+          target_rows
+        } else if @contracts.terminal_size_is_valid(
+            model.project.terminal_pty_rows,
+            model.project.terminal_pty_cols,
+          ) {
+          model.project.terminal_pty_rows
+        } else {
+          terminal_default_rows
+        }
+        let emulator_cols = if target_valid {
+          target_cols
+        } else if @contracts.terminal_size_is_valid(
+            model.project.terminal_pty_rows,
+            model.project.terminal_pty_cols,
+          ) {
+          model.project.terminal_pty_cols
+        } else {
+          terminal_default_cols
+        }
+        let emulator = terminal_emulator_for_size(emulator_rows, emulator_cols)
+        emulator.feed(text)
+        let responses = emulator.take_responses()
+        let commands : Array[MachineCommand] = []
+        if needs_resize {
+          commands.push(
+            ProjectTerminalResize(session_id, target_rows, target_cols),
+          )
+        }
+        if responses != "" {
+          commands.push(ProjectTerminalWrite(session_id, responses))
+        }
         (
           {
             ..model,
@@ -5819,6 +6019,9 @@ pub fn update_full(
               terminal_eof: eof,
               terminal_error: "",
               terminal_read_in_flight: false,
+              terminal_target_rows: target_rows,
+              terminal_target_cols: target_cols,
+              terminal_viewport_pending: false,
               terminal_pty_rows: if needs_resize {
                 target_rows
               } else {
@@ -5830,14 +6033,11 @@ pub fn update_full(
                 model.project.terminal_pty_cols
               },
               terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+              terminal_emulator: emulator,
               busy: false,
             },
           },
-          if needs_resize {
-            [ProjectTerminalResize(session_id, target_rows, target_cols)]
-          } else {
-            none
-          },
+          commands,
         )
       }
     ProjectTerminalOutput(session_id, cursor, text, eof) =>
@@ -5852,6 +6052,11 @@ pub fn update_full(
           text,
         )
         let next_eof = eof || model.project.terminal_eof
+        let mut responses = ""
+        if advanced && text != "" {
+          model.project.terminal_emulator.feed(text)
+          responses = model.project.terminal_emulator.take_responses()
+        }
         (
           {
             ..model,
@@ -5877,7 +6082,11 @@ pub fn update_full(
               },
             },
           },
-          none,
+          if responses == "" {
+            none
+          } else {
+            [ProjectTerminalWrite(session_id, responses)]
+          },
         )
       }
     ProjectTerminalFailed(session_id, error) =>
@@ -5899,68 +6108,13 @@ pub fn update_full(
           none,
         )
       }
-    ProjectTerminalHistory(command) =>
+    ProjectWorktreeBranch(value) =>
       (
-        { ..model, project: { ..model.project, terminal_input: command } },
+        { ..model, project: { ..model.project, worktree_branch: value, }, },
         none,
       )
-    // A selectable transcript is rendered with a text area. Edits are
-    // discarded; leaving `terminal_text` unchanged makes a read-only view
-    // without reaching into MoUI's caret internals.
-    ProjectTerminalTranscriptEdited(_text) => (model, none)
-    ProjectTerminalSend => {
-      let line = model.project.terminal_input
-      if line == "" {
-        (model, none)
-      } else if model.project.terminal_id != "" &&
-        model.project.terminal_state == TerminalRunning {
-        (
-          {
-            ..model,
-            project: {
-              ..model.project,
-              terminal_input: "",
-              terminal_history: terminal_history_push(
-                model.project.terminal_history,
-                line,
-              ),
-            },
-          },
-          [
-            ProjectTerminalWrite(
-              model.project.terminal_id,
-              terminal_command_payload(line),
-            ),
-          ],
-        )
-      } else {
-        (
-          {
-            ..model,
-            project: {
-              ..model.project,
-              message: tr(
-                model.lang,
-                "terminal is not running; reconnect first",
-                "终端未运行，请先重新连接",
-              ),
-            },
-          },
-          none,
-        )
-      }
-    }
-    ProjectWorktreeBranch(value) => (
-      {
-        ..model,
-        project: { ..model.project, worktree_branch: value },
-      },
-      none,
-    )
-    ProjectWorktreePath(value) => (
-      { ..model, project: { ..model.project, worktree_path: value } },
-      none,
-    )
+    ProjectWorktreePath(value) =>
+      ({ ..model, project: { ..model.project, worktree_path: value, }, }, none)
     ProjectCreateWorktree =>
       match model.project.workspace {
         Some(record) =>
@@ -6003,192 +6157,183 @@ pub fn update_full(
               ],
             )
           }
-        None => (
-          {
-            ..model,
-            project: {
-              ..model.project,
+        None =>
+          (
+            {
+              ..model,
+              project: {
+                ..model.project,
+                message: tr(
+                  model.lang,
+                  "open a project first",
+                  "请先打开一个项目",
+                ),
+              },
+            },
+            none,
+          )
+      }
+    ProjectWorktreeCreated(record) =>
+      (
+        {
+          ..model,
+          worktrees: remember_worktree(model, record),
+          project: {
+            ..model.project,
+            busy: false,
+            worktree_message: tr(
+              model.lang,
+              "worktree ready ",
+              "工作树已就绪 ",
+            ) +
+            record.path,
+            message: tr(model.lang, "worktree ", "工作树 ") +
+            record.branch +
+            tr(model.lang, " ready", " 已就绪"),
+          },
+          chat_draft: if model.composing_new_chat &&
+            model.chat_draft.workspace_id == record.workspace_id {
+            {
+              ..model.chat_draft,
+              worktree_id: record.id,
+              create_worktree: false,
+              worktree_picker_open: false,
               message: tr(
                 model.lang,
-                "open a project first",
-                "请先打开一个项目",
-              ),
-            },
+                "Worktree ready: ",
+                "工作树已就绪：",
+              ) +
+              worktree_label(model.lang, record),
+            }
+          } else {
+            model.chat_draft
           },
-          none,
-        )
-      }
-    ProjectWorktreeCreated(record) => (
-      {
-        ..model,
-        worktrees: remember_worktree(model, record),
-        project: {
-          ..model.project,
-          busy: false,
-          worktree_message: tr(model.lang, "worktree ready ", "工作树已就绪 ") +
-          record.path,
-          message: tr(model.lang, "worktree ", "工作树 ") +
-          record.branch +
-          tr(model.lang, " ready", " 已就绪"),
         },
-        chat_draft: if model.composing_new_chat &&
-          model.chat_draft.workspace_id == record.workspace_id {
-          {
-            ..model.chat_draft,
-            worktree_id: record.id,
-            create_worktree: false,
-            worktree_picker_open: false,
-            message: tr(model.lang, "Worktree ready: ", "工作树已就绪：") +
-            worktree_label(model.lang, record),
-          }
-        } else {
-          model.chat_draft
+        [ProjectListWorktrees(record.workspace_id)],
+      )
+    ProjectWorktrees(workspace_id, records) =>
+      (
+        {
+          ..model,
+          worktrees: remember_worktrees(model, workspace_id, records),
+          project: {
+            ..model.project,
+            worktree_message: tr(model.lang, "worktrees: ", "工作树：") +
+            records.length().to_string(),
+          },
+          chat_draft: if model.composing_new_chat &&
+            model.chat_draft.workspace_id == workspace_id &&
+            model.chat_draft.worktree_id != "" &&
+            !worktree_ready_in(records, model.chat_draft.worktree_id) {
+            {
+              ..model.chat_draft,
+              worktree_id: "",
+              message: tr(
+                model.lang,
+                "The selected worktree is no longer ready; using the workspace root.",
+                "所选工作树已不再就绪；将使用工作区根目录。",
+              ),
+            }
+          } else {
+            model.chat_draft
+          },
         },
-      },
-      [ProjectListWorktrees(record.workspace_id)],
-    )
-    ProjectWorktrees(workspace_id, records) => (
-      {
-        ..model,
-        worktrees: remember_worktrees(model, workspace_id, records),
-        project: {
-          ..model.project,
-          worktree_message: tr(model.lang, "worktrees: ", "工作树：") +
-          records.length().to_string(),
+        none,
+      )
+    AgentId(value) =>
+      ({ ..model, agent: { ..model.agent, agent_id: value, }, }, none)
+    AgentMode(value) =>
+      ({ ..model, agent: { ..model.agent, mode: value, }, }, none)
+    AgentWorkspace(value) =>
+      ({ ..model, agent: { ..model.agent, workspace_id: value, }, }, none)
+    AgentWorktree(value) =>
+      ({ ..model, agent: { ..model.agent, worktree_id: value, }, }, none)
+    AgentSelect(value) =>
+      (
+        {
+          ..model,
+          agent: { ..model.agent, agent_id: value, agent_picker_open: false, },
         },
-        chat_draft: if model.composing_new_chat &&
-          model.chat_draft.workspace_id == workspace_id &&
-          model.chat_draft.worktree_id != "" &&
-          !worktree_ready_in(records, model.chat_draft.worktree_id) {
-          {
-            ..model.chat_draft,
-            worktree_id: "",
+        none,
+      )
+    AgentWorkspaceSelect(value) =>
+      (
+        {
+          ..model,
+          agent: {
+            ..model.agent,
+            workspace_id: value,
+            workspace_picker_open: false,
+          },
+          chat_workspace_id: if model.selected_chat != "" &&
+            !chat_session_active(model.chat_session_state) {
+            value
+          } else {
+            model.chat_workspace_id
+          },
+        },
+        none,
+      )
+    AgentPicker(open) =>
+      ({ ..model, agent: { ..model.agent, agent_picker_open: open, }, }, none)
+    AgentWorkspacePicker(open) =>
+      (
+        { ..model, agent: { ..model.agent, workspace_picker_open: open, }, },
+        none,
+      )
+    AgentSessionPicker(open) =>
+      ({ ..model, agent: { ..model.agent, session_picker_open: open, }, }, none)
+    AgentToggle =>
+      (
+        {
+          ..model,
+          agent: {
+            ..model.agent,
+            agent_picker_open: !model.agent.agent_picker_open,
+          },
+        },
+        none,
+      )
+    AgentWorkspaceToggle =>
+      (
+        {
+          ..model,
+          agent: {
+            ..model.agent,
+            workspace_picker_open: !model.agent.workspace_picker_open,
+          },
+        },
+        none,
+      )
+    AgentSessionToggle =>
+      (
+        {
+          ..model,
+          agent: {
+            ..model.agent,
+            session_picker_open: !model.agent.session_picker_open,
+          },
+        },
+        none,
+      )
+    AgentAdvanced(open) =>
+      ({ ..model, agent: { ..model.agent, advanced: open, }, }, none)
+    AgentUseDefault =>
+      (
+        {
+          ..model,
+          agent: {
+            ..model.agent,
+            agent_id: "default",
             message: tr(
               model.lang,
-              "The selected worktree is no longer ready; using the workspace root.",
-              "所选工作树已不再就绪；将使用工作区根目录。",
+              "Default agent selected. The host creates its home on first start.",
+              "已选择默认智能体。主机将在首次启动时创建其主目录。",
             ),
-          }
-        } else {
-          model.chat_draft
+          },
         },
-      },
-      none,
-    )
-    AgentId(value) => (
-      { ..model, agent: { ..model.agent, agent_id: value } },
-      none,
-    )
-    AgentMode(value) => (
-      { ..model, agent: { ..model.agent, mode: value } },
-      none,
-    )
-    AgentWorkspace(value) => (
-      { ..model, agent: { ..model.agent, workspace_id: value } },
-      none,
-    )
-    AgentWorktree(value) => (
-      { ..model, agent: { ..model.agent, worktree_id: value } },
-      none,
-    )
-    AgentSelect(value) => (
-      {
-        ..model,
-        agent: {
-          ..model.agent,
-          agent_id: value,
-          agent_picker_open: false,
-        },
-      },
-      none,
-    )
-    AgentWorkspaceSelect(value) => (
-      {
-        ..model,
-        agent: {
-          ..model.agent,
-          workspace_id: value,
-          workspace_picker_open: false,
-        },
-        chat_workspace_id: if model.selected_chat != "" &&
-          !chat_session_active(model.chat_session_state) {
-          value
-        } else {
-          model.chat_workspace_id
-        },
-      },
-      none,
-    )
-    AgentPicker(open) => (
-      {
-        ..model,
-        agent: { ..model.agent, agent_picker_open: open },
-      },
-      none,
-    )
-    AgentWorkspacePicker(open) => (
-      {
-        ..model,
-        agent: { ..model.agent, workspace_picker_open: open },
-      },
-      none,
-    )
-    AgentSessionPicker(open) => (
-      {
-        ..model,
-        agent: { ..model.agent, session_picker_open: open },
-      },
-      none,
-    )
-    AgentToggle => (
-      {
-        ..model,
-        agent: {
-          ..model.agent,
-          agent_picker_open: !model.agent.agent_picker_open,
-        },
-      },
-      none,
-    )
-    AgentWorkspaceToggle => (
-      {
-        ..model,
-        agent: {
-          ..model.agent,
-          workspace_picker_open: !model.agent.workspace_picker_open,
-        },
-      },
-      none,
-    )
-    AgentSessionToggle => (
-      {
-        ..model,
-        agent: {
-          ..model.agent,
-          session_picker_open: !model.agent.session_picker_open,
-        },
-      },
-      none,
-    )
-    AgentAdvanced(open) => (
-      { ..model, agent: { ..model.agent, advanced: open } },
-      none,
-    )
-    AgentUseDefault => (
-      {
-        ..model,
-        agent: {
-          ..model.agent,
-          agent_id: "default",
-          message: tr(
-            model.lang,
-            "Default agent selected. The host creates its home on first start.",
-            "已选择默认智能体。主机将在首次启动时创建其主目录。",
-          ),
-        },
-      },
-      none,
-    )
+        none,
+      )
     AgentSelectSession(session_id) => {
       let mut selected : @contracts.AgentSessionRecord? = None
       for record in model.agent.sessions {
@@ -6221,48 +6366,50 @@ pub fn update_full(
                 stop_reason: record.stop_reason,
                 pending_decision: "",
                 session_picker_open: false,
-                message: tr(model.lang, "reading transcript...", "正在读取对话..."),
+                message: tr(
+                  model.lang,
+                  "reading transcript...",
+                  "正在读取对话...",
+                ),
               },
             },
             [AgentRead(record.id)],
           )
-        None => (
-          {
-            ..model,
-            agent: {
-              ..model.agent,
-              message: tr(
-                model.lang,
-                "that session is no longer listed",
-                "该会话已不在列表中",
-              ),
+        None =>
+          (
+            {
+              ..model,
+              agent: {
+                ..model.agent,
+                message: tr(
+                  model.lang,
+                  "that session is no longer listed",
+                  "该会话已不在列表中",
+                ),
+              },
             },
-          },
-          none,
-        )
+            none,
+          )
       }
     }
-    AgentPromptDraft(value) => (
-      { ..model, agent: { ..model.agent, prompt: value } },
-      none,
-    )
-    AgentInputDraft(value) => (
-      { ..model, agent: { ..model.agent, input: value } },
-      none,
-    )
+    AgentPromptDraft(value) =>
+      ({ ..model, agent: { ..model.agent, prompt: value, }, }, none)
+    AgentInputDraft(value) =>
+      ({ ..model, agent: { ..model.agent, input: value, }, }, none)
     AgentRefresh => (model, [AgentList])
-    AgentProbeNow => (
-      {
-        ..model,
-        agent: {
-          ..model.agent,
-          message: tr(model.lang, "probing ", "正在探测 ") +
-          model.agent.agent_id +
-          "...",
+    AgentProbeNow =>
+      (
+        {
+          ..model,
+          agent: {
+            ..model.agent,
+            message: tr(model.lang, "probing ", "正在探测 ") +
+            model.agent.agent_id +
+            "...",
+          },
         },
-      },
-      [AgentProbe(model.agent.agent_id, model.agent.mode, "")],
-    )
+        [AgentProbe(model.agent.agent_id, model.agent.mode, "")],
+      )
     AgentStartSession =>
       if model.agent.agent_id.trim() == "" {
         (
@@ -6330,20 +6477,21 @@ pub fn update_full(
               [AgentSend(record.id, model.agent.input)],
             )
           }
-        None => (
-          {
-            ..model,
-            agent: {
-              ..model.agent,
-              message: tr(
-                model.lang,
-                "start a session first",
-                "请先启动一个会话",
-              ),
+        None =>
+          (
+            {
+              ..model,
+              agent: {
+                ..model.agent,
+                message: tr(
+                  model.lang,
+                  "start a session first",
+                  "请先启动一个会话",
+                ),
+              },
             },
-          },
-          none,
-        )
+            none,
+          )
       }
     ComposerSend => {
       let prompt = model.agent.input.trim().to_owned()
@@ -6369,7 +6517,7 @@ pub fn update_full(
           (
             {
               ..model,
-              agent: { ..model.agent, input: "", state_text: "running" },
+              agent: { ..model.agent, input: "", state_text: "running", },
               chat_notice: tr(
                 model.lang,
                 "Sending to the Chat...",
@@ -6489,81 +6637,89 @@ pub fn update_full(
           ],
         )
       } else {
-      match model.agent.session {
-        Some(record) => (
-          {
-            ..model,
-            agent: {
-              ..model.agent,
-              message: tr(model.lang, "stopping...", "正在停止..."),
-            },
-          },
-          [AgentStop(record.id)],
-        )
-        None => (model, none)
-      }
+        match model.agent.session {
+          Some(record) =>
+            (
+              {
+                ..model,
+                agent: {
+                  ..model.agent,
+                  message: tr(model.lang, "stopping...", "正在停止..."),
+                },
+              },
+              [AgentStop(record.id)],
+            )
+          None => (model, none)
+        }
       }
     AgentResumeSession =>
       match model.agent.session {
-        Some(record) => (
-          {
-            ..model,
-            agent: {
-              ..model.agent,
-              message: tr(model.lang, "resuming ", "正在恢复 ") +
-              record.id +
-              "...",
+        Some(record) =>
+          (
+            {
+              ..model,
+              agent: {
+                ..model.agent,
+                message: tr(model.lang, "resuming ", "正在恢复 ") +
+                record.id +
+                "...",
+              },
             },
-          },
-          [AgentResume(record.id)],
-        )
-        None => (
-          {
-            ..model,
-            agent: {
-              ..model.agent,
-              message: tr(
-                model.lang,
-                "no session to resume",
-                "没有可恢复的会话",
-              ),
+            [AgentResume(record.id)],
+          )
+        None =>
+          (
+            {
+              ..model,
+              agent: {
+                ..model.agent,
+                message: tr(
+                  model.lang,
+                  "no session to resume",
+                  "没有可恢复的会话",
+                ),
+              },
             },
-          },
-          none,
-        )
+            none,
+          )
       }
-    AgentStarted(record) => (
-      {
-        ..model,
-        composing_new_chat: false,
-        agent: {
-          ..model.agent,
-          session: Some(record),
-          agent_id: if record.agent_id == "" {
-            model.agent.agent_id
-          } else {
-            record.agent_id
+    AgentStarted(record) =>
+      (
+        {
+          ..model,
+          composing_new_chat: false,
+          agent: {
+            ..model.agent,
+            session: Some(record),
+            agent_id: if record.agent_id == "" {
+              model.agent.agent_id
+            } else {
+              record.agent_id
+            },
+            workspace_id: if record.workspace_id == "" {
+              model.agent.workspace_id
+            } else {
+              record.workspace_id
+            },
+            worktree_id: record.worktree_id,
+            transcript: "",
+            cursor: 0L,
+            state_text: record.state,
+            stop_reason: record.stop_reason,
+            pending_decision: "",
+            launch_prompt: model.agent.launch_prompt,
+            message: tr(
+              model.lang,
+              "session started · ",
+              "会话已启动 · ",
+            ) +
+            record.mode +
+            " · " +
+            record.cwd,
           },
-          workspace_id: if record.workspace_id == "" {
-            model.agent.workspace_id
-          } else {
-            record.workspace_id
-          },
-          worktree_id: record.worktree_id,
-          transcript: "",
-          cursor: 0L,
-          state_text: record.state,
-          stop_reason: record.stop_reason,
-          pending_decision: "",
-          launch_prompt: model.agent.launch_prompt,
-          message: tr(model.lang, "session started · ", "会话已启动 · ") +
-          record.mode +
-          " · " +
-          record.cwd,
         },
-      },
-      [AgentList],
-    )
+        [AgentList],
+      )
     AgentSessions(records) => {
       let mut agent : AgentState = {
         ..model.agent,
@@ -6606,7 +6762,7 @@ pub fn update_full(
           None => ()
         }
       }
-      ({ ..model, agent }, commands)
+      ({ ..model, agent, }, commands)
     }
     AgentStreamState(session_id, state, stop_reason, pending) => {
       let current = model.agent.session
@@ -6619,7 +6775,11 @@ pub fn update_full(
           ..model,
           agent: {
             ..model.agent,
-            state_text: if same { state } else { model.agent.state_text },
+            state_text: if same {
+              state
+            } else {
+              model.agent.state_text
+            },
             stop_reason: if same {
               stop_reason
             } else {
@@ -6635,25 +6795,22 @@ pub fn update_full(
         none,
       )
     }
-    AgentStreamText(cursor, text) => (
-      {
-        ..model,
-        agent: {
-          ..model.agent,
-          cursor,
-          transcript: model.agent.transcript + text,
+    AgentStreamText(cursor, text) =>
+      (
+        {
+          ..model,
+          agent: {
+            ..model.agent,
+            cursor,
+            transcript: model.agent.transcript + text,
+          },
         },
-      },
-      none,
-    )
-    AgentNotice(text) => (
-      { ..model, agent: { ..model.agent, message: text } },
-      none,
-    )
-    AgentError(text) => (
-      { ..model, agent: { ..model.agent, message: text } },
-      none,
-    )
+        none,
+      )
+    AgentNotice(text) =>
+      ({ ..model, agent: { ..model.agent, message: text, }, }, none)
+    AgentError(text) =>
+      ({ ..model, agent: { ..model.agent, message: text, }, }, none)
     InboxRefresh => (model, [DecisionList("")])
     InboxDecisions(records) => {
       let mut needs = 0
@@ -6686,124 +6843,100 @@ pub fn update_full(
         none,
       )
     }
-    InboxText(value) => (
-      { ..model, inbox: { ..model.inbox, text: value } },
-      none,
-    )
-    InboxAnswer(decision_id, option_id) => (
-      {
-        ..model,
-        inbox: {
-          ..model.inbox,
-          message: tr(model.lang, "answering...", "正在回答..."),
+    InboxText(value) =>
+      ({ ..model, inbox: { ..model.inbox, text: value, }, }, none)
+    InboxAnswer(decision_id, option_id) =>
+      (
+        {
+          ..model,
+          inbox: {
+            ..model.inbox,
+            message: tr(model.lang, "answering...", "正在回答..."),
+          },
         },
-      },
-      [
-        DecisionRespond(decision_id, option_id, model.inbox.text, "owner"),
-        DecisionList(""),
-      ],
-    )
-    InboxSubmitText(decision_id) => (
-      {
-        ..model,
-        inbox: {
-          ..model.inbox,
-          message: tr(
-            model.lang,
-            "answering with text...",
-            "正在用文本回答...",
-          ),
+        [
+          DecisionRespond(decision_id, option_id, model.inbox.text, "owner"),
+          DecisionList(""),
+        ],
+      )
+    InboxSubmitText(decision_id) =>
+      (
+        {
+          ..model,
+          inbox: {
+            ..model.inbox,
+            message: tr(
+              model.lang,
+              "answering with text...",
+              "正在用文本回答...",
+            ),
+          },
         },
-      },
-      [
-        DecisionRespond(decision_id, "", model.inbox.text, "owner"),
-        DecisionList(""),
-      ],
-    )
-    TaskTitle(value) => (
-      { ..model, task: { ..model.task, title: value } },
-      none,
-    )
-    TaskGoal(value) => (
-      { ..model, task: { ..model.task, goal: value } },
-      none,
-    )
-    TaskVerify(value) => (
-      { ..model, task: { ..model.task, verify_text: value } },
-      none,
-    )
-    TaskCommand(value) => (
-      { ..model, task: { ..model.task, command: value } },
-      none,
-    )
-    TaskWorkspace(value) => (
-      { ..model, task: { ..model.task, workspace_id: value } },
-      none,
-    )
-    TaskMachine(value) => (
-      { ..model, task: { ..model.task, machine_id: value } },
-      none,
-    )
-    TaskWorkspaceSelect(value) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          workspace_id: value,
-          workspace_picker_open: false,
+        [
+          DecisionRespond(decision_id, "", model.inbox.text, "owner"),
+          DecisionList(""),
+        ],
+      )
+    TaskTitle(value) =>
+      ({ ..model, task: { ..model.task, title: value, }, }, none)
+    TaskGoal(value) =>
+      ({ ..model, task: { ..model.task, goal: value, }, }, none)
+    TaskVerify(value) =>
+      ({ ..model, task: { ..model.task, verify_text: value, }, }, none)
+    TaskCommand(value) =>
+      ({ ..model, task: { ..model.task, command: value, }, }, none)
+    TaskWorkspace(value) =>
+      ({ ..model, task: { ..model.task, workspace_id: value, }, }, none)
+    TaskMachine(value) =>
+      ({ ..model, task: { ..model.task, machine_id: value, }, }, none)
+    TaskWorkspaceSelect(value) =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            workspace_id: value,
+            workspace_picker_open: false,
+          },
         },
-      },
-      none,
-    )
-    TaskMachineSelect(value) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          machine_id: value,
-          machine_picker_open: false,
+        none,
+      )
+    TaskMachineSelect(value) =>
+      (
+        {
+          ..model,
+          task: { ..model.task, machine_id: value, machine_picker_open: false, },
         },
-      },
-      none,
-    )
-    TaskWorkspacePicker(open) => (
-      {
-        ..model,
-        task: { ..model.task, workspace_picker_open: open },
-      },
-      none,
-    )
-    TaskMachinePicker(open) => (
-      {
-        ..model,
-        task: { ..model.task, machine_picker_open: open },
-      },
-      none,
-    )
-    TaskWorkspaceToggle => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          workspace_picker_open: !model.task.workspace_picker_open,
+        none,
+      )
+    TaskWorkspacePicker(open) =>
+      ({ ..model, task: { ..model.task, workspace_picker_open: open, }, }, none)
+    TaskMachinePicker(open) =>
+      ({ ..model, task: { ..model.task, machine_picker_open: open, }, }, none)
+    TaskWorkspaceToggle =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            workspace_picker_open: !model.task.workspace_picker_open,
+          },
         },
-      },
-      none,
-    )
-    TaskMachineToggle => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          machine_picker_open: !model.task.machine_picker_open,
+        none,
+      )
+    TaskMachineToggle =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            machine_picker_open: !model.task.machine_picker_open,
+          },
         },
-      },
-      none,
-    )
-    TaskAdvanced(open) => (
-      { ..model, task: { ..model.task, advanced: open } },
-      none,
-    )
+        none,
+      )
+    TaskAdvanced(open) =>
+      ({ ..model, task: { ..model.task, advanced: open, }, }, none)
     TaskCreateSubmit => {
       let state = model.task
       let title = state.title.trim().to_owned()
@@ -6853,7 +6986,9 @@ pub fn update_full(
             task: {
               ..model.task,
               workspace_id,
-              message: tr(model.lang, "creating ", "正在创建 ") + title + "...",
+              message: tr(model.lang, "creating ", "正在创建 ") +
+              title +
+              "...",
             },
           },
           [TaskCreate(title, state.goal, workspace_id, state.verify_text)],
@@ -6868,11 +7003,7 @@ pub fn update_full(
           selected = record.id
         }
       }
-      let commands = if selected == "" {
-        none
-      } else {
-        [RunList(selected)]
-      }
+      let commands = if selected == "" { none } else { [RunList(selected)] }
       (
         {
           ..model,
@@ -6880,44 +7011,56 @@ pub fn update_full(
             ..model.task,
             tasks: records,
             selected_task: selected,
-            runs: if selected == "" { [] } else { model.task.runs },
+            runs: if selected == "" {
+              []
+            } else {
+              model.task.runs
+            },
             selected_run: if selected == "" {
               ""
             } else {
               model.task.selected_run
             },
-            detail: if selected == "" { None } else { model.task.detail },
+            detail: if selected == "" {
+              None
+            } else {
+              model.task.detail
+            },
           },
         },
         commands,
       )
     }
-    TaskSelect(task_id) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          selected_task: task_id,
-          runs: [],
-          selected_run: "",
-          detail: None,
-          artifact_name: "",
-          artifact_text: "",
-          message: tr(model.lang, "selected ", "已选择 ") + task_id,
+    TaskSelect(task_id) =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            selected_task: task_id,
+            runs: [],
+            selected_run: "",
+            detail: None,
+            artifact_name: "",
+            artifact_text: "",
+            message: tr(model.lang, "selected ", "已选择 ") + task_id,
+          },
         },
-      },
-      [RunList(task_id)],
-    )
-    TaskCancelNow(task_id) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          message: tr(model.lang, "cancelling ", "正在取消 ") + task_id + "...",
+        [RunList(task_id)],
+      )
+    TaskCancelNow(task_id) =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            message: tr(model.lang, "cancelling ", "正在取消 ") +
+            task_id +
+            "...",
+          },
         },
-      },
-      [TaskCancel(task_id)],
-    )
+        [TaskCancel(task_id)],
+      )
     RunsLoaded(records) => {
       let mut selected_run = ""
       for record in records {
@@ -6936,7 +7079,11 @@ pub fn update_full(
             ..model.task,
             runs: records,
             selected_run,
-            detail: if selected_run == "" { None } else { model.task.detail },
+            detail: if selected_run == "" {
+              None
+            } else {
+              model.task.detail
+            },
           },
         },
         commands,
@@ -7006,12 +7153,12 @@ pub fn update_full(
             task: {
               ..model.task,
               message: tr(model.lang, "dispatching on ", "正在派发到 ") +
-                (if state.machine_id == "" {
-                  tr(model.lang, "local", "本地")
-                } else {
-                  state.machine_id
-                }) +
-                "...",
+              (if state.machine_id == "" {
+                tr(model.lang, "local", "本地")
+              } else {
+                state.machine_id
+              }) +
+              "...",
             },
           },
           [
@@ -7025,38 +7172,44 @@ pub fn update_full(
         )
       }
     }
-    RunSelect(run_id) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          selected_run: run_id,
-          detail: None,
-          artifact_name: "",
-          artifact_text: "",
-          message: tr(model.lang, "opening ", "正在打开 ") + run_id + "...",
+    RunSelect(run_id) =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            selected_run: run_id,
+            detail: None,
+            artifact_name: "",
+            artifact_text: "",
+            message: tr(model.lang, "opening ", "正在打开 ") +
+            run_id +
+            "...",
+          },
         },
-      },
-      [RunGet(run_id)],
-    )
-    RunCancelNow(run_id) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          message: tr(model.lang, "cancelling ", "正在取消 ") + run_id + "...",
+        [RunGet(run_id)],
+      )
+    RunCancelNow(run_id) =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            message: tr(model.lang, "cancelling ", "正在取消 ") +
+            run_id +
+            "...",
+          },
         },
-      },
-      [RunCancel(run_id)],
-    )
-    RunDetailLoaded(detail) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          detail: Some(detail),
-          message:
-            "run " +
+        [RunCancel(run_id)],
+      )
+    RunDetailLoaded(detail) =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            detail: Some(detail),
+            message: "run " +
             detail.run.id +
             " · " +
             detail.run.status +
@@ -7064,34 +7217,37 @@ pub fn update_full(
             detail.evidence.length().to_string() +
             " · artifacts " +
             detail.artifacts.length().to_string(),
+          },
         },
-      },
-      none,
-    )
-    ArtifactReadNow(artifact_id) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          message: tr(model.lang, "reading artifact ", "正在读取产物 ") +
-          artifact_id +
-          "...",
+        none,
+      )
+    ArtifactReadNow(artifact_id) =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            message: tr(model.lang, "reading artifact ", "正在读取产物 ") +
+            artifact_id +
+            "...",
+          },
         },
-      },
-      [ArtifactRead(artifact_id)],
-    )
-    ArtifactLoaded(name, text) => (
-      {
-        ..model,
-        task: {
-          ..model.task,
-          artifact_name: name,
-          artifact_text: text,
-          message: tr(model.lang, "artifact loaded: ", "产物已加载：") + name,
+        [ArtifactRead(artifact_id)],
+      )
+    ArtifactLoaded(name, text) =>
+      (
+        {
+          ..model,
+          task: {
+            ..model.task,
+            artifact_name: name,
+            artifact_text: text,
+            message: tr(model.lang, "artifact loaded: ", "产物已加载：") +
+            name,
+          },
         },
-      },
-      none,
-    )
+        none,
+      )
     EventsLoaded(new_events, next_seq) => {
       let merged : Array[@contracts.EventEnvelope] = []
       let mut last : Int64 = 0L
@@ -7108,11 +7264,7 @@ pub fn update_full(
         }
       }
       let trimmed : Array[@contracts.EventEnvelope] = []
-      let skip = if merged.length() > 200 {
-        merged.length() - 200
-      } else {
-        0
-      }
+      let skip = if merged.length() > 200 { merged.length() - 200 } else { 0 }
       let mut index = 0
       for event in merged {
         if index >= skip {
@@ -7126,65 +7278,81 @@ pub fn update_full(
         model.task.event_seq
       }
       (
-        { ..model, task: { ..model.task, events: trimmed, event_seq: cursor } },
+        {
+          ..model,
+          task: { ..model.task, events: trimmed, event_seq: cursor, },
+        },
         none,
       )
     }
-    TaskNotice(text) => (
-      { ..model, task: { ..model.task, message: text } },
-      none,
-    )
-    TaskError(text) => (
-      { ..model, task: { ..model.task, message: text } },
-      none,
-    )
-    CopyId(label, id) => (
-      {
-        ..model,
-        clipboard_note: tr(model.lang, "Copying ", "正在复制 ") +
-        label +
-        "...",
-      },
-      [CopyText(label, id)],
-    )
-    ClipboardCopied(ok, label) => (
-      {
-        ..model,
-        clipboard_note: if ok {
-          tr(model.lang, "Copied ", "已复制 ") + label
-        } else {
-          tr(
-            model.lang,
-            "Clipboard unavailable; select the text to copy manually: ",
-            "剪贴板不可用；请手动选择复制：",
-          ) +
-          label
+    TaskNotice(text) =>
+      ({ ..model, task: { ..model.task, message: text, }, }, none)
+    TaskError(text) =>
+      ({ ..model, task: { ..model.task, message: text, }, }, none)
+    CopyId(label, id) =>
+      (
+        {
+          ..model,
+          clipboard_note: tr(model.lang, "Copying ", "正在复制 ") +
+          label +
+          "...",
         },
-      },
-      none,
-    )
+        [CopyText(label, id)],
+      )
+    ClipboardCopied(ok, label) =>
+      (
+        {
+          ..model,
+          clipboard_note: if ok {
+            tr(model.lang, "Copied ", "已复制 ") + label
+          } else {
+            tr(
+              model.lang,
+              "Clipboard unavailable; select the text to copy manually: ",
+              "剪贴板不可用；请手动选择复制：",
+            ) +
+            label
+          },
+        },
+        none,
+      )
     ToggleFloatWorkspace => {
-      let closing_terminal = float_terminal_visible(model)
-      let float = {
+      let opening = !model.float.open
+      let float = float_workspace_clamped({
         ..model.float,
-        open: !model.float.open,
+        open: opening,
         menu_open: false,
         dragging: false,
         resizing: false,
-      }
-      let project = if closing_terminal && model.page != Manage {
-        { ..model.project, terminal_focus: false }
+      })
+      let opening_terminal = opening &&
+        float_active_kind(float) is Some(FloatTerminal) &&
+        model.project.workspace is Some(_)
+      let (project, commands) = if opening_terminal {
+        let (rows, cols) = terminal_float_pty_size({ ..model, float, })
+        let (project, resize) = terminal_fit_project(model, rows, cols)
+        (
+          { ..project, terminal_focus: true, },
+          terminal_resize_commands(resize),
+        )
+      } else if terminal_focused_background_visible(model) {
+        let (project, resize) = terminal_restore_focused_pty(model)
+        (project, terminal_resize_commands(resize))
+      } else if model.page != Manage && model.project.terminal_focus {
+        ({ ..model.project, terminal_focus: false, }, none)
       } else {
-        model.project
+        (model.project, none)
       }
-      ({ ..model, float: float_workspace_clamped(float), project }, none)
+      ({ ..model, float, project, }, commands)
     }
     CloseFloatWorkspace => {
-      let closing_terminal = float_terminal_visible(model)
-      let project = if closing_terminal && model.page != Manage {
-        { ..model.project, terminal_focus: false }
+      let (project, commands) = if terminal_focused_background_visible(model) {
+        let (project, resize) = terminal_restore_focused_pty(model)
+        (project, terminal_resize_commands(resize))
+      } else if model.page != Manage && model.project.terminal_focus {
+        ({ ..model.project, terminal_focus: false, }, none)
       } else {
-        model.project
+        (model.project, none)
       }
       (
         {
@@ -7198,7 +7366,7 @@ pub fn update_full(
           },
           project,
         },
-        none,
+        commands,
       )
     }
     FloatSelectTab(tab_id) =>
@@ -7206,50 +7374,26 @@ pub fn update_full(
         Some(tab) => {
           let terminal_tab = tab.kind == FloatTerminal &&
             model.project.workspace is Some(_)
-          let (target_rows, target_cols) = if terminal_tab {
-            terminal_float_pty_size(model)
-          } else {
+          let (project, commands) = if terminal_tab {
+            let (rows, cols) = terminal_float_pty_size(model)
+            let (project, resize) = terminal_fit_project(model, rows, cols)
             (
-              model.project.terminal_target_rows,
-              model.project.terminal_target_cols,
+              { ..project, terminal_focus: true, },
+              terminal_resize_commands(resize),
             )
-          }
-          let project = if terminal_tab {
-            { ..model.project, terminal_focus: true }
+          } else if terminal_focused_background_visible(model) {
+            let (project, resize) = terminal_restore_focused_pty(model)
+            (project, terminal_resize_commands(resize))
+          } else if model.page != Manage && model.project.terminal_focus {
+            ({ ..model.project, terminal_focus: false, }, none)
           } else {
-            model.project
-          }
-          let commands : Array[MachineCommand] = if terminal_tab {
-            match terminal_resize_command(model, target_rows, target_cols) {
-              Some(command) => [command]
-              None => none
-            }
-          } else {
-            none
+            (model.project, none)
           }
           (
             {
               ..model,
-              float: {
-                ..model.float,
-                active_tab: tab_id,
-                menu_open: false,
-              },
-              project: {
-                ..project,
-                terminal_target_rows: target_rows,
-                terminal_target_cols: target_cols,
-                terminal_pty_rows: if commands.is_empty() {
-                  project.terminal_pty_rows
-                } else {
-                  target_rows
-                },
-                terminal_pty_cols: if commands.is_empty() {
-                  project.terminal_pty_cols
-                } else {
-                  target_cols
-                },
-              },
+              float: { ..model.float, active_tab: tab_id, menu_open: false, },
+              project,
             },
             commands,
           )
@@ -7257,26 +7401,25 @@ pub fn update_full(
         None => (model, none)
       }
     FloatCloseTab(tab_id) => {
-      let closing_terminal = match float_tab_by_id(model.float, tab_id) {
-        Some(tab) => tab.kind == FloatTerminal
-        None => false
-      }
       let float = float_close_tab(model.float, tab_id)
-      let project = if closing_terminal && model.page != Manage {
-        { ..model.project, terminal_focus: false }
+      let terminal_still_visible = model.float.open &&
+        float_active_kind(float) is Some(FloatTerminal)
+      let (project, commands) = if terminal_still_visible {
+        (model.project, none)
+      } else if terminal_focused_background_visible(model) {
+        let (project, resize) = terminal_restore_focused_pty(model)
+        (project, terminal_resize_commands(resize))
+      } else if model.page != Manage && model.project.terminal_focus {
+        ({ ..model.project, terminal_focus: false, }, none)
       } else {
-        model.project
+        (model.project, none)
       }
-      ({ ..model, float, project }, none)
+      ({ ..model, float, project, }, commands)
     }
-    FloatNewNote => (
-      { ..model, float: float_new_note(model.float, model.lang) },
-      none,
-    )
-    FloatNewAgent => (
-      { ..model, float: float_new_kind_tab(model.float, FloatAgent) },
-      none,
-    )
+    FloatNewNote =>
+      ({ ..model, float: float_new_note(model.float, model.lang), }, none)
+    FloatNewAgent =>
+      ({ ..model, float: float_new_kind_tab(model.float, FloatAgent), }, none)
     FloatNewTerminal => {
       let float = float_new_kind_tab(model.float, FloatTerminal)
       let commands : Array[MachineCommand] = []
@@ -7294,6 +7437,15 @@ pub fn update_full(
               Some(command) => commands.push(command)
               None => ()
             }
+          }
+          let emulator = if should_open {
+            terminal_emulator_for_size(target_rows, target_cols)
+          } else {
+            terminal_emulator_fit(
+              model.project.terminal_emulator,
+              target_rows,
+              target_cols,
+            )
           }
           {
             ..model.project,
@@ -7315,6 +7467,7 @@ pub fn update_full(
             } else {
               model.project.terminal_pty_cols
             },
+            terminal_emulator: emulator,
           }
         }
         None => model.project
@@ -7331,43 +7484,26 @@ pub fn update_full(
       } else {
         float
       }
-      ({ ..model, float, project }, commands)
+      ({ ..model, float, project, }, commands)
     }
-    FloatMenu(open) => (
-      { ..model, float: { ..model.float, menu_open: open } },
-      none,
-    )
+    FloatMenu(open) =>
+      ({ ..model, float: { ..model.float, menu_open: open, }, }, none)
     FloatNoteTitleDraft(value) =>
       match float_active_note(model.float) {
         Some(note) =>
           match float_note_title_problem(value) {
-            Some(problem) => (
-              {
-                ..model,
-                float: { ..model.float, message: problem },
-              },
-              none,
-            )
+            Some(problem) =>
+              ({ ..model, float: { ..model.float, message: problem, }, }, none)
             None => {
-              let float = float_note_updated(
-                model.float,
-                note.id,
-                fn(current) {
-                  {
-                    ..current,
-                    title: value,
-                    state: FloatNoteSaving,
-                    revision: current.revision + 1,
-                  }
-                },
-              )
-              (
+              let float = float_note_updated(model.float, note.id, fn(current) {
                 {
-                  ..model,
-                  float: { ..float, message: "" },
-                },
-                none,
-              )
+                  ..current,
+                  title: value,
+                  state: FloatNoteSaving,
+                  revision: current.revision + 1,
+                }
+              })
+              ({ ..model, float: { ..float, message: "", }, }, none)
             }
           }
         None => (model, none)
@@ -7376,18 +7512,10 @@ pub fn update_full(
       match float_active_note(model.float) {
         Some(note) => {
           let next = float_note_replace_content(note, value)
-          let float = float_note_updated(
-            model.float,
-            note.id,
-            fn(_current) { next },
-          )
-          (
-            {
-              ..model,
-              float: { ..float, message: "" },
-            },
-            none,
-          )
+          let float = float_note_updated(model.float, note.id, fn(_current) {
+            next
+          })
+          ({ ..model, float: { ..float, message: "", }, }, none)
         }
         None => (model, none)
       }
@@ -7398,16 +7526,14 @@ pub fn update_full(
           if next.content == note.content && next.selection == note.selection {
             (model, none)
           } else {
-            let float = float_note_updated(
-              model.float,
-              note_id,
-              fn(_current) { next },
-            )
+            let float = float_note_updated(model.float, note_id, fn(_current) {
+              next
+            })
             (
               {
                 ..model,
                 float: if next.content != note.content {
-                  { ..float, message: "" }
+                  { ..float, message: "", }
                 } else {
                   float
                 },
@@ -7428,11 +7554,9 @@ pub fn update_full(
             (
               {
                 ..model,
-                float: float_note_updated(
-                  model.float,
-                  note_id,
-                  fn(_current) { next },
-                ),
+                float: float_note_updated(model.float, note_id, fn(_current) {
+                  next
+                }),
               },
               none,
             )
@@ -7447,16 +7571,14 @@ pub fn update_full(
           if next.content == note.content && next.selection == note.selection {
             (model, none)
           } else {
-            let float = float_note_updated(
-              model.float,
-              note_id,
-              fn(_current) { next },
-            )
+            let float = float_note_updated(model.float, note_id, fn(_current) {
+              next
+            })
             (
               {
                 ..model,
                 float: if next.content != note.content {
-                  { ..float, message: "" }
+                  { ..float, message: "", }
                 } else {
                   float
                 },
@@ -7477,11 +7599,9 @@ pub fn update_full(
             (
               {
                 ..model,
-                float: float_note_updated(
-                  model.float,
-                  note_id,
-                  fn(_current) { next },
-                ),
+                float: float_note_updated(model.float, note_id, fn(_current) {
+                  next
+                }),
               },
               none,
             )
@@ -7490,27 +7610,23 @@ pub fn update_full(
         None => (model, none)
       }
     FloatNoteStored(note_id, revision, ok, error) => {
-      let float = float_note_updated(
-        model.float,
-        note_id,
-        fn(current) {
-          if current.revision == revision {
-            {
-              ..current,
-              state: if ok {
-                FloatNoteSaved
-              } else {
-                FloatNoteFailed(error)
-              },
-            }
-          } else {
-            current
+      let float = float_note_updated(model.float, note_id, fn(current) {
+        if current.revision == revision {
+          {
+            ..current,
+            state: if ok {
+              FloatNoteSaved
+            } else {
+              FloatNoteFailed(error)
+            },
           }
-        },
-      )
-      ({ ..model, float }, none)
+        } else {
+          current
+        }
+      })
+      ({ ..model, float, }, none)
     }
-    FloatWorkspaceRestored(restore) => {
+    FloatWorkspaceRestored(restore) =>
       if model.float.loaded {
         (model, none)
       } else if restore.has_state {
@@ -7528,35 +7644,31 @@ pub fn update_full(
           menu_open: false,
           message: restore.message,
         }
-        ({ ..model, float: float_workspace_clamped(float) }, none)
+        ({ ..model, float: float_workspace_clamped(float), }, none)
       } else {
         (
           {
             ..model,
-            float: {
-              ..model.float,
-              loaded: true,
-              message: restore.message,
-            },
+            float: { ..model.float, loaded: true, message: restore.message, },
           },
           none,
         )
       }
-    }
     FloatHeaderDrag(phase, dx, dy) =>
       match phase {
-        @core.DragGesturePhase::Started => (
-          {
-            ..model,
-            float: {
-              ..model.float,
-              dragging: true,
-              drag_origin_x: model.float.x,
-              drag_origin_y: model.float.y,
+        @core.DragGesturePhase::Started =>
+          (
+            {
+              ..model,
+              float: {
+                ..model.float,
+                dragging: true,
+                drag_origin_x: model.float.x,
+                drag_origin_y: model.float.y,
+              },
             },
-          },
-          none,
-        )
+            none,
+          )
         @core.DragGesturePhase::Changed =>
           if model.float.dragging {
             let float = float_workspace_clamped({
@@ -7564,30 +7676,29 @@ pub fn update_full(
               x: model.float.drag_origin_x + dx,
               y: model.float.drag_origin_y + dy,
             })
-            ({ ..model, float }, none)
+            ({ ..model, float, }, none)
           } else {
             (model, none)
           }
-        @core.DragGesturePhase::Ended | @core.DragGesturePhase::Cancelled => (
-          { ..model, float: { ..model.float, dragging: false } },
-          none,
-        )
+        @core.DragGesturePhase::Ended | @core.DragGesturePhase::Cancelled =>
+          ({ ..model, float: { ..model.float, dragging: false, }, }, none)
         _ => (model, none)
       }
     FloatResizeDrag(phase, dx, dy) =>
       match phase {
-        @core.DragGesturePhase::Started => (
-          {
-            ..model,
-            float: {
-              ..model.float,
-              resizing: true,
-              resize_origin_width: model.float.width,
-              resize_origin_height: model.float.height,
+        @core.DragGesturePhase::Started =>
+          (
+            {
+              ..model,
+              float: {
+                ..model.float,
+                resizing: true,
+                resize_origin_width: model.float.width,
+                resize_origin_height: model.float.height,
+              },
             },
-          },
-          none,
-        )
+            none,
+          )
         @core.DragGesturePhase::Changed =>
           if model.float.resizing {
             let width = (model.float.resize_origin_width + dx).clamp(
@@ -7604,15 +7715,21 @@ pub fn update_full(
               height,
             })
             let (target_rows, target_cols) = if float_terminal_visible(model) {
-              terminal_float_pty_size({
-                ..model,
-                float,
-              })
+              terminal_float_pty_size({ ..model, float, })
             } else {
               (
                 model.project.terminal_target_rows,
                 model.project.terminal_target_cols,
               )
+            }
+            let emulator = if float_terminal_visible(model) {
+              terminal_emulator_fit(
+                model.project.terminal_emulator,
+                target_rows,
+                target_cols,
+              )
+            } else {
+              model.project.terminal_emulator
             }
             (
               {
@@ -7622,6 +7739,7 @@ pub fn update_full(
                   ..model.project,
                   terminal_target_rows: target_rows,
                   terminal_target_cols: target_cols,
+                  terminal_emulator: emulator,
                 },
               },
               none,
@@ -7644,10 +7762,19 @@ pub fn update_full(
           } else {
             None
           }
+          let emulator = if visible {
+            terminal_emulator_fit(
+              model.project.terminal_emulator,
+              target_rows,
+              target_cols,
+            )
+          } else {
+            model.project.terminal_emulator
+          }
           (
             {
               ..model,
-              float: { ..model.float, resizing: false },
+              float: { ..model.float, resizing: false, },
               project: {
                 ..model.project,
                 terminal_target_rows: target_rows,
@@ -7662,6 +7789,7 @@ pub fn update_full(
                 } else {
                   model.project.terminal_pty_cols
                 },
+                terminal_emulator: emulator,
               },
             },
             match resize {
@@ -7689,6 +7817,15 @@ pub fn update_full(
               None => ()
             }
           }
+          let emulator = if should_open {
+            terminal_emulator_for_size(target_rows, target_cols)
+          } else {
+            terminal_emulator_fit(
+              model.project.terminal_emulator,
+              target_rows,
+              target_cols,
+            )
+          }
           {
             ..model.project,
             terminal_focus: true,
@@ -7709,6 +7846,7 @@ pub fn update_full(
             } else {
               model.project.terminal_pty_cols
             },
+            terminal_emulator: emulator,
           }
         }
         None => model.project
@@ -7723,9 +7861,9 @@ pub fn update_full(
           ),
         }
       } else {
-        { ..model.float, message: "" }
+        { ..model.float, message: "", }
       }
-      ({ ..model, float, project }, commands)
+      ({ ..model, float, project, }, commands)
     }
     FloatTerminalReconnect => {
       let commands : Array[MachineCommand] = []
@@ -7756,6 +7894,9 @@ pub fn update_full(
                 terminal_pty_rows: target_rows,
                 terminal_pty_cols: target_cols,
                 terminal_scroll_epoch: model.project.terminal_scroll_epoch + 1,
+                terminal_emulator: terminal_emulator_for_size(
+                  target_rows, target_cols,
+                ),
               },
             },
             commands,
@@ -7765,10 +7906,8 @@ pub fn update_full(
       }
     }
     FloatNoop => (model, none)
-    SearchQuery(value) => (
-      { ..model, search: { ..model.search, query: value } },
-      none,
-    )
+    SearchQuery(value) =>
+      ({ ..model, search: { ..model.search, query: value, }, }, none)
     SearchSubmit => {
       let query = model.search.query.trim().to_owned()
       if query == "" {
@@ -7801,21 +7940,21 @@ pub fn update_full(
         )
       }
     }
-    SearchLoaded(hits, backend) => (
-      {
-        ..model,
-        search: {
-          ..model.search,
-          hits,
-          backend,
-          message:
-            "hits: " +
+    SearchLoaded(hits, backend) =>
+      (
+        {
+          ..model,
+          search: {
+            ..model.search,
+            hits,
+            backend,
+            message: "hits: " +
             hits.length().to_string() +
             (if backend == "" { "" } else { " · backend " + backend }),
+          },
         },
-      },
-      none,
-    )
+        none,
+      )
   }
 }
 

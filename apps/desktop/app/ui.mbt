@@ -58,19 +58,20 @@ let ui_scroll_height : Ref[Double] = Ref(712.0)
 fn ui_apply_shell(width : Double, height : Double) -> Unit {
   let window_width = width.max(960.0)
   let window_height = height.max(640.0)
-  let main_width = (window_width - ui_sidebar_width - 16.0).min(1032.0).max(720.0)
+  let main_width = (window_width - ui_sidebar_width - 16.0)
+    .min(1032.0)
+    .max(720.0)
   let main_height = (window_height - 2.0 * ui_margin).max(560.0)
-  let body_padding = ((main_width - 992.0) / 2.0).clamp(
-    min=8.0,
-    max=20.0,
-  )
+  let body_padding = ((main_width - 992.0) / 2.0).clamp(min=8.0, max=20.0)
   ui_window_width.val = window_width
   ui_window_height.val = window_height
   ui_main_width.val = main_width
   ui_main_height.val = main_height
   ui_sidebar_height.val = main_height
-  ui_scroll_height.val =
-    (main_height - ui_topbar_height - ui_statusbar_height - 2.0).max(0.0)
+  ui_scroll_height.val = (main_height -
+  ui_topbar_height -
+  ui_statusbar_height -
+  2.0).max(0.0)
   ui_body_padding.val = body_padding
 }
 
@@ -133,15 +134,16 @@ fn ui_panel(
 /// Content card inside a page: surface fill, softer edge, 10pt radius.
 fn ui_card(
   children : Array[@moui.View[Msg]],
-  padding? : Double = 16.0,
+  padding~ : Double = 16.0,
   width? : Double,
 ) -> @moui.View[Msg] {
   // Pin the inner column to the card's content width: ContainerBox centres its
   // child, so an unpinned column would drift to the middle of wide cards.
   let inner = match width {
-    Some(w) => @views.column(children, spacing=10.0).frame(
-      width=(w - 2.0 * padding).max(0.0),
-    )
+    Some(w) =>
+      @views.column(children, spacing=10.0).frame(
+        width=(w - 2.0 * padding).max(0.0),
+      )
     None => @views.column(children, spacing=10.0)
   }
   @views.container(
@@ -165,26 +167,24 @@ fn ui_section(value : String) -> @moui.View[Msg] {
 ///|
 /// Small field label, 11pt muted.
 fn ui_field_label(value : String) -> @moui.View[Msg] {
-  @views.text(value, align=@core.TextAlign::TextStart).font(ui_font(11.0, 400)).foreground(ui_muted())
+  @views.text(value, align=@core.TextAlign::TextStart)
+  .font(ui_font(11.0, 400))
+  .foreground(ui_muted())
 }
 
 ///|
 /// Muted supporting copy.
 fn ui_meta(value : String) -> @moui.View[Msg] {
-  @views.text(value, align=@core.TextAlign::TextStart).font(ui_font(11.0, 400)).foreground(ui_muted())
+  @views.text(value, align=@core.TextAlign::TextStart)
+  .font(ui_font(11.0, 400))
+  .foreground(ui_muted())
 }
 
 ///|
-fn ui_muted_wrapped(
-  value : String,
-  width : Double,
-) -> @moui.View[Msg] {
-  @views.text(
-    value,
-    width=width,
-    align=@core.TextAlign::TextStart,
-    wrap=true,
-  ).font(ui_font(12.0, 400)).foreground(ui_muted())
+fn ui_muted_wrapped(value : String, width : Double) -> @moui.View[Msg] {
+  @views.text(value, width~, align=@core.TextAlign::TextStart, wrap=true)
+  .font(ui_font(12.0, 400))
+  .foreground(ui_muted())
 }
 
 ///|
@@ -198,28 +198,26 @@ fn ui_row_title(value : String) -> @moui.View[Msg] {
 ///|
 /// Wrapping row title pinned to a width so long names never push the row's
 /// trailing actions off the island.
-fn ui_row_title_wrapped(
-  value : String,
-  width : Double,
-) -> @moui.View[Msg] {
-  @views.text(
-    value,
-    width=width,
-    align=@core.TextAlign::TextStart,
-    wrap=true,
-  ).font(ui_font(14.0, 600)).foreground(ui_text_color())
+fn ui_row_title_wrapped(value : String, width : Double) -> @moui.View[Msg] {
+  @views.text(value, width~, align=@core.TextAlign::TextStart, wrap=true)
+  .font(ui_font(14.0, 600))
+  .foreground(ui_text_color())
 }
 
 ///|
 /// Page title in the top bar.
 fn ui_page_title(value : String) -> @moui.View[Msg] {
-  @views.text(value, align=@core.TextAlign::TextStart).font(ui_font(15.0, 600)).foreground(ui_text_color())
+  @views.text(value, align=@core.TextAlign::TextStart)
+  .font(ui_font(15.0, 600))
+  .foreground(ui_text_color())
 }
 
 ///|
 /// Home hero.
 fn ui_hero(value : String) -> @moui.View[Msg] {
-  @views.text(value, align=@core.TextAlign::TextStart).font(ui_font(22.0, 600)).foreground(ui_text_color())
+  @views.text(value, align=@core.TextAlign::TextStart)
+  .font(ui_font(22.0, 600))
+  .foreground(ui_text_color())
 }
 
 ///|
@@ -306,12 +304,9 @@ fn ui_mono_wrapped(
   width : Double,
   color : @core.Color,
 ) -> @moui.View[Msg] {
-  @views.text(
-    value,
-    width=width,
-    align=@core.TextAlign::TextStart,
-    wrap=true,
-  ).font(mono_font(size, 400)).foreground(color)
+  @views.text(value, width~, align=@core.TextAlign::TextStart, wrap=true)
+  .font(mono_font(size, 400))
+  .foreground(color)
 }
 
 ///|
@@ -324,19 +319,21 @@ fn ui_code_block(
 ) -> @moui.View[Msg] {
   let inner_width = (width - 24.0).max(0.0)
   let line = @views.text(
-    value.trim_end().to_owned(),
-    width=inner_width,
-    align=@core.TextAlign::TextStart,
-    wrap=true,
-  ).font(mono_font_lh(size.unwrap_or(12.0), 400, size.unwrap_or(12.0) * 1.5))
-  .foreground(ui_muted())
+      value.trim_end().to_owned(),
+      width=inner_width,
+      align=@core.TextAlign::TextStart,
+      wrap=true,
+    )
+    .font(mono_font_lh(size.unwrap_or(12.0), 400, size.unwrap_or(12.0) * 1.5))
+    .foreground(ui_muted())
   // A fixed-height well must top-align its content; ContainerBox would
   // otherwise centre a single line in the middle of the empty box.
   let body = match height {
-    Some(h) => @views.column([line], spacing=0.0).frame(
-      width=inner_width,
-      height=(h - 24.0).max(0.0),
-    )
+    Some(h) =>
+      @views.column([line], spacing=0.0).frame(
+        width=inner_width,
+        height=(h - 24.0).max(0.0),
+      )
     None => line
   }
   @views.container(
@@ -390,7 +387,9 @@ fn ui_tag(label : String) -> @moui.View[Msg] {
   let tone = status_tone(label)
   @views.container(
     @views.padding_xy(
-      @views.text(label, align=@core.TextAlign::TextStart).font(ui_font(11.0, 500)).foreground(tone),
+      @views.text(label, align=@core.TextAlign::TextStart)
+      .font(ui_font(11.0, 500))
+      .foreground(tone),
       horizontal=6.0,
     ),
     height=18.0,
@@ -406,13 +405,9 @@ fn ui_tag(label : String) -> @moui.View[Msg] {
 fn ui_pill(label : String, active : Bool) -> @moui.View[Msg] {
   @views.container(
     @views.padding_xy(
-      @views.text(label, align=@core.TextAlign::TextStart).font(mono_font(10.0, 400)).foreground(
-        if active {
-          ui_accent()
-        } else {
-          ui_dim()
-        },
-      ),
+      @views.text(label, align=@core.TextAlign::TextStart)
+      .font(mono_font(10.0, 400))
+      .foreground(if active { ui_accent() } else { ui_dim() }),
       horizontal=6.0,
     ),
     height=16.0,
@@ -427,10 +422,16 @@ fn ui_pill(label : String, active : Bool) -> @moui.View[Msg] {
 fn ui_state_pill(label : String, tone : @core.Color) -> @moui.View[Msg] {
   @views.container(
     @views.padding_xy(
-      @views.row([
-        ui_dot(tone),
-        @views.text(label, align=@core.TextAlign::TextStart).font(ui_font(11.0, 500)).foreground(ui_muted()),
-      ], spacing=6.0, align=@style.CrossAlign::Center),
+      @views.row(
+        [
+          ui_dot(tone),
+          @views.text(label, align=@core.TextAlign::TextStart)
+          .font(ui_font(11.0, 500))
+          .foreground(ui_muted()),
+        ],
+        spacing=6.0,
+        align=@style.CrossAlign::Center,
+      ),
       horizontal=7.0,
       vertical=0.0,
     ),
@@ -444,19 +445,24 @@ fn ui_state_pill(label : String, tone : @core.Color) -> @moui.View[Msg] {
 
 ///|
 /// Key/value row for the Home connection card and Settings spec sheet.
-fn ui_kv(
-  key : String,
-  value : String,
-  width : Double,
-) -> @moui.View[Msg] {
-  @views.row([
-    @views.text(key, width=140.0, align=@core.TextAlign::TextStart).font(
-      ui_font(11.0, 400),
-    ).foreground(ui_muted()),
-    @views.text(value, width=(width - 150.0).max(0.0), align=@core.TextAlign::TextStart, wrap=true)
-    .font(mono_font(11.0, 400))
-    .foreground(ui_dim()),
-  ], spacing=10.0, align=@style.CrossAlign::Center)
+fn ui_kv(key : String, value : String, width : Double) -> @moui.View[Msg] {
+  @views.row(
+    [
+      @views.text(key, width=140.0, align=@core.TextAlign::TextStart)
+      .font(ui_font(11.0, 400))
+      .foreground(ui_muted()),
+      @views.text(
+        value,
+        width=(width - 150.0).max(0.0),
+        align=@core.TextAlign::TextStart,
+        wrap=true,
+      )
+      .font(mono_font(11.0, 400))
+      .foreground(ui_dim()),
+    ],
+    spacing=10.0,
+    align=@style.CrossAlign::Center,
+  )
 }
 
 ///|
@@ -469,9 +475,15 @@ fn ui_stat_card(
 ) -> @moui.View[Msg] {
   ui_card(
     [
-      @views.text(label, align=@core.TextAlign::TextStart).font(ui_font(11.0, 600)).foreground(ui_muted()),
-      @views.text(value, align=@core.TextAlign::TextStart).font(ui_font(24.0, 600)).foreground(ui_text_color()),
-      @views.text(note, align=@core.TextAlign::TextStart).font(ui_font(11.0, 400)).foreground(ui_dim()),
+      @views.text(label, align=@core.TextAlign::TextStart)
+      .font(ui_font(11.0, 600))
+      .foreground(ui_muted()),
+      @views.text(value, align=@core.TextAlign::TextStart)
+      .font(ui_font(24.0, 600))
+      .foreground(ui_text_color()),
+      @views.text(note, align=@core.TextAlign::TextStart)
+      .font(ui_font(11.0, 400))
+      .foreground(ui_dim()),
     ],
     padding=16.0,
     width~,
@@ -492,17 +504,16 @@ fn ui_primary(label : String, msg : Msg) -> @moui.View[Msg] {
 ///|
 /// Ghost action: transparent with hairline edge.
 fn ui_ghost(label : String, msg : Msg) -> @moui.View[Msg] {
-  @views.button(
-    label,
-    on_click=msg,
-    style=ghost_button_style(),
-    height=30.0,
-  )
+  @views.button(label, on_click=msg, style=ghost_button_style(), height=30.0)
 }
 
 ///|
 /// Compact ghost action for the 44pt top bar.
-fn ui_ghost_compact(label : String, msg : Msg, width : Double) -> @moui.View[Msg] {
+fn ui_ghost_compact(
+  label : String,
+  msg : Msg,
+  width : Double,
+) -> @moui.View[Msg] {
   @views.button(
     label,
     on_click=msg,
@@ -514,24 +525,14 @@ fn ui_ghost_compact(label : String, msg : Msg, width : Double) -> @moui.View[Msg
 
 ///|
 fn ui_danger_ghost(label : String, msg : Msg) -> @moui.View[Msg] {
-  @views.button(
-    label,
-    on_click=msg,
-    style=danger_button_style(),
-    height=30.0,
-  )
+  @views.button(label, on_click=msg, style=danger_button_style(), height=30.0)
 }
 
 ///|
 /// Small caption action (artifact reads, answer options) that still reads as a
 /// control: ghost, 28pt tall.
 fn ui_ghost_small(label : String, msg : Msg) -> @moui.View[Msg] {
-  @views.button(
-    label,
-    on_click=msg,
-    style=ghost_button_style(),
-    height=28.0,
-  )
+  @views.button(label, on_click=msg, style=ghost_button_style(), height=28.0)
 }
 
 ///|
@@ -543,17 +544,21 @@ fn ui_field(
   placeholder : String,
   width : Double,
 ) -> @moui.View[Msg] {
-  @views.column([
-    ui_field_label(label),
-    @views.text_field(
-      value,
-      on_input=on_input,
-      placeholder=placeholder,
-      style=ui_field_style(),
-      width~,
-      height=32.0,
-    ),
-  ], spacing=5.0, align=@style.CrossAlign::Start)
+  @views.column(
+    [
+      ui_field_label(label),
+      @views.text_field(
+        value,
+        on_input~,
+        placeholder~,
+        style=ui_field_style(),
+        width~,
+        height=32.0,
+      ),
+    ],
+    spacing=5.0,
+    align=@style.CrossAlign::Start,
+  )
 }
 
 ///|
@@ -566,19 +571,23 @@ fn ui_text_area_field(
   width : Double,
   lines : Int32,
 ) -> @moui.View[Msg] {
-  @views.column([
-    ui_field_label(label),
-    @views.text_area(
-      value,
-      on_input=on_input,
-      placeholder=placeholder,
-      lines~,
-      variant=@style.TextFieldVariant::Filled,
-      theme=field_theme(),
-      width~,
-      line_height=20.0,
-    ),
-  ], spacing=5.0, align=@style.CrossAlign::Start)
+  @views.column(
+    [
+      ui_field_label(label),
+      @views.text_area(
+        value,
+        on_input~,
+        placeholder~,
+        lines~,
+        variant=@style.TextFieldVariant::Filled,
+        theme=field_theme(),
+        width~,
+        line_height=20.0,
+      ),
+    ],
+    spacing=5.0,
+    align=@style.CrossAlign::Start,
+  )
 }
 
 ///|
@@ -589,21 +598,165 @@ fn ui_select_field(
   items : Array[@views.MenuItem[Msg]],
   selected : String,
   expanded : Bool,
-  on_toggle : Msg,
+  on_expanded_change : (Bool) -> Msg,
   placeholder : String,
   width : Double,
 ) -> @moui.View[Msg] {
-  let state = @views.DropdownState::new(expanded~, selected~)
-  @views.dropdown(
-    label,
-    items,
-    state~,
-    on_toggle=on_toggle,
-    placeholder~,
-    theme=app_theme(),
+  let mut selected_label = placeholder
+  for item in items {
+    if item.id == selected {
+      selected_label = item.label
+      break
+    }
+  }
+  let trigger = @views.button(
+    selected_label,
+    on_click=on_expanded_change(!expanded),
+    style=ui_select_trigger_style(),
+    icon=Some(@style.IconName::ChevronDown),
     width~,
-    max_height=180.0,
+    height=32.0,
+    label_align=@core.TextAlign::TextStart,
   )
+    .semantics_expanded(expanded~)
+    .accessibility_label(label + ": " + selected_label)
+  let rows : Array[@moui.View[Msg]] = []
+  for item in items {
+    rows.push(
+      @views.button(
+        item.label,
+        on_click=item.message,
+        style=ui_select_option_style(item.id == selected),
+        width=(width - 8.0).max(0.0),
+        height=32.0,
+        label_align=@core.TextAlign::TextStart,
+      )
+        .semantics_selected(selected=item.id == selected)
+        .accessibility_label(item.label),
+    )
+  }
+  let row_width = (width - 8.0).max(0.0)
+  let content_height = (items.length().to_double() * 34.0 - 2.0)
+    .clamp(min=32.0, max=202.0)
+  let menu = @views.scroll_view(
+    @views.column(rows, spacing=2.0),
+    width=row_width,
+    height=content_height,
+    shows_indicator=true,
+  )
+  let panel = @views.container(
+    menu,
+    width~,
+    height=content_height + 8.0,
+    background=ui_surface(),
+    corner_radius=8.0,
+    border=Some(ui_edge(ui_border())),
+    padding=4.0,
+  ).shadow(app_theme().shadow_scale.md)
+  let popup = @presentation.PresentationSpec::new(
+    id="select-field:\{label}:\{width.to_string()}",
+    kind=@presentation.PresentationKind::Popover,
+    content=panel,
+    anchor=@presentation.PresentationAnchor::HostBase,
+    placement=Some(
+      @presentation.PresentationPlacement::new(
+        candidates=[
+          @presentation.PresentationPlacementCandidate::BelowStart,
+          @presentation.PresentationPlacementCandidate::AboveStart,
+        ],
+        viewport_insets=@core.Insets::all(8.0),
+      ),
+    ),
+    modality=@presentation.PresentationModality::NonModal,
+    dismiss=@presentation.PresentationDismissPolicy::new(
+      outside_tap=true,
+      escape=true,
+      system_back=true,
+      host_close=true,
+      message=Some(on_expanded_change(false)),
+    ),
+    transition=@presentation.PresentationTransition::Fade,
+    presented=expanded,
+    match_anchor_width=true,
+  )
+  let picker = @presentation.popup_host(trigger, [popup])
+  @views.column(
+    [ui_field_label(label), picker],
+    spacing=5.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width~)
+}
+
+///|
+fn ui_select_trigger_style() -> @views.ButtonStyle {
+  let edge = @core.BorderStyle::new(
+    brush=@core.Brush::solid(ui_border()),
+    width=1.0,
+  )
+  let normal = @views.new_control_state_style(
+    foreground=ui_text_color(),
+    background=@core.Brush::solid(ui_surface_alt()),
+    border=edge,
+    radius=4.0,
+  )
+  let hovered = @views.new_control_state_style(
+    foreground=ui_text_color(),
+    background=@core.Brush::solid(ui_hover()),
+    border=edge,
+    radius=4.0,
+  )
+  let pressed = @views.new_control_state_style(
+    foreground=ui_text_color(),
+    background=@core.Brush::solid(ui_surface()),
+    border=@core.BorderStyle::new(
+      brush=@core.Brush::solid(ui_accent()),
+      width=1.0,
+    ),
+    radius=4.0,
+  )
+  let disabled = @views.new_control_state_style(
+    foreground=ui_dim(),
+    background=@core.Brush::solid(ui_surface()),
+    border=@core.BorderStyle::new(
+      brush=@core.Brush::solid(ui_border_soft()),
+      width=1.0,
+    ),
+    radius=4.0,
+  )
+  @views.ButtonStyle::new(normal~, hovered~, pressed~, disabled~)
+}
+
+///|
+fn ui_select_option_style(selected : Bool) -> @views.ButtonStyle {
+  let transparent = @core.Brush::solid(
+    @core.Color::rgba(r=0.0, g=0.0, b=0.0, a=0.0),
+  )
+  let normal_background = if selected {
+    @core.Brush::solid(ui_accent().multiply_alpha(0.12))
+  } else {
+    transparent
+  }
+  let normal = @views.new_control_state_style(
+    foreground=if selected { ui_accent() } else { ui_text_color() },
+    background=normal_background,
+    radius=4.0,
+  )
+  let hovered = @views.new_control_state_style(
+    foreground=if selected { ui_accent() } else { ui_text_color() },
+    background=@core.Brush::solid(ui_hover()),
+    radius=4.0,
+  )
+  let pressed = @views.new_control_state_style(
+    foreground=if selected { ui_accent() } else { ui_text_color() },
+    background=@core.Brush::solid(ui_surface_alt()),
+    radius=4.0,
+  )
+  let disabled = @views.new_control_state_style(
+    foreground=ui_dim(),
+    background=transparent,
+    radius=4.0,
+  )
+  @views.ButtonStyle::new(normal~, hovered~, pressed~, disabled~)
 }
 
 ///|
@@ -627,9 +780,7 @@ fn ui_id_meta(lang : Lang, label : String, id : String) -> @moui.View[Msg] {
     ui_mono_wrapped(shown, 11.0, 520.0, ui_dim()),
   ]
   if id != "" {
-    children.push(
-      ui_ghost_small(tr(lang, "Copy", "复制"), CopyId(label, id)),
-    )
+    children.push(ui_ghost_small(tr(lang, "Copy", "复制"), CopyId(label, id)))
   }
   @views.row(children, spacing=8.0, align=@style.CrossAlign::Center)
 }
@@ -644,32 +795,20 @@ fn ui_choice_segment(
 ) -> @moui.View[Msg] {
   let view = @views.container(
     @views.padding_xy(
-      @views.text(label, align=@core.TextAlign::TextStart).font(ui_font(11.0, 500)).foreground(
-        if active {
-          ui_ink()
-        } else {
-          ui_muted()
-        },
-      ),
+      @views.text(label, align=@core.TextAlign::TextStart)
+      .font(ui_font(11.0, 500))
+      .foreground(if active { ui_ink() } else { ui_muted() }),
       horizontal=14.0,
     ),
     height=27.0,
     background=if active { ui_selected() } else { ui_surface() },
     corner_radius=4.0,
-    border=Some(
-      ui_edge(
-        if active {
-          ui_border()
-        } else {
-          ui_border()
-        },
-      ),
-    ),
+    border=Some(ui_edge(if active { ui_border() } else { ui_border() })),
     padding=0.0,
   )
-  view.on_tap(msg).cursor(
-    @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
-  )
+  view
+  .on_tap(msg)
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
 }
 
 ///|

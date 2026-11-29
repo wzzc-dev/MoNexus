@@ -26,8 +26,6 @@ fn terminal_test_running_model() -> Model {
 
 ///|
 test "terminal.open applies initial text, cursor and eof" {
-  assert_eq(terminal_transcript_text(""), "$ ")
-  assert_eq(terminal_transcript_text("$ ready\n"), "$ ready\n")
   let model = update(Model::new(), SelectPage(Manage))
   let model = update(model, ProjectOpened(terminal_test_record()))
   let (opening, commands) = update_full(model, ProjectTerminalFocus)
@@ -113,35 +111,29 @@ test "polling appends only fresh text and never overlaps reads" {
 }
 
 ///|
-test "enter submits a command, clears input and records history" {
-  let model = update(
-    terminal_test_running_model(),
-    ProjectTerminalInput("echo hello"),
+test "typing and Enter write raw terminal input without a line buffer" {
+  let model = terminal_test_running_model()
+  let (typed, typed_commands) = update_full(
+    model,
+    ProjectTerminalKey("echo hello"),
   )
-  let (sent, commands) = update_full(model, ProjectTerminalSend)
-  assert_eq(sent.project.terminal_input, "")
-  assert_eq(sent.project.terminal_history.length(), 1)
-  assert_eq(sent.project.terminal_history[0], "echo hello")
-  assert_eq(commands.length(), 1)
-  match commands[0] {
+  assert_eq(typed_commands.length(), 1)
+  match typed_commands[0] {
     ProjectTerminalWrite(session_id, data) => {
       assert_eq(session_id, "sess_test")
-      assert_eq(data, "echo hello\n")
+      assert_eq(data, "echo hello")
     }
     _ => fail("expected ProjectTerminalWrite")
   }
-  let duplicate = update(sent, ProjectTerminalInput("echo hello"))
-  let (sent_again, _) = update_full(duplicate, ProjectTerminalSend)
-  assert_eq(sent_again.project.terminal_history.length(), 1)
-}
-
-///|
-test "recent history chips fill the command field" {
-  let model = update(
-    terminal_test_running_model(),
-    ProjectTerminalHistory("ls -la"),
-  )
-  assert_eq(model.project.terminal_input, "ls -la")
+  let (_, submit_commands) = update_full(typed, ProjectTerminalKey("\r"))
+  assert_eq(submit_commands.length(), 1)
+  match submit_commands[0] {
+    ProjectTerminalWrite(session_id, data) => {
+      assert_eq(session_id, "sess_test")
+      assert_eq(data, "\r")
+    }
+    _ => fail("expected ProjectTerminalWrite")
+  }
 }
 
 ///|
@@ -318,6 +310,56 @@ test "opening the focused terminal requests the computed viewport size" {
 }
 
 ///|
+test "focused terminal geometry follows the compact shell viewport" {
+  ui_apply_shell(1280.0, 800.0)
+  let wide = terminal_focused_pty_size()
+  ui_apply_shell(960.0, 640.0)
+  let compact = terminal_focused_pty_size()
+  let page_width = terminal_page_width()
+  let page_height = terminal_page_height()
+  let content_width = terminal_content_width()
+  let canvas_height = terminal_canvas_height(false)
+  ui_apply_shell(1280.0, 800.0)
+  assert_eq(page_width, 704.0)
+  assert_eq(page_height, 536.0)
+  assert_eq(content_width, 672.0)
+  assert_eq(canvas_height, 381.0)
+  assert_true(compact.0 < wide.0)
+  assert_true(compact.1 < wide.1)
+  assert_true(compact.0 > 0)
+  assert_true(compact.1 > 0)
+}
+
+///|
+test "a live terminal poll resyncs PTY geometry after a window resize" {
+  ui_apply_shell(1280.0, 800.0)
+  let model = terminal_test_running_model()
+  ui_apply_shell(960.0, 640.0)
+  let compact = terminal_focused_pty_size()
+  let (resized, commands) = update_full(model, ProjectTerminalPoll)
+  let resized_size = (
+    resized.project.terminal_pty_rows,
+    resized.project.terminal_pty_cols,
+  )
+  let emulator_size = (
+    resized.project.terminal_emulator.screen().rows(),
+    resized.project.terminal_emulator.screen().cols(),
+  )
+  let mut resize_command : (Int32, Int32)? = None
+  for command in commands {
+    match command {
+      ProjectTerminalResize(_, rows, cols) =>
+        resize_command = Some((rows, cols))
+      _ => ()
+    }
+  }
+  ui_apply_shell(1280.0, 800.0)
+  assert_eq(resized_size, compact)
+  assert_eq(emulator_size, compact)
+  assert_eq(resize_command, Some(compact))
+}
+
+///|
 test "viewport resize is emitted once per real size change" {
   let model = terminal_test_running_model()
   let base = terminal_focused_pty_size()
@@ -438,4 +480,100 @@ test "float resize updates the target without RPCs and syncs once on end" {
     FloatResizeDrag(@core.DragGesturePhase::Ended, 60.0, 40.0),
   )
   assert_eq(duplicate.length(), 0)
+}
+
+///|
+test "leaving the floating terminal restores the focused PTY geometry" {
+  let model = terminal_test_running_model()
+  let focused = terminal_focused_pty_size()
+  let model = update(model, ToggleFloatWorkspace)
+  let model = update(model, FloatNewTerminal)
+  let floating = terminal_float_pty_size(model)
+  assert_true(floating != focused)
+  assert_eq(
+    (model.project.terminal_target_rows, model.project.terminal_target_cols),
+    floating,
+  )
+  let (closed, close_commands) = update_full(model, CloseFloatWorkspace)
+  assert_true(closed.project.terminal_focus)
+  assert_eq(
+    (
+      closed.project.terminal_target_rows,
+      closed.project.terminal_target_cols,
+    ),
+    focused,
+  )
+  assert_eq(
+    (closed.project.terminal_emulator.screen().rows(), closed.project.terminal_emulator.screen().cols()),
+    focused,
+  )
+  assert_eq(close_commands.length(), 1)
+  match close_commands[0] {
+    ProjectTerminalResize(session_id, rows, cols) => {
+      assert_eq(session_id, "sess_test")
+      assert_eq((rows, cols), focused)
+    }
+    _ => fail("expected ProjectTerminalResize")
+  }
+  let reopened = update(closed, ToggleFloatWorkspace)
+  let reopened = update(reopened, FloatSelectTab("tab-terminal"))
+  assert_eq(
+    (
+      reopened.project.terminal_target_rows,
+      reopened.project.terminal_target_cols,
+    ),
+    floating,
+  )
+  let (note_tab, note_commands) = update_full(reopened, FloatSelectTab("tab-n1"))
+  assert_eq(
+    (
+      note_tab.project.terminal_target_rows,
+      note_tab.project.terminal_target_cols,
+    ),
+    focused,
+  )
+  assert_eq(
+    (note_tab.project.terminal_emulator.screen().rows(), note_tab.project.terminal_emulator.screen().cols()),
+    focused,
+  )
+  assert_eq(note_commands.length(), 1)
+}
+
+///|
+test "reopening a floating terminal tab restores focus and polling" {
+  let base = update(terminal_test_running_model(), SelectPage(Settings))
+  let opened = update(base, ToggleFloatWorkspace)
+  let opened = update(opened, FloatNewTerminal)
+  assert_true(terminal_surface_focused(opened))
+  assert_true(terminal_should_poll(opened))
+  let closed = update(opened, CloseFloatWorkspace)
+  assert_false(closed.project.terminal_focus)
+  assert_false(terminal_should_poll(closed))
+  let reopened = update(closed, ToggleFloatWorkspace)
+  assert_true(float_terminal_visible(reopened))
+  assert_true(reopened.project.terminal_focus)
+  assert_true(terminal_surface_focused(reopened))
+  assert_true(terminal_should_poll(reopened))
+  let (rows, cols) = terminal_float_pty_size(reopened)
+  assert_eq(
+    (reopened.project.terminal_target_rows, reopened.project.terminal_target_cols),
+    (rows, cols),
+  )
+}
+
+///|
+test "switching a floating terminal tab releases and regains focus" {
+  let base = update(terminal_test_running_model(), SelectPage(Settings))
+  let opened = update(base, ToggleFloatWorkspace)
+  let opened = update(opened, FloatNewTerminal)
+  assert_true(terminal_surface_focused(opened))
+  let note = update(opened, FloatSelectTab("tab-n1"))
+  assert_false(note.project.terminal_focus)
+  assert_false(terminal_surface_focused(note))
+  assert_false(terminal_should_poll(note))
+  assert_true(note.project.terminal_state == TerminalRunning)
+  let terminal = update(note, FloatSelectTab("tab-terminal"))
+  assert_true(terminal.project.terminal_focus)
+  assert_true(terminal_surface_focused(terminal))
+  assert_true(terminal_should_poll(terminal))
 }

@@ -167,18 +167,10 @@ test "Bot selection opens its latest Chat or the Bot detail route" {
     created_at="2026-01-01T00:00:00Z",
   )
   let older = test_chat_detail(
-    "chat_old",
-    "bot_a",
-    "Older chat",
-    "2026-01-02T00:00:00Z",
-    "",
+    "chat_old", "bot_a", "Older chat", "2026-01-02T00:00:00Z", "",
   )
   let newer = test_chat_detail(
-    "chat_new",
-    "bot_a",
-    "Recent chat",
-    "2026-01-03T00:00:00Z",
-    "",
+    "chat_new", "bot_a", "Recent chat", "2026-01-03T00:00:00Z", "",
   )
   let loaded = update(
     update(Model::new(), BotsLoaded([bot])),
@@ -211,7 +203,10 @@ test "Bot selection opens its latest Chat or the Bot detail route" {
   let tabbed = update(direct, SelectBotTab(BotChats))
   assert_true(tabbed.page == BotDetail)
   assert_true(tabbed.bot_tab == BotChats)
-  let (selected, selected_commands) = update_full(tabbed, SelectChat("chat_old"))
+  let (selected, selected_commands) = update_full(
+    tabbed,
+    SelectChat("chat_old"),
+  )
   assert_true(selected.page == Workroom)
   assert_eq(selected.selected_chat, "chat_old")
   assert_eq(selected_commands.length(), 1)
@@ -236,25 +231,17 @@ test "the Bot page only offers a current Chat when one is projected" {
   let empty_harness = test_harness_for_model(empty)
   assert_false(empty_harness.has_text("Open current Chat"))
   assert_true(
-    empty_harness.has_text(
-      "Loading Projects and membership from the host...",
-    ),
+    empty_harness.has_text("Loading Projects and membership from the host..."),
   )
   assert_false(empty_harness.has_text("No Project Chat membership evidence"))
   assert_true(empty_harness.has_text("Open Manage"))
   empty_harness.tap_text("Files")
   assert_true(empty_harness.has_text("No artifacts mapped to this Bot yet."))
   let chat = test_chat_projection(
-    "chat_a",
-    "bot_a",
-    "Mapped chat",
-    "2026-01-02T00:00:00Z",
+    "chat_a", "bot_a", "Mapped chat", "2026-01-02T00:00:00Z",
   )
   let mapped = update(
-    update(
-      update(Model::new(), BotsLoaded([bot])),
-      ChatsLoaded([chat]),
-    ),
+    update(update(Model::new(), BotsLoaded([bot])), ChatsLoaded([chat])),
     OpenBotDetail("bot_a"),
   )
   let mapped_harness = test_harness_for_model(mapped)
@@ -304,7 +291,11 @@ fn test_workspace_record(
   {
     id,
     machine_id,
-    kind: if machine_id == "" { "local" } else { "ssh" },
+    kind: if machine_id == "" {
+      "local"
+    } else {
+      "ssh"
+    },
     root: "/tmp/" + name,
     name,
     git_root: "/tmp/" + name,
@@ -364,16 +355,13 @@ fn test_chat_detail(
     created_at="2026-01-01T00:00:00Z",
     project_id~,
   )
-  @contracts.ChatDetail::new(
-    chat={ ..chat, updated_at },
-    participants=[
-      @contracts.ChatParticipant::new(
-        chat_id=id,
-        bot_id~,
-        added_at="2026-01-01T00:00:00Z",
-      ),
-    ],
-  )
+  @contracts.ChatDetail::new(chat={ ..chat, updated_at, }, participants=[
+    @contracts.ChatParticipant::new(
+      chat_id=id,
+      bot_id~,
+      added_at="2026-01-01T00:00:00Z",
+    ),
+  ])
 }
 
 ///|
@@ -450,7 +438,10 @@ test "machine events upsert and remove records" {
   assert_eq(model.machines[1].id, "mch_2")
   assert_eq(model.machines[0].status, @contracts.MACHINE_STATUS_OFFLINE)
   assert_true(model.machines_loaded)
-  let replaced = update(model, MachineUpserted({ ..online, status: @contracts.MACHINE_STATUS_DEGRADED }))
+  let replaced = update(
+    model,
+    MachineUpserted({ ..online, status: @contracts.MACHINE_STATUS_DEGRADED, }),
+  )
   assert_eq(replaced.machines.length(), 2)
   let removed = update(replaced, MachineRemoved("mch_1"))
   assert_eq(removed.machines.length(), 1)
@@ -464,7 +455,10 @@ test "probe and remove set busy state, result messages clear it" {
   let done = update(model, MachineNotice("probe: demo online"))
   assert_eq(done.machine_busy, "")
   assert_eq(done.machine_message, "probe: demo online")
-  let failed = update(model, MachineError("Unauthorized: SSH authentication failed"))
+  let failed = update(
+    model,
+    MachineError("Unauthorized: SSH authentication failed"),
+  )
   assert_eq(failed.machine_busy, "")
   assert_true(failed.machine_message.contains("Unauthorized"))
 }
@@ -517,7 +511,10 @@ test "project open requires a root and emits OpenProject" {
   let (empty, commands) = update_full(model, ProjectOpen)
   assert_eq(commands.length(), 0)
   assert_true(empty.project.message.contains("root is required"))
-  let with_root = update(update(model, ProjectMachine("mch_1")), ProjectRoot("/tmp/demo"))
+  let with_root = update(
+    update(model, ProjectMachine("mch_1")),
+    ProjectRoot("/tmp/demo"),
+  )
   let (opened, commands2) = update_full(with_root, ProjectOpen)
   assert_eq(commands2.length(), 1)
   match commands2[0] {
@@ -532,12 +529,11 @@ test "project open requires a root and emits OpenProject" {
 
 ///|
 test "workspace projections seed the most recent name-based selectors" {
-  let older = test_workspace_record("wsp_old", "Old", "", "2026-01-01T00:00:00Z")
+  let older = test_workspace_record(
+    "wsp_old", "Old", "", "2026-01-01T00:00:00Z",
+  )
   let newer = test_workspace_record(
-    "wsp_new",
-    "New",
-    "mch_1",
-    "2026-01-03T00:00:00Z",
+    "wsp_new", "New", "mch_1", "2026-01-03T00:00:00Z",
   )
   let model = update(Model::new(), ProjectWorkspaces([newer, older]))
   assert_true(model.project.workspaces_loaded)
@@ -552,18 +548,15 @@ test "workspace projections seed the most recent name-based selectors" {
 ///|
 test "agent sessions auto-load the most recent session and read its transcript" {
   let older = test_agent_session(
-    "ses_old",
-    "agent_old",
-    "wsp_old",
-    "2026-01-01T00:00:00Z",
+    "ses_old", "agent_old", "wsp_old", "2026-01-01T00:00:00Z",
   )
   let newer = test_agent_session(
-    "ses_new",
-    "agent_new",
-    "wsp_new",
-    "2026-01-03T00:00:00Z",
+    "ses_new", "agent_new", "wsp_new", "2026-01-03T00:00:00Z",
   )
-  let (model, commands) = update_full(Model::new(), AgentSessions([older, newer]))
+  let (model, commands) = update_full(
+    Model::new(),
+    AgentSessions([older, newer]),
+  )
   match model.agent.session {
     Some(record) => {
       assert_eq(record.id, "ses_new")
@@ -582,10 +575,7 @@ test "agent sessions auto-load the most recent session and read its transcript" 
 ///|
 test "agent follow-up, stop and resume target the selected session" {
   let record = test_agent_session(
-    "ses_live",
-    "planner",
-    "wsp_live",
-    "2026-01-03T00:00:00Z",
+    "ses_live", "planner", "wsp_live", "2026-01-03T00:00:00Z",
   )
   let (model, _) = update_full(Model::new(), AgentSessions([record]))
   let drafted = update(model, AgentInputDraft("continue the review"))
@@ -681,7 +671,10 @@ test "task create and dispatch preserve selected workspace and machine" {
 
 ///|
 test "copy id queues a native clipboard command and reports status" {
-  let (copying, commands) = update_full(Model::new(), CopyId("Agent ID", "agent_1"))
+  let (copying, commands) = update_full(
+    Model::new(),
+    CopyId("Agent ID", "agent_1"),
+  )
   assert_eq(copying.clipboard_note, "Copying Agent ID...")
   assert_eq(commands.length(), 1)
   match commands[0] {
@@ -700,7 +693,8 @@ test "copy id queues a native clipboard command and reports status" {
 ///|
 test "rpc params carry the mandatory client_request_id" {
   let params = @app.rpc_params(
-    "cmd_test", Map([("limit", @contracts.json_int(5))]),
+    "cmd_test",
+    Map([("limit", @contracts.json_int(5))]),
   )
   assert_eq(@contracts.string_field_or(params, "id", ""), "cmd_test")
   assert_eq(@contracts.client_request_id(params), Some("cmd_test"))
@@ -801,8 +795,14 @@ test "project file load, edit and save cycle" {
     updated_at: "2026-01-01T00:00:00Z",
   }
   let entries : Array[@contracts.WorkspaceEntry] = [
-    { name: "src", path: "src", kind: "dir", is_dir: true, size: 0L },
-    { name: "README.md", path: "README.md", kind: "file", is_dir: false, size: 12L },
+    { name: "src", path: "src", kind: "dir", is_dir: true, size: 0L, },
+    {
+      name: "README.md",
+      path: "README.md",
+      kind: "file",
+      is_dir: false,
+      size: 12L,
+    },
   ]
   let model = update(Model::new(), ProjectOpened(record))
   let model = update(model, ProjectEntries(entries))
@@ -971,7 +971,10 @@ test "search submit trims the query and stores hits with the backend" {
   let (empty, none) = update_full(Model::new(), SearchSubmit)
   assert_eq(none.length(), 0)
   assert_true(empty.search.message.contains("type a query"))
-  let model = update(update(Model::new(), SearchQuery("  verify failed  ")), SearchSubmit)
+  let model = update(
+    update(Model::new(), SearchQuery("  verify failed  ")),
+    SearchSubmit,
+  )
   let (searching, commands) = update_full(model, SearchSubmit)
   assert_eq(commands.length(), 1)
   match commands[0] {
@@ -980,7 +983,13 @@ test "search submit trims the query and stores hits with the backend" {
   }
   assert_true(searching.search.message.contains("verify failed"))
   let hits : Array[@contracts.SearchHit] = [
-    { kind: "decision", ref_id: "dec_1", title: "verify", ts: "t1", snippet: "waived" },
+    {
+      kind: "decision",
+      ref_id: "dec_1",
+      title: "verify",
+      ts: "t1",
+      snippet: "waived",
+    },
   ]
   let loaded = update(searching, SearchLoaded(hits, "like"))
   assert_eq(loaded.search.hits.length(), 1)
@@ -1023,10 +1032,7 @@ test "inbox decisions flow from needs you to waiting and handled" {
     run_status: @contracts.RUN_STATUS_QUEUED,
   }
   assert_eq(inbox_bucket_of(waiting), @contracts.INBOX_WAITING)
-  let handled = {
-    ..waiting,
-    run_status: @contracts.RUN_STATUS_SUCCEEDED,
-  }
+  let handled = { ..waiting, run_status: @contracts.RUN_STATUS_SUCCEEDED, }
   assert_eq(inbox_bucket_of(handled), @contracts.INBOX_HANDLED)
   let recovery_retry = {
     ..pending,
@@ -1101,24 +1107,31 @@ test "Bot Agents and Tasks use name selectors and hide raw ids by default" {
   assert_false(harness.has_text("agent_1"))
   harness.tap_text("Advanced")
   assert_true(harness.has_text("Agents / Sessions"))
-  assert_true(harness.has_text("Agent: Default agent"))
-  assert_true(harness.has_text("Workspace: Select a workspace"))
+  assert_true(harness.has_text("Default agent"))
+  assert_true(harness.has_text("Select a workspace"))
   assert_true(harness.has_text("Use default agent"))
   assert_true(harness.has_text("Follow-up prompt"))
   assert_true(harness.has_text("Start session"))
   assert_false(harness.has_text("Agent id override"))
   assert_false(harness.has_text("Workspace id override"))
-  let advanced = update(update(model, SetBotAgentManage(true)), AgentAdvanced(true))
+  let advanced = update(
+    update(model, SetBotAgentManage(true)),
+    AgentAdvanced(true),
+  )
   let advanced_harness = test_harness_for_model(advanced)
   assert_true(advanced_harness.has_text("Agent id override"))
   assert_true(advanced_harness.has_text("Workspace id override"))
   advanced_harness.tap_text("Tasks")
   assert_true(advanced_harness.has_text("Create task"))
-  assert_true(advanced_harness.has_text("Workspace: Select a workspace"))
+  assert_true(advanced_harness.has_text("Select a workspace"))
   assert_false(advanced_harness.has_text("Workspace id override"))
   assert_false(advanced_harness.has_text("Machine id override"))
-  advanced_harness.tap_text("Advanced")
-  assert_true(advanced_harness.has_text("Workspace id override"))
+  let task_advanced = update(
+    update(advanced, TaskAdvanced(true)),
+    SelectPage(Tasks),
+  )
+  let task_advanced_harness = test_harness_for_model(task_advanced)
+  assert_true(task_advanced_harness.has_text("Workspace id override"))
 }
 
 ///|
@@ -1192,9 +1205,7 @@ test "Bot comments are guarded and stay local until persistence exists" {
     ),
     BotCommentSave,
   )
-  assert_true(
-    too_long.bot_comment_note.contains("limited to 50 characters"),
-  )
+  assert_true(too_long.bot_comment_note.contains("limited to 50 characters"))
   assert_eq(long_commands.length(), 0)
   let (saved, save_commands) = update_full(
     update(Model::new(), BotCommentDraft("ship it")),

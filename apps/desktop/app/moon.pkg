@@ -1,29 +1,36 @@
 import {
   "wzzc-dev/moui/views",
-  "wzzc-dev/moui/views/style" @style,
-  "wzzc-dev/moui/core" @core,
+  "wzzc-dev/moui/views/style",
+  "wzzc-dev/moui/views/presentation",
+  "wzzc-dev/moui/core",
   "wzzc-dev/moui",
+  "wzzc-dev/moui_terminal" @terminal,
   "wzzc-dev/moui_richtext" @richtext,
-  "monexus/contracts" @contracts,
+  "monexus/contracts",
   "monexus/host-client" @client,
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/async/fs",
   "moonbitlang/async/process",
   "moonbitlang/core/env",
-  "moonbitlang/core/json" @json,
+  "moonbitlang/core/json",
   "moonbitlang/core/string",
 }
 
 import {
-  "wzzc-dev/moui/apphost" @apphost,
+  "wzzc-dev/moui/apphost",
   "wzzc-dev/moui/backend" @backend_host,
   "wzzc-dev/moui/runtime/test_support",
   "moonbitlang/async/process",
 } for "test"
 
+import {
+  "wzzc-dev/moui/runtime/test_support",
+} for "wbtest"
+
 // The theme preference tests point MONEXUS_CONFIG_DIR/XDG_CONFIG_HOME at
 // temporary directories; process-wide env vars need serial test blocks.
+
 max_concurrent_tests = 1
 
 supported_targets = "native"

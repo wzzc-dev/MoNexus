@@ -48,31 +48,6 @@ pub fn terminal_should_poll(model : Model) -> Bool {
 }
 
 ///|
-/// Recent-command ring used by the clickable history chips. Consecutive
-/// duplicates collapse, and the list is capped so a long session cannot grow
-/// the model without bound.
-fn terminal_history_push(
-  history : Array[String],
-  command : String,
-) -> Array[String] {
-  if command == "" {
-    return history.copy()
-  }
-  if !history.is_empty() && history[history.length() - 1] == command {
-    return history.copy()
-  }
-  let next : Array[String] = []
-  let keep = if history.length() >= 50 { 49 } else { history.length() }
-  let mut index = history.length() - keep
-  while index < history.length() {
-    next.push(history[index])
-    index = index + 1
-  }
-  next.push(command)
-  next
-}
-
-///|
 /// Terminal output is delta text keyed by the host cursor. A stale session or
 /// a cursor that did not advance is ignored, so polling cannot duplicate a
 /// chunk that an overlapping read already applied.
@@ -86,67 +61,6 @@ fn terminal_text_after_read(
     current + text
   } else {
     current
-  }
-}
-
-///|
-/// The transcript always shows a prompt, even before the host returns its
-/// first chunk. The host owns the real shell prompt inside `text`; this is a
-/// local affordance so the focused surface never looks blank while opening.
-fn terminal_transcript_text(text : String) -> String {
-  if text == "" {
-    "$ "
-  } else {
-    text
-  }
-}
-
-///|
-/// Commands are submitted with Enter, so the host receives one newline. The
-/// interrupt byte is sent by `ProjectTerminalStop` as raw input and never goes
-/// through this helper.
-fn terminal_command_payload(command : String) -> String {
-  if command.has_suffix("\n") {
-    command
-  } else {
-    command + "\n"
-  }
-}
-
-///|
-/// Conservative wrapped-line estimate for the selectable transcript view.
-/// MoUI's own text layout does the real wrapping; this only sizes the child so
-/// the outer scroll view can own a stable viewport and auto-follow the tail.
-fn terminal_visual_line_count(text : String, columns : Int32) -> Int32 {
-  if columns <= 0 {
-    return 1
-  }
-  let mut lines : Int32 = 1
-  let mut units : Int32 = 0
-  for ch in text {
-    if ch == '\n' {
-      lines = lines + 1
-      units = 0
-    } else {
-      let width : Int32 = if ch.is_ascii() { 1 } else { 2 }
-      if units + width > columns {
-        lines = lines + 1
-        units = width
-      } else {
-        units = units + width
-      }
-    }
-  }
-  lines
-}
-
-///|
-fn terminal_history_label(command : String) -> String {
-  let one_line = command.replace(old="\n", new=" ")
-  if one_line.length() > 28 {
-    one_line[:28].to_owned() + "…"
-  } else {
-    one_line
   }
 }
 
