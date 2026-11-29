@@ -47,8 +47,8 @@ pub fn Page::label_in(self : Page, lang : Lang) -> String {
 pub fn Page::from_label(value : String) -> Page {
   match value.to_lower() {
     "home" | "chat" | "chats" | "workroom" => Workroom
-    "agents" | "bot" | "bots" | "botdetail" | "bot-detail" => BotDetail
-    "machines" | "projects" | "manage" => Manage
+    "agents" | "bot" | "botdetail" | "bot-detail" => BotDetail
+    "bots" | "machines" | "projects" | "manage" => Manage
     "inbox" => Inbox
     "tasks" => Tasks
     "search" => Search
@@ -63,6 +63,7 @@ pub fn Page::from_label(value : String) -> Page {
 #derive(Eq)
 pub(all) enum ManageTab {
   ManageProjects
+  ManageBots
   ManageMachines
 }
 
@@ -70,6 +71,7 @@ pub(all) enum ManageTab {
 pub fn ManageTab::label(self : ManageTab) -> String {
   match self {
     ManageProjects => "Projects"
+    ManageBots => "Bots"
     ManageMachines => "Machines"
   }
 }
@@ -78,6 +80,7 @@ pub fn ManageTab::label(self : ManageTab) -> String {
 pub fn ManageTab::label_in(self : ManageTab, lang : Lang) -> String {
   match self {
     ManageProjects => tr(lang, "Projects", "项目")
+    ManageBots => tr(lang, "Bots", "Bot")
     ManageMachines => tr(lang, "Machines", "机器")
   }
 }
@@ -86,6 +89,7 @@ pub fn ManageTab::label_in(self : ManageTab, lang : Lang) -> String {
 fn manage_tab_from_label(value : String) -> ManageTab {
   match value.to_lower() {
     "machines" => ManageMachines
+    "bots" | "bot" => ManageBots
     _ => ManageProjects
   }
 }
@@ -223,6 +227,29 @@ pub fn ChatDraft::new() -> ChatDraft {
     workspace_picker_open: false,
     worktree_picker_open: false,
     agent_picker_open: false,
+    message: "",
+    busy: false,
+  }
+}
+
+///|
+/// Form state for a real `bot.create` flow. Only the name is required; the
+/// create policy defaults to `auto` so the owner can immediately add the
+/// first Agent from the Bot page instead of needing an out-of-band Decision.
+pub(all) struct BotDraft {
+  name : String
+  home : String
+  create_policy : String
+  message : String
+  busy : Bool
+}
+
+///|
+pub fn BotDraft::new() -> BotDraft {
+  {
+    name: "",
+    home: "",
+    create_policy: @contracts.BOT_CREATE_POLICY_AUTO,
     message: "",
     busy: false,
   }
@@ -682,6 +709,7 @@ pub struct Model {
   /// AgentSession state stay available without inventing fields.
   chat_details : Array[@contracts.ChatDetail]
   bots_loaded : Bool
+  bots_error : String
   chats_loaded : Bool
   /// Selected Chat transcript, strictly from `chat.messages` and `chat.read`.
   chat_messages : Array[@contracts.ChatMessage]
@@ -709,6 +737,7 @@ pub struct Model {
   chat_error : String
   chat_notice : String
   chat_draft : ChatDraft
+  bot_draft : BotDraft
   worktrees : Array[WorkspaceWorktrees]
   bot_agents : Array[@contracts.AgentRecord]
   bot_agents_bot : String
@@ -962,17 +991,41 @@ pub fn Model::new_with_preferences(
     }
     None => ()
   }
+  let mut bots : Array[@contracts.BotRecord] = []
+  let mut bots_loaded = false
+  match @env.get_env_var("MONEXUS_SCENE_BOTS") {
+    Some(value) =>
+      if value.to_lower() == "demo" {
+        bots = [
+          scene_bot(
+            "bot_01M8KVS2BY5WWPDSYF00000001",
+            "Research",
+            @contracts.BOT_CREATE_POLICY_ASK,
+            "/Users/demo/.monexus/bots/research",
+          ),
+          scene_bot(
+            "bot_01M8KVS2BY5WWPDSYF00000002",
+            "Builder",
+            @contracts.BOT_CREATE_POLICY_AUTO,
+            "",
+          ),
+        ]
+        bots_loaded = true
+      }
+    None => ()
+  }
   {
     page,
     manage_tab,
     bot_tab: BotHome,
-    bots: [],
+    bots,
     chats: [],
     project_memberships: [],
     project_memberships_loaded: false,
     project_membership_message: "",
     chat_details: [],
-    bots_loaded: false,
+    bots_loaded,
+    bots_error: "",
     chats_loaded: false,
     chat_messages: [],
     chat_messages_chat: "",
@@ -997,6 +1050,7 @@ pub fn Model::new_with_preferences(
     chat_error: "",
     chat_notice: "",
     chat_draft: ChatDraft::new(),
+    bot_draft: BotDraft::new(),
     worktrees: [],
     bot_agents: [],
     bot_agents_bot: "",
@@ -1036,6 +1090,24 @@ pub fn Model::new_with_preferences(
     scroll_epoch: 0,
     clipboard_note: "",
   }
+}
+
+///|
+/// Deterministic Bot rows for `MONEXUS_SCENE_BOTS=demo` screenshots.
+fn scene_bot(
+  id : String,
+  name : String,
+  policy : String,
+  home : String,
+) -> @contracts.BotRecord {
+  @contracts.BotRecord::new(
+    id~,
+    org_id=@contracts.ORG_LOCAL,
+    name~,
+    created_at="2026-01-01T00:00:00Z",
+    home~,
+    create_policy=policy,
+  )
 }
 
 ///|
@@ -1166,6 +1238,14 @@ pub(all) enum Msg {
   BotCommentDraft(String)
   BotCommentSave
   BotsLoaded(Array[@contracts.BotRecord])
+  BotDraftName(String)
+  BotDraftHome(String)
+  BotDraftPolicy(String)
+  BotDraftSubmit
+  BotDraftCancel
+  BotCreated(@contracts.BotRecord)
+  BotCreateError(String)
+  BotLoadError(String)
   ChatsLoaded(Array[@contracts.ChatDetail])
   ChatOpened(@contracts.ChatDetail)
   ChatMessagesLoaded(String, Array[@contracts.ChatMessage], String, Bool)
@@ -1280,6 +1360,7 @@ pub(all) enum Msg {
   ProjectSaveFile
   ProjectRefresh
   ProjectRefreshDiff
+  BotRefresh
   ProjectTerminalOpened(String, String, Int64, Bool)
   ProjectTerminalOutput(String, Int64, String, Bool)
   ProjectTerminalFailed(String, String)
@@ -1435,6 +1516,7 @@ pub(all) enum MachineCommand {
   AgentRead(String)
   // Bots / Chats: real P0.3 RPC projections.
   BotList
+  BotCreate(@contracts.BotRecord)
   ChatList(String, String)
   ChatGet(String)
   ChatMessages(String, String, Int32)
@@ -1893,6 +1975,27 @@ fn bot_by_id(
     }
   }
   None
+}
+
+///|
+fn bots_with(
+  records : Array[@contracts.BotRecord],
+  record : @contracts.BotRecord,
+) -> Array[@contracts.BotRecord] {
+  let out : Array[@contracts.BotRecord] = []
+  let mut replaced = false
+  for existing in records {
+    if existing.id == record.id {
+      out.push(record)
+      replaced = true
+    } else {
+      out.push(existing)
+    }
+  }
+  if !replaced {
+    out.push(record)
+  }
+  out
 }
 
 ///|
@@ -2947,6 +3050,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
                   ChatList("", ""),
                   RefreshMachines,
                 ]
+              ManageBots => [BotList, ChatList("", "")]
               ManageMachines => [RefreshMachines]
             }
           _ => none
@@ -2961,6 +3065,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           route_target: match tab {
             ManageProjects => RouteProjects(model.project.selected_project)
             ManageMachines => RouteWorkroom
+            ManageBots => RouteWorkroom
           },
           hover_row: "",
           scroll_epoch: model.scroll_epoch + 1,
@@ -2974,6 +3079,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               ChatList("", ""),
               RefreshMachines,
             ]
+          ManageBots => [BotList, ChatList("", "")]
           ManageMachines => [RefreshMachines]
         },
       )
@@ -3437,6 +3543,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           ..model,
           bots,
           bots_loaded: true,
+          bots_error: "",
           selected_bot,
           chat_draft: if model.composing_new_chat &&
             model.chat_draft.bot_id == "" &&
@@ -3457,6 +3564,91 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         },
       )
     }
+    BotDraftName(value) =>
+      ({ ..model, bot_draft: { ..model.bot_draft, name: value, }, }, none)
+    BotDraftHome(value) =>
+      ({ ..model, bot_draft: { ..model.bot_draft, home: value, }, }, none)
+    BotDraftPolicy(policy) =>
+      (
+        { ..model, bot_draft: { ..model.bot_draft, create_policy: policy, }, },
+        none,
+      )
+    BotDraftCancel => ({ ..model, bot_draft: BotDraft::new(), }, none)
+    BotDraftSubmit => {
+      let draft = model.bot_draft
+      let name = draft.name.trim().to_owned()
+      if name == "" {
+        (
+          {
+            ..model,
+            bot_draft: {
+              ..draft,
+              message: tr(
+                model.lang,
+                "Give the Bot a name before creating it.",
+                "创建 Bot 前请先填写名称。",
+              ),
+            },
+          },
+          none,
+        )
+      } else {
+        let now_ms = @async.now()
+        let record = @contracts.BotRecord::new(
+          id=@contracts.new_bot_id(now_ms),
+          org_id=@contracts.ORG_LOCAL,
+          name~,
+          created_at=@contracts.format_rfc3339(now_ms),
+          home=draft.home.trim().to_owned(),
+          create_policy=draft.create_policy,
+        )
+        (
+          {
+            ..model,
+            bot_draft: {
+              ..draft,
+              name,
+              busy: true,
+              message: tr(
+                model.lang,
+                "Creating the Bot...",
+                "正在创建 Bot...",
+              ),
+            },
+            chat_error: "",
+          },
+          [BotCreate(record)],
+        )
+      }
+    }
+    BotCreated(record) => {
+      let bots = bots_with(model.bots, record)
+      (
+        {
+          ..model,
+          bots,
+          bots_loaded: true,
+          selected_bot: record.id,
+          bot_draft: BotDraft::new(),
+          chat_draft: if model.composing_new_chat &&
+            model.chat_draft.bot_id == "" {
+            { ..model.chat_draft, bot_id: record.id, agent_id: "", }
+          } else {
+            model.chat_draft
+          },
+          chat_error: "",
+          chat_notice: tr(model.lang, "Bot created: ", "已创建 Bot：") +
+          record.name,
+        },
+        [BotAgentList(record.id)],
+      )
+    }
+    BotCreateError(message) =>
+      (
+        { ..model, bot_draft: { ..model.bot_draft, busy: false, message, }, },
+        none,
+      )
+    BotLoadError(message) => ({ ..model, bots_error: message, }, none)
     ChatsLoaded(records) => {
       let chats : Array[ChatProjection] = []
       let details : Array[@contracts.ChatDetail] = []
@@ -5037,6 +5229,15 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       } else {
         none
       }
+      // Bot/Chat projections are filled by their own RPCs; a create or
+      // lifecycle event from any window must refresh them or the sidebar keeps
+      // showing the projection it read at connect time.
+      if event_type.has_prefix("bot.") {
+        commands.push(BotList)
+        commands.push(ChatList("", ""))
+      } else if event_type.has_prefix("chat.") {
+        commands.push(ChatList("", ""))
+      }
       ({ ..model, host, }, commands)
     }
     MachinesLoaded(records) => {
@@ -5538,6 +5739,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             none,
           )
       }
+    BotRefresh => ({ ..model, bots_error: "", }, [BotList, ChatList("", "")])
     ProjectRefresh =>
       match model.project.workspace {
         Some(record) =>

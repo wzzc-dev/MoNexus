@@ -42,6 +42,7 @@ fn machine_notice(command : MachineCommand, detail : String) -> String {
     AgentResume(_) => "session resumed"
     AgentRead(session_id) => "transcript loaded: " + session_id
     BotList => "bots loaded"
+    BotCreate(record) => "bot created: " + record.name
     ChatList(_, _) => "chats loaded"
     ChatGet(_) => "chat loaded"
     ChatMessages(_, _, _) => "chat messages loaded"
@@ -862,9 +863,25 @@ async fn execute_machine_command(
         Ok(json) =>
           match @contracts.bots_from_result(json) {
             Ok(records) => dispatch(BotsLoaded(records))
-            Err(message) => dispatch(ChatError("", "bot.list: " + message))
+            Err(message) => dispatch(BotLoadError("bot.list: " + message))
           }
-        Err(message) => dispatch(ChatError("", "bot.list: " + message))
+        Err(message) => dispatch(BotLoadError("bot.list: " + message))
+      }
+    }
+    BotCreate(record) => {
+      let id = request_id("cmd")
+      match
+        client.call_json(
+          id,
+          @contracts.METHOD_BOT_CREATE,
+          @contracts.bot_create_params(id, record),
+        ) {
+        Ok(json) =>
+          match @contracts.bot_from_result(json) {
+            Ok(created) => dispatch(BotCreated(created))
+            Err(message) => dispatch(BotCreateError("bot.create: " + message))
+          }
+        Err(message) => dispatch(BotCreateError("bot.create: " + message))
       }
     }
     ChatList(project_id, bot_id) => {

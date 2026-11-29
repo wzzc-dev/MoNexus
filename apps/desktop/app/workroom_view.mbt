@@ -1244,6 +1244,50 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
       .font(ui_font(10.0, 400))
       .foreground(ui_warning()),
     )
+  } else if project_id == "" && model.bots_error != "" {
+    fields.push(
+      @views.row(
+        [
+          @views.text(
+            tr(model.lang, "Could not load Bots: ", "无法加载 Bot：") +
+            model.bots_error,
+            width=(workroom_inner_width() - 120.0).max(160.0),
+            align=@core.TextAlign::TextStart,
+            wrap=true,
+          )
+          .font(ui_font(10.0, 400))
+          .foreground(ui_warning()),
+          ui_ghost_small(tr(model.lang, "Retry", "重试"), BotRefresh),
+        ],
+        spacing=10.0,
+        align=@style.CrossAlign::Center,
+      ).frame(width=workroom_inner_width()),
+    )
+  } else if project_id == "" && model.bots_loaded && model.bots.is_empty() {
+    fields.push(
+      @views.row(
+        [
+          @views.text(
+            tr(
+              model.lang,
+              "No Bot exists yet. A Chat talks through a Bot — create one to continue.",
+              "尚无 Bot。对话需要一个 Bot 身份——请先创建一个。",
+            ),
+            width=(workroom_inner_width() - 140.0).max(160.0),
+            align=@core.TextAlign::TextStart,
+            wrap=true,
+          )
+          .font(ui_font(10.0, 400))
+          .foreground(ui_warning()),
+          ui_ghost_small(
+            tr(model.lang, "Create a Bot", "新建 Bot"),
+            SelectManageTab(ManageBots),
+          ),
+        ],
+        spacing=10.0,
+        align=@style.CrossAlign::Center,
+      ).frame(width=workroom_inner_width()),
+    )
   }
   fields.push(
     @views.text(

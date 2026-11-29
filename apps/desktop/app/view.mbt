@@ -393,6 +393,45 @@ fn sidebar_group_label(label : String) -> @moui.View[Msg] {
 }
 
 ///|
+/// Group header that owns a directory in Manage. The trailing "+" (and the
+/// label itself) opens that directory, so creation is reachable from the
+/// sidebar instead of only from an empty Chat draft.
+fn sidebar_group_label_action(
+  model : Model,
+  label : String,
+  msg : Msg,
+) -> @moui.View[Msg] {
+  let hover_key = "group:" + label
+  let hovered = model.hover_row == hover_key
+  container(
+    padding_edges(
+      row(
+        [
+          text(label, align=@core.TextAlign::TextStart)
+          .font(ui_font(9.0, 600))
+          .foreground(ui_dim()),
+          spacer(weight=1.0),
+          lucide_icon("plus", size=12.0, color=ui_dim()),
+        ],
+        spacing=4.0,
+        align=@style.CrossAlign::Center,
+      ).frame(width=168.0),
+      top=0.0,
+      right=8.0,
+      bottom=5.0,
+      left=8.0,
+    ),
+    height=19.0,
+    background=if hovered { ui_hover() } else { clear_color() },
+    corner_radius=3.0,
+    padding=0.0,
+  )
+  .on_tap(msg)
+  .on_hover(fn(over) { HoverRow(hover_key, over) })
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+}
+
+///|
 fn sidebar_chat_row(
   model : Model,
   chat : ChatIdentity,
@@ -775,6 +814,44 @@ fn sidebar_chat_list(model : Model) -> Array[@moui.View[Msg]] {
 }
 
 ///|
+/// Sidebar action that opens the Bot directory's create form. Kept at the end
+/// of the Bot group even when Bots exist, so creating one never depends on an
+/// empty projection or a Chat draft.
+fn sidebar_new_bot_row(model : Model) -> @moui.View[Msg] {
+  let hover_key = "bots:new"
+  let hovered = model.hover_row == hover_key
+  container(
+    padding_edges(
+      row(
+        [
+          lucide_icon("plus", size=13.0, color=ui_dim()),
+          text(
+            tr(model.lang, "New Bot", "新建 Bot"),
+            align=@core.TextAlign::TextStart,
+          )
+          .font(ui_font(9.5, 500))
+          .foreground(ui_dim()),
+          spacer(weight=1.0),
+        ],
+        spacing=7.0,
+        align=@style.CrossAlign::Center,
+      ).frame(width=186.0),
+      top=4.0,
+      right=6.0,
+      bottom=4.0,
+      left=6.0,
+    ),
+    height=28.0,
+    background=if hovered { ui_hover() } else { clear_color() },
+    corner_radius=4.0,
+    padding=0.0,
+  )
+  .on_tap(SelectManageTab(ManageBots))
+  .on_hover(fn(over) { HoverRow(hover_key, over) })
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+}
+
+///|
 fn sidebar_bot_list(model : Model) -> Array[@moui.View[Msg]] {
   let rows : Array[@moui.View[Msg]] = []
   let active = active_bot_identity(model)
@@ -813,6 +890,7 @@ fn sidebar_bot_list(model : Model) -> Array[@moui.View[Msg]] {
       ),
     )
   }
+  rows.push(sidebar_new_bot_row(model))
   rows
 }
 
@@ -885,7 +963,11 @@ fn sidebar(model : Model) -> @moui.View[Msg] {
       padding_edges(
         column(
           [
-            sidebar_group_label(tr(model.lang, "Bots", "Bot")),
+            sidebar_group_label_action(
+              model,
+              tr(model.lang, "Bots", "Bot"),
+              SelectManageTab(ManageBots),
+            ),
             column(bot_rows, spacing=1.0),
           ],
           spacing=0.0,
@@ -977,6 +1059,7 @@ fn page_refresh_msg(model : Model) -> Msg? {
     Manage =>
       match model.manage_tab {
         ManageProjects => Some(ProjectRefresh)
+        ManageBots => Some(BotRefresh)
         ManageMachines => Some(RefreshMachines)
       }
     _ => None
@@ -2390,6 +2473,11 @@ fn manage_page(model : Model) -> @moui.View[Msg] {
         SelectManageTab(ManageProjects),
       ),
       ui_choice_segment(
+        tr(model.lang, "Bots", "Bot"),
+        model.manage_tab == ManageBots,
+        SelectManageTab(ManageBots),
+      ),
+      ui_choice_segment(
         tr(model.lang, "Machines", "机器"),
         model.manage_tab == ManageMachines,
         SelectManageTab(ManageMachines),
@@ -2400,6 +2488,7 @@ fn manage_page(model : Model) -> @moui.View[Msg] {
   ).frame(width=960.0)
   let body = match model.manage_tab {
     ManageProjects => projects_page(model)
+    ManageBots => bots_page(model)
     ManageMachines => machines_page(model)
   }
   column(
@@ -2410,8 +2499,8 @@ fn manage_page(model : Model) -> @moui.View[Msg] {
           ui_muted_wrapped(
             tr(
               model.lang,
-              "Projects and machines are context for Chats, not separate destinations.",
-              "项目与机器是对话的上下文，而不是并列的顶级页面。",
+              "Projects, Bots and machines are the context Chats run in, not separate destinations.",
+              "项目、Bot 与机器是对话运行的上下文，而不是并列的顶级页面。",
             ),
             960.0,
           ),
