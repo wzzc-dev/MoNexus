@@ -252,7 +252,12 @@ async fn dispatch_project_entries(
     ) {
     Ok(json) =>
       match @contracts.workspace_entries_from_json(json) {
-        Ok(entries) => dispatch(ProjectEntries(entries))
+        Ok(entries) =>
+          if path == "" {
+            dispatch(ProjectEntries(entries))
+          } else {
+            dispatch(ProjectDirEntries(path, entries))
+          }
         Err(message) => dispatch(ProjectError(message))
       }
     Err(message) => dispatch(ProjectError("list: " + message))

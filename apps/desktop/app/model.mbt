@@ -452,6 +452,12 @@ pub fn MachineDraft::new() -> MachineDraft {
 }
 
 ///|
+pub(all) struct ProjectFileDir {
+  path : String
+  entries : Array[@contracts.WorkspaceEntry]
+}
+
+///|
 /// M3 Projects page state. The page never knows whether the workspace is
 /// local or SSH: it only holds the machine id (`""` = local) and a root.
 pub(all) struct ProjectState {
@@ -469,6 +475,10 @@ pub(all) struct ProjectState {
   chat_bot_filter : String
   chat_bot_picker_open : Bool
   entries : Array[@contracts.WorkspaceEntry]
+  /// Loaded children per directory path; the workspace root stays in
+  /// `entries`. The explorer expands folders lazily through the host.
+  dir_entries : Array[ProjectFileDir]
+  expanded_dirs : Array[String]
   selected : String
   content : String
   dirty : Bool
@@ -513,6 +523,8 @@ pub fn ProjectState::new() -> ProjectState {
     chat_bot_filter: "",
     chat_bot_picker_open: false,
     entries: [],
+    dir_entries: [],
+    expanded_dirs: [],
     selected: "",
     content: "",
     dirty: false,
@@ -997,6 +1009,143 @@ pub fn Model::new_with_preferences(
     }
     None => ()
   }
+  match @env.get_env_var("MONEXUS_SCENE_FILES") {
+    Some(value) =>
+      if value.to_lower() == "explorer" {
+        let workspace = match project.workspace {
+          Some(record) => record
+          None => scene_terminal_workspace()
+        }
+        project = {
+          ..project,
+          root: workspace.root,
+          workspace: Some(workspace),
+          workspaces: [workspace],
+          workspaces_loaded: true,
+          entries: [
+            {
+              name: "apps",
+              path: "apps",
+              kind: "dir",
+              is_dir: true,
+              size: 0L,
+            },
+            {
+              name: "packages",
+              path: "packages",
+              kind: "dir",
+              is_dir: true,
+              size: 0L,
+            },
+            {
+              name: "services",
+              path: "services",
+              kind: "dir",
+              is_dir: true,
+              size: 0L,
+            },
+            {
+              name: "README.md",
+              path: "README.md",
+              kind: "file",
+              is_dir: false,
+              size: 4096L,
+            },
+            {
+              name: "VERSION",
+              path: "VERSION",
+              kind: "file",
+              is_dir: false,
+              size: 12L,
+            },
+          ],
+          dir_entries: [
+            {
+              path: "apps",
+              entries: [
+                {
+                  name: "desktop",
+                  path: "apps/desktop",
+                  kind: "dir",
+                  is_dir: true,
+                  size: 0L,
+                },
+                {
+                  name: "README.md",
+                  path: "apps/README.md",
+                  kind: "file",
+                  is_dir: false,
+                  size: 2048L,
+                },
+              ],
+            },
+            {
+              path: "apps/desktop",
+              entries: [
+                {
+                  name: "app",
+                  path: "apps/desktop/app",
+                  kind: "dir",
+                  is_dir: true,
+                  size: 0L,
+                },
+                {
+                  name: "moon.mod",
+                  path: "apps/desktop/moon.mod",
+                  kind: "file",
+                  is_dir: false,
+                  size: 512L,
+                },
+              ],
+            },
+            {
+              path: "apps/desktop/app",
+              entries: [
+                {
+                  name: "model.mbt",
+                  path: "apps/desktop/app/model.mbt",
+                  kind: "file",
+                  is_dir: false,
+                  size: 98304L,
+                },
+                {
+                  name: "view.mbt",
+                  path: "apps/desktop/app/view.mbt",
+                  kind: "file",
+                  is_dir: false,
+                  size: 65536L,
+                },
+                {
+                  name: "workroom_view.mbt",
+                  path: "apps/desktop/app/workroom_view.mbt",
+                  kind: "file",
+                  is_dir: false,
+                  size: 57344L,
+                },
+                {
+                  name: "bots_page.mbt",
+                  path: "apps/desktop/app/bots_page.mbt",
+                  kind: "file",
+                  is_dir: false,
+                  size: 8192L,
+                },
+              ],
+            },
+          ],
+          expanded_dirs: [
+            "apps",
+            "apps/desktop",
+            "apps/desktop/app",
+          ],
+          selected: "apps/desktop/app/model.mbt",
+          content: "///|\npub fn update(model : Model, msg : Msg) -> Model {\n  let (next, _) = update_full(model, msg)\n  next\n}\n",
+          dirty: false,
+          status_text: " M apps/desktop/app/model.mbt\n",
+          diff_text: "@@ -1 +1 @@\n-pub fn update(model : Model, msg : Msg) -> Model {\n+pub fn update(model : Model, msg : Msg) -> Model {\n",
+        }
+      }
+    None => ()
+  }
   let mut bots : Array[@contracts.BotRecord] = []
   let mut bots_loaded = false
   match @env.get_env_var("MONEXUS_SCENE_BOTS") {
@@ -1453,6 +1602,8 @@ pub(all) enum Msg {
   SubmitMachine
   ProbeMachine(String)
   RemoveMachine(String)
+  /// Select a remote target and jump to the Projects open form.
+  MachineUseForWorkspace(String)
   RefreshMachines
   // Projects page <-> command worker.
   ProjectOpen
@@ -1466,6 +1617,9 @@ pub(all) enum Msg {
   ProjectWorkspaces(Array[@contracts.WorkspaceRecord])
   ProjectSelectWorkspace(String)
   ProjectEntries(Array[@contracts.WorkspaceEntry])
+  ProjectDirEntries(String, Array[@contracts.WorkspaceEntry])
+  ProjectToggleDir(String)
+  ProjectExpandDir(String)
   ProjectFile(String, String)
   ProjectStatus(String)
   ProjectDiff(String)
@@ -1848,6 +2002,78 @@ pub fn sort_entries(
     }
     out[position] = current
     index = index + 1
+  }
+  out
+}
+
+///|
+fn project_dir_loaded(model : Model, path : String) -> Bool {
+  for dir in model.project.dir_entries {
+    if dir.path == path {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn project_dir_children(
+  model : Model,
+  path : String,
+) -> Array[@contracts.WorkspaceEntry] {
+  for dir in model.project.dir_entries {
+    if dir.path == path {
+      return dir.entries
+    }
+  }
+  []
+}
+
+///|
+fn project_dir_expanded(model : Model, path : String) -> Bool {
+  for expanded in model.project.expanded_dirs {
+    if expanded == path {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn project_dirs_with(
+  dirs : Array[ProjectFileDir],
+  path : String,
+  entries : Array[@contracts.WorkspaceEntry],
+) -> Array[ProjectFileDir] {
+  let out : Array[ProjectFileDir] = []
+  let mut replaced = false
+  for dir in dirs {
+    if dir.path == path {
+      out.push({ path, entries: sort_entries(entries) })
+      replaced = true
+    } else {
+      out.push(dir)
+    }
+  }
+  if !replaced {
+    out.push({ path, entries: sort_entries(entries) })
+  }
+  out
+}
+
+///|
+fn project_dirs_toggled(paths : Array[String], path : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut was_open = false
+  for existing in paths {
+    if existing == path {
+      was_open = true
+    } else {
+      out.push(existing)
+    }
+  }
+  if !was_open {
+    out.push(path)
   }
   out
 }
@@ -5594,6 +5820,38 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         },
         [RemoveMachine(machine_id)],
       )
+    MachineUseForWorkspace(machine_id) => {
+      let name = machine_name_for(model, machine_id)
+      (
+        {
+          ..model,
+          page: Manage,
+          manage_tab: ManageProjects,
+          route_target: RouteProjects(model.project.selected_project),
+          hover_row: "",
+          scroll_epoch: model.scroll_epoch + 1,
+          project: {
+            ..model.project,
+            machine_id,
+            machine_picker_open: false,
+            message: tr(
+              model.lang,
+              "Remote target selected: " +
+              name +
+              ". Enter an absolute root and open it.",
+              "已选择远程目标：" + name + "。请输入绝对根目录并打开。",
+            ),
+          },
+        },
+        [
+          ProjectList,
+          ProjectCatalog,
+          BotList,
+          ChatList("", ""),
+          RefreshMachines,
+        ],
+      )
+    }
     RefreshMachines => ({ ..model, machine_message: "", }, [RefreshMachines])
     ProjectOpen => {
       let root = model.project.root.trim().to_owned()
@@ -5695,6 +5953,8 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           workspaces: sort_workspaces(workspaces),
           workspaces_loaded: true,
           entries: [],
+          dir_entries: [],
+          expanded_dirs: [],
           selected: "",
           content: "",
           dirty: false,
@@ -5840,6 +6100,89 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         },
         none,
       )
+    ProjectDirEntries(path, entries) =>
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            entries: if path == "" {
+              sort_entries(entries)
+            } else {
+              model.project.entries
+            },
+            dir_entries: if path == "" {
+              model.project.dir_entries
+            } else {
+              project_dirs_with(model.project.dir_entries, path, entries)
+            },
+            busy: false,
+          },
+        },
+        none,
+      )
+    ProjectToggleDir(path) => {
+      let opening = !project_dir_expanded(model, path)
+      let should_load = opening && !project_dir_loaded(model, path)
+      (
+        {
+          ..model,
+          project: {
+            ..model.project,
+            expanded_dirs: project_dirs_toggled(
+              model.project.expanded_dirs,
+              path,
+            ),
+            busy: if should_load { true } else { model.project.busy },
+            message: if should_load {
+              tr(model.lang, "listing ", "正在列出 ") + path + "..."
+            } else {
+              model.project.message
+            },
+          },
+        },
+        if should_load {
+          match model.project.workspace {
+            Some(record) => [ProjectListFiles(record.id, path)]
+            None => none
+          }
+        } else {
+          none
+        },
+      )
+    }
+    ProjectExpandDir(path) =>
+      if project_dir_expanded(model, path) {
+        (model, none)
+      } else {
+        let should_load = !project_dir_loaded(model, path)
+        (
+          {
+            ..model,
+            project: {
+              ..model.project,
+              expanded_dirs: project_dirs_toggled(
+                model.project.expanded_dirs,
+                path,
+              ),
+              busy: if should_load { true } else { model.project.busy },
+              message: if should_load {
+                tr(model.lang, "listing ", "正在列出 ") + path + "..."
+              } else {
+                model.project.message
+              },
+            },
+          },
+          if should_load {
+            match model.project.workspace {
+              Some(record) => [ProjectListFiles(record.id, path)]
+              None => none
+            }
+          } else {
+            none
+          },
+        )
+      }
     ProjectFile(path, content) =>
       (
         {

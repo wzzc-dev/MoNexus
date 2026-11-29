@@ -1550,7 +1550,44 @@ fn machine_card(
       " · " +
       machine_profile_summary_in(record, model.lang),
     ),
+    @views.row(
+      [
+        ui_meta(
+          tr(model.lang, "transport ", "传输 ") +
+          (if record.kind == "" {
+            "ssh"
+          } else {
+            record.kind
+          }),
+        ),
+        ui_meta("·"),
+        ui_meta(
+          tr(model.lang, "last seen ", "最近发现 ") +
+          (if record.last_seen == "" {
+            tr(model.lang, "never", "从未")
+          } else {
+            record.last_seen
+          }),
+        ),
+        @views.spacer(weight=1.0),
+      ],
+      spacing=6.0,
+      align=@style.CrossAlign::Center,
+    ).frame(width=960.0),
   ]
+  if record.ssh_effective_error != "" {
+    children.push(
+      text(
+        tr(model.lang, "ssh config: ", "SSH 配置：") +
+        record.ssh_effective_error,
+        width=900.0,
+        align=@core.TextAlign::TextStart,
+        wrap=true,
+      )
+      .font(ui_font(10.5, 400))
+      .foreground(ui_warning()),
+    )
+  }
   if record.last_error != "" {
     children.push(
       text(
@@ -1564,6 +1601,10 @@ fn machine_card(
     )
   }
   let actions : Array[@moui.View[Msg]] = [
+    ui_ghost_small(
+      tr(model.lang, "Use for workspace", "用于工作区"),
+      MachineUseForWorkspace(record.id),
+    ),
     ui_ghost_small(tr(model.lang, "Probe", "探测"), ProbeMachine(record.id)),
     ui_danger_ghost(
       tr(model.lang, "Remove", "移除"),
@@ -1662,7 +1703,11 @@ fn machines_page(model : Model) -> @moui.View[Msg] {
     saved.push(
       ui_muted_wrapped(
         if model.machines_loaded {
-          tr(model.lang, "no machines registered yet", "尚未注册机器")
+          tr(
+            model.lang,
+            "no machines registered yet. Add an SSH target above to open remote workspaces from the Projects tab.",
+            "尚未注册机器。可在上方添加 SSH 目标，然后在项目页打开远程工作区。",
+          )
         } else {
           tr(
             model.lang,
@@ -1684,60 +1729,328 @@ fn machines_page(model : Model) -> @moui.View[Msg] {
   )
 }
 
-///|
 // MARK: - Projects
 
-fn entry_row(
+///|
+fn project_tree_indent(depth : Int) -> Double {
+  6.0 + depth.to_double() * 14.0
+}
+
+///|
+fn project_tree_row(
   model : Model,
   entry : @contracts.WorkspaceEntry,
+  depth : Int,
 ) -> @moui.View[Msg] {
   let selected = model.project.selected == entry.path
-  let tone = if selected { ui_accent() } else { ui_text_color() }
-  container(
-    padding_xy(
-      row(
-        [
-          lucide_icon(
-            if entry.is_dir {
-              "folder"
-            } else {
-              "file"
-            },
-            size=14.0,
-            color=if selected { ui_accent() } else { ui_dim() },
+  let expanded = entry.is_dir && project_dir_expanded(model, entry.path)
+  let marker = if entry.is_dir {
+    @views.text(
+      if expanded {
+        "▾"
+      } else {
+        "▸"
+      },
+      width=12.0,
+      align=@core.TextAlign::TextStart,
+    )
+    .font(mono_font(9.0, 500))
+    .foreground(ui_dim())
+  } else {
+    @views.text(" ", width=12.0, align=@core.TextAlign::TextStart)
+    .font(mono_font(9.0, 400))
+  }
+  let label_width = (244.0 - depth.to_double() * 14.0).max(90.0)
+  let content = @views.row(
+    [
+      marker,
+      @views.lucide_icon(
+        if entry.is_dir {
+          "folder"
+        } else {
+          "file"
+        },
+        size=12.0,
+        color=if selected { ui_accent() } else { ui_dim() },
+      ),
+      @views.text(
+        ui_truncate(entry.name, label_width - 22.0, 10.0),
+        width=(label_width - 22.0).max(50.0),
+        align=@core.TextAlign::TextStart,
+        wrap=false,
+      )
+      .font(mono_font(10.0, if selected { 500 } else { 400 }))
+      .foreground(if selected { ui_accent() } else { ui_text_color() }),
+      @views.spacer(weight=1.0),
+      if selected && model.project.dirty {
+        @views.container(
+          @views.empty(),
+          width=5.0,
+          height=5.0,
+          background=ui_accent(),
+          corner_radius=3.0,
+          padding=0.0,
+        )
+      } else {
+        @views.empty()
+      },
+    ],
+    spacing=6.0,
+    align=@style.CrossAlign::Center,
+  ).frame(width=262.0)
+  @views.container(
+    @views.padding_edges(
+      content,
+      top=0.0,
+      right=6.0,
+      bottom=0.0,
+      left=project_tree_indent(depth),
+    ),
+    height=26.0,
+    background=if selected { ui_accent_soft() } else { clear_color() },
+    corner_radius=4.0,
+    padding=0.0,
+  )
+  .on_tap(
+    if entry.is_dir {
+      ProjectToggleDir(entry.path)
+    } else {
+      ProjectOpenFile(entry.path)
+    },
+  )
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+}
+
+///|
+fn project_tree_note(depth : Int, text : String) -> @moui.View[Msg] {
+  @views.padding_edges(
+    @views.text(
+      text,
+      width=232.0,
+      align=@core.TextAlign::TextStart,
+      wrap=false,
+    )
+    .font(mono_font(9.0, 400))
+    .foreground(ui_dim()),
+    top=0.0,
+    right=0.0,
+    bottom=0.0,
+    left=project_tree_indent(depth) + 18.0,
+  ).frame(width=262.0, height=24.0)
+}
+
+///|
+fn project_tree_rows(
+  model : Model,
+  entries : Array[@contracts.WorkspaceEntry],
+  depth : Int,
+  rows : Array[@moui.View[Msg]],
+) -> Unit {
+  for entry in entries {
+    rows.push(project_tree_row(model, entry, depth))
+    if entry.is_dir && project_dir_expanded(model, entry.path) {
+      if project_dir_loaded(model, entry.path) {
+        let children = project_dir_children(model, entry.path)
+        if children.is_empty() {
+          rows.push(
+            project_tree_note(depth + 1, tr(model.lang, "empty", "空")),
+          )
+        } else {
+          project_tree_rows(model, children, depth + 1, rows)
+        }
+      } else {
+        rows.push(
+          project_tree_note(
+            depth + 1,
+            tr(model.lang, "loading…", "加载中…"),
           ),
-          text(
-            ui_truncate(entry.name, 560.0, 11.0),
-            width=560.0,
+        )
+      }
+    }
+  }
+}
+
+///|
+fn project_breadcrumb(model : Model) -> @moui.View[Msg] {
+  let root = match model.project.workspace {
+    Some(record) =>
+      if record.name == "" {
+        tr(model.lang, "root", "根目录")
+      } else {
+        record.name
+      }
+    None => tr(model.lang, "root", "根目录")
+  }
+  let children : Array[@moui.View[Msg]] = [
+    ui_ghost_small(root, ProjectOpenDir("")),
+  ]
+  if model.project.selected == "" {
+    children.push(ui_meta(tr(model.lang, "select a file", "选择文件")))
+  } else {
+    let parts : Array[String] = []
+    for raw in model.project.selected.split("/") {
+      let part = raw.to_owned()
+      if part != "" {
+        parts.push(part)
+      }
+    }
+    let mut prefix = ""
+    let mut index = 0
+    while index < parts.length() {
+      let part = parts[index]
+      prefix = if prefix == "" {
+        part
+      } else {
+        prefix + "/" + part
+      }
+      let last = index + 1 == parts.length()
+      children.push(ui_meta("/"))
+      if last {
+        // The open file is already selected; re-reading it here would discard
+        // unsaved edits.
+        children.push(ui_meta(part))
+      } else {
+        children.push(ui_ghost_small(part, ProjectExpandDir(prefix)))
+      }
+      index = index + 1
+    }
+  }
+  @views.row(
+    children,
+    spacing=4.0,
+    align=@style.CrossAlign::Center,
+  ).frame(width=650.0)
+}
+
+///|
+fn project_editor_pane(model : Model) -> @moui.View[Msg] {
+  let project = model.project
+  let body : Array[@moui.View[Msg]] = [project_breadcrumb(model)]
+  if project.selected == "" {
+    body.push(
+      ui_muted_wrapped(
+        tr(
+          model.lang,
+          "Select a file in the explorer to preview and edit it here. Folders expand in place.",
+          "在资源管理器中选中文件即可预览和编辑；文件夹可就地展开。",
+        ),
+        650.0,
+      ),
+    )
+  } else {
+    let name = artifact_basename(project.selected)
+    body.push(
+      @views.row(
+        [
+          @views.text(
+            ui_truncate(name, 420.0, 12.0),
+            width=420.0,
             align=@core.TextAlign::TextStart,
             wrap=false,
           )
-          .font(mono_font(11.0, 400))
-          .foreground(tone),
-          spacer(weight=1.0),
+          .font(mono_font(12.0, 600))
+          .foreground(ui_text_color()),
+          if project.dirty {
+            ui_meta(tr(model.lang, "unsaved", "未保存"))
+          } else {
+            ui_meta(tr(model.lang, "saved", "已保存"))
+          },
+          @views.spacer(weight=1.0),
+          ui_ghost(
+            tr(model.lang, "Refresh diff", "刷新差异"),
+            ProjectRefreshDiff,
+          ),
+          ui_primary(tr(model.lang, "Save", "保存"), ProjectSaveFile),
+        ],
+        spacing=8.0,
+        align=@style.CrossAlign::Center,
+      ).frame(width=650.0),
+    )
+    body.push(
+      ui_text_area_field(
+        tr(model.lang, "Content", "内容"),
+        project.content,
+        fn(value) { ProjectDraft(value) },
+        tr(model.lang, "file content", "文件内容"),
+        650.0,
+        16,
+      ),
+    )
+    if project.message != "" {
+      body.push(ui_meta(project.message))
+    }
+  }
+  @views.column(
+    body,
+    spacing=8.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=650.0)
+}
+
+///|
+fn project_explorer(model : Model) -> @moui.View[Msg] {
+  let project = model.project
+  let rows : Array[@moui.View[Msg]] = []
+  if project.entries.is_empty() {
+    rows.push(
+      project_tree_note(
+        0,
+        if project.busy {
+          tr(model.lang, "loading…", "加载中…")
+        } else {
+          tr(model.lang, "no entries loaded", "未加载条目")
+        },
+      ),
+    )
+  } else {
+    project_tree_rows(model, project.entries, 0, rows)
+  }
+  let tree = @views.scroll_view(
+    @views.column(rows, spacing=1.0, align=@style.CrossAlign::Start).frame(
+      width=270.0,
+    ),
+    width=270.0,
+    height=430.0,
+    request=@core.ScrollRequest::new(
+      id=model.scroll_epoch + 401,
+      offset=@core.Point::new(x=0.0, y=0.0),
+    ),
+    shows_indicator=true,
+  )
+  let left = @views.column(
+    [
+      @views.row(
+        [
+          ui_section(tr(model.lang, "Explorer", "资源管理器")),
+          @views.spacer(weight=1.0),
           ui_ghost_small(
-            if entry.is_dir {
-              tr(model.lang, "list", "列表")
-            } else {
-              tr(model.lang, "open", "打开")
-            },
-            if entry.is_dir {
-              ProjectOpenDir(entry.path)
-            } else {
-              ProjectOpenFile(entry.path)
-            },
+            tr(model.lang, "Refresh", "刷新"),
+            ProjectOpenDir(""),
           ),
         ],
-        spacing=10.0,
+        spacing=8.0,
         align=@style.CrossAlign::Center,
-      ).frame(width=944.0),
-      horizontal=8.0,
-    ),
-    height=30.0,
-    background=if selected { ui_accent_soft() } else { clear_color() },
-    corner_radius=6.0,
-    padding=0.0,
-  )
+      ).frame(width=270.0),
+      tree,
+    ],
+    spacing=6.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=270.0)
+  @views.row(
+    [
+      left,
+      @views.container(
+        @views.empty(),
+        width=1.0,
+        height=452.0,
+        background=ui_border_soft(),
+        padding=0.0,
+      ),
+      project_editor_pane(model),
+    ],
+    spacing=14.0,
+    align=@style.CrossAlign::Start,
+  ).frame(width=952.0)
 }
 
 ///|
@@ -1773,6 +2086,13 @@ fn workspace_row(
       align=@style.CrossAlign::Start,
     ),
     spacer(weight=1.0),
+    ui_tag(
+      if record.machine_id == "" {
+        tr(model.lang, "local", "本地")
+      } else {
+        machine_name_for(model, record.machine_id)
+      },
+    ),
     ui_tag(
       if record.is_git {
         "git"
@@ -1855,11 +2175,13 @@ fn project_detail(model : Model) -> Array[@moui.View[Msg]] {
         ).frame(width=960.0),
       ]
       detail.push(ui_card(terminal, width=992.0))
-      let files : Array[@moui.View[Msg]] = [
+      let explorer : Array[@moui.View[Msg]] = [
         ui_section(tr(model.lang, "Files", "文件")),
         ui_mono_wrapped(
           tr(model.lang, "workspace ", "工作区 ") +
           record.id +
+          " · " +
+          machine_name_for(model, record.machine_id) +
           tr(model.lang, " · root ", " · 根目录 ") +
           record.root +
           " · " +
@@ -1876,55 +2198,9 @@ fn project_detail(model : Model) -> Array[@moui.View[Msg]] {
           960.0,
           ui_dim(),
         ),
+        project_explorer(model),
       ]
-      if project.entries.is_empty() {
-        files.push(
-          ui_muted_wrapped(
-            tr(model.lang, "no entries loaded", "未加载条目"),
-            960.0,
-          ),
-        )
-      } else {
-        for entry in project.entries {
-          files.push(entry_row(model, entry))
-        }
-      }
-      detail.push(ui_card(files, width=992.0))
-      let editor : Array[@moui.View[Msg]] = [
-        ui_section(tr(model.lang, "Editor", "编辑器")),
-        ui_meta(
-          if project.selected == "" {
-            tr(model.lang, "select a file", "选择文件")
-          } else {
-            project.selected +
-            (if project.dirty {
-              tr(model.lang, " · unsaved", " · 未保存")
-            } else {
-              ""
-            })
-          },
-        ),
-        ui_text_area_field(
-          tr(model.lang, "Content", "内容"),
-          project.content,
-          fn(value) { ProjectDraft(value) },
-          tr(model.lang, "file content", "文件内容"),
-          960.0,
-          8,
-        ),
-        row(
-          [
-            ui_primary(tr(model.lang, "Save", "保存"), ProjectSaveFile),
-            ui_ghost(
-              tr(model.lang, "Refresh diff", "刷新差异"),
-              ProjectRefreshDiff,
-            ),
-          ],
-          spacing=8.0,
-          align=@style.CrossAlign::Center,
-        ),
-      ]
-      detail.push(ui_card(editor, width=992.0))
+      detail.push(ui_card(explorer, width=992.0))
       let git : Array[@moui.View[Msg]] = [
         ui_section(tr(model.lang, "Git status", "Git 状态")),
         ui_code_block(
@@ -2452,10 +2728,10 @@ fn projects_page(model : Model) -> @moui.View[Msg] {
   }
   column(
     [
-      project_chat_directory(model),
       ui_card(open_form, width=992.0),
       column(workspaces, spacing=10.0),
       column(project_detail(model), spacing=16.0),
+      project_chat_directory(model),
     ],
     spacing=16.0,
   )

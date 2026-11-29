@@ -828,6 +828,88 @@ test "project file load, edit and save cycle" {
 }
 
 ///|
+test "project explorer expands folders lazily and caches children" {
+  let record : @contracts.WorkspaceRecord = {
+    id: "wsp_1",
+    machine_id: "",
+    kind: "local",
+    root: "/tmp/demo",
+    name: "demo",
+    git_root: "/tmp/demo",
+    is_git: true,
+    state: "open",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  }
+  let entries : Array[@contracts.WorkspaceEntry] = [
+    { name: "src", path: "src", kind: "dir", is_dir: true, size: 0L, },
+    {
+      name: "README.md",
+      path: "README.md",
+      kind: "file",
+      is_dir: false,
+      size: 12L,
+    },
+  ]
+  let model = update(Model::new(), ProjectOpened(record))
+  let model = update(model, ProjectEntries(entries))
+  let (expanded, commands) = update_full(model, ProjectToggleDir("src"))
+  assert_eq(expanded.project.expanded_dirs[0], "src")
+  assert_eq(commands.length(), 1)
+  match commands[0] {
+    ProjectListFiles(workspace_id, path) => {
+      assert_eq(workspace_id, "wsp_1")
+      assert_eq(path, "src")
+    }
+    _ => fail("expected workspace.listFiles for the expanded folder")
+  }
+  let children : Array[@contracts.WorkspaceEntry] = [
+    {
+      name: "main.mbt",
+      path: "src/main.mbt",
+      kind: "file",
+      is_dir: false,
+      size: 42L,
+    },
+  ]
+  let model = update(expanded, ProjectDirEntries("src", children))
+  assert_eq(model.project.dir_entries[0].path, "src")
+  assert_eq(model.project.dir_entries[0].entries[0].name, "main.mbt")
+  let (collapsed, collapse_commands) = update_full(
+    model,
+    ProjectToggleDir("src"),
+  )
+  assert_eq(collapsed.project.expanded_dirs.length(), 0)
+  assert_eq(collapse_commands.length(), 0)
+  let (reopened, reopen_commands) = update_full(
+    collapsed,
+    ProjectExpandDir("src"),
+  )
+  assert_eq(reopened.project.expanded_dirs[0], "src")
+  assert_eq(reopen_commands.length(), 0)
+}
+
+///|
+test "using a machine for a workspace routes to Projects with it selected" {
+  let model = update(
+    Model::new(),
+    MachinesLoaded([
+      test_machine("mch_remote", "studio", @contracts.MACHINE_STATUS_ONLINE, ""),
+    ]),
+  )
+  let (selected, commands) = update_full(model, MachineUseForWorkspace("mch_remote"))
+  assert_true(selected.page == Manage)
+  assert_true(selected.manage_tab == ManageProjects)
+  assert_eq(selected.project.machine_id, "mch_remote")
+  assert_true(selected.project.message.contains("studio"))
+  assert_eq(commands.length(), 5)
+  match commands[0] {
+    ProjectList => ()
+    _ => fail("expected project.list when entering Projects")
+  }
+}
+
+///|
 test "worktree create validates branch and path" {
   let record : @contracts.WorkspaceRecord = {
     id: "wsp_1",
