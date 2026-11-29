@@ -1495,7 +1495,7 @@ fn detail_row(label : String, value : String, msg? : Msg) -> @moui.View[Msg] {
     ],
     spacing=8.0,
     align=@style.CrossAlign::Center,
-  ).frame(width=258.0)
+  ).frame(width=250.0)
   let row_view = @views.container(
     @views.padding_xy(content, horizontal=0.0, vertical=2.0),
     height=21.0,
@@ -1558,7 +1558,7 @@ fn detail_member(
     ],
     spacing=7.0,
     align=@style.CrossAlign::Center,
-  ).frame(width=258.0)
+  ).frame(width=250.0)
   let row_view = @views.container(
     @views.padding_xy(content, horizontal=0.0, vertical=2.0),
     height=26.0,
@@ -1633,7 +1633,7 @@ fn workroom_pending_rows(model : Model) -> Array[@moui.View[Msg]] {
             align=@style.CrossAlign::Stretch,
           ),
         ),
-        width=258.0,
+        width=250.0,
         background=ui_surface(),
         corner_radius=3.0,
         border=Some(ui_edge(ui_border_soft())),
@@ -1680,7 +1680,7 @@ fn workroom_files(model : Model) -> Array[@moui.View[Msg]] {
               ],
               spacing=7.0,
               align=@style.CrossAlign::Center,
-            ).frame(width=258.0),
+            ).frame(width=250.0),
             height=25.0,
             background=clear_color(),
             padding=0.0,
@@ -1869,7 +1869,7 @@ fn workroom_detail_rail(
     pending_section.push(
       @views.text(
         tr(model.lang, "No pending decisions.", "没有待处理决策。"),
-        width=258.0,
+        width=250.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
       )
@@ -1889,7 +1889,7 @@ fn workroom_detail_rail(
     file_section.push(
       @views.text(
         tr(model.lang, "No artifacts yet.", "尚无产物。"),
-        width=258.0,
+        width=250.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
       )
@@ -1920,7 +1920,7 @@ fn workroom_detail_rail(
     @views.padding_edges(
       @views.text(
         tr(model.lang, "Scope: ", "范围：") + worktree_name,
-        width=258.0,
+        width=250.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
       )
@@ -1929,12 +1929,12 @@ fn workroom_detail_rail(
       bottom=7.0,
     ),
     detail_label(tr(model.lang, "Status", "状态")),
-    ui_code_block(git_status_body, 258.0, height=92.0, size=8.5),
+    ui_code_block(git_status_body, 250.0, height=92.0, size=8.5),
     @views.padding_edges(
       detail_label(tr(model.lang, "Diff", "差异")),
       top=8.0,
     ),
-    ui_code_block(git_diff_body, 258.0, height=142.0, size=8.5),
+    ui_code_block(git_diff_body, 250.0, height=142.0, size=8.5),
   ]
   let mut latest_result = ""
   for message in model.chat_messages {
@@ -1966,7 +1966,7 @@ fn workroom_detail_rail(
         } else {
           ui_truncate(latest_result, 240.0, 9.0)
         },
-        width=258.0,
+        width=250.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
       )
@@ -1989,7 +1989,7 @@ fn workroom_detail_rail(
       ],
       spacing=8.0,
       align=@style.CrossAlign::Center,
-    ).frame(width=258.0),
+    ).frame(width=250.0),
     bottom=11.0,
   )
   let participants_section = @views.column(
@@ -2013,14 +2013,14 @@ fn workroom_detail_rail(
     ],
     spacing=0.0,
     align=@style.CrossAlign::Start,
-  ).frame(width=258.0)
+  ).frame(width=250.0)
   let body = @views.column(
     [
       heading,
       ui_divider_soft(),
       @views.padding_edges(
         @views.column(status_rows, spacing=0.0, align=@style.CrossAlign::Start).frame(
-          width=258.0,
+          width=250.0,
         ),
         top=11.0,
         bottom=11.0,
@@ -2030,7 +2030,7 @@ fn workroom_detail_rail(
       ui_divider_soft(),
       @views.padding_edges(
         @views.column(context_rows, spacing=0.0, align=@style.CrossAlign::Start).frame(
-          width=258.0,
+          width=250.0,
         ),
         top=11.0,
         bottom=11.0,
@@ -2038,7 +2038,7 @@ fn workroom_detail_rail(
       ui_divider_soft(),
       @views.padding_edges(
         @views.column(git_section, spacing=0.0, align=@style.CrossAlign::Start).frame(
-          width=258.0,
+          width=250.0,
         ),
         top=11.0,
         bottom=11.0,
@@ -2049,7 +2049,7 @@ fn workroom_detail_rail(
           execution_section,
           spacing=0.0,
           align=@style.CrossAlign::Start,
-        ).frame(width=258.0),
+        ).frame(width=250.0),
         top=11.0,
         bottom=11.0,
       ),
@@ -2059,14 +2059,14 @@ fn workroom_detail_rail(
           pending_section,
           spacing=6.0,
           align=@style.CrossAlign::Start,
-        ).frame(width=258.0),
+        ).frame(width=250.0),
         top=11.0,
         bottom=11.0,
       ),
       ui_divider_soft(),
       @views.padding_edges(
         @views.column(file_section, spacing=4.0, align=@style.CrossAlign::Start).frame(
-          width=258.0,
+          width=250.0,
         ),
         top=11.0,
         bottom=11.0,
@@ -2079,7 +2079,7 @@ fn workroom_detail_rail(
             "This surface addresses Bots and Chats by name; route ids stay in window metadata.",
             "此界面按名称定位 Bot 与对话；路由 ID 仅保留在窗口元数据中。",
           ),
-          width=258.0,
+          width=250.0,
           align=@core.TextAlign::TextStart,
           wrap=true,
         )
@@ -2091,12 +2091,12 @@ fn workroom_detail_rail(
     ],
     spacing=0.0,
     align=@style.CrossAlign::Start,
-  ).frame(width=258.0)
+  ).frame(width=250.0)
   @views.container(
     @views.padding_edges(
       @views.scroll_view(
         body,
-        width=258.0,
+        width=266.0,
         height=workroom_rail_scroll_height(),
         request=@core.ScrollRequest::new(
           id=model.scroll_epoch + 201,
@@ -2105,7 +2105,7 @@ fn workroom_detail_rail(
         shows_indicator=true,
       ),
       top=17.0,
-      right=17.0,
+      right=9.0,
       bottom=17.0,
       left=17.0,
     ),
