@@ -124,6 +124,63 @@ test "Manage machine picker closes after a real pointer selection and outside ta
 }
 
 ///|
+test "Long select option truncates on the trigger and stays whole when open" {
+  let long_name = "Build box for the remote staging cluster with a deliberately long name"
+  let (manage, _) = update_full(Model::new(), SelectPage(Manage))
+  let manage = update(
+    manage,
+    MachinesLoaded([
+      manage_picker_test_machine("mch_long", long_name, "online"),
+    ]),
+  )
+  let manage = update(manage, ProjectMachineSelect("mch_long"))
+  let cell : Ref[Model] = Ref(manage)
+  let harness = @test_support.WidgetHarness::from_program(
+    program=@moui.Program::new_with_environment(
+      init=() => (cell.val, @moui.Effect::none()),
+      update=(current, msg) => {
+        let next = update(current, msg)
+        cell.val = next
+        (next, @moui.Effect::none())
+      },
+      view=(model, environment) => {
+        let _ = environment
+        @views.column(
+          [
+            ui_select_field(
+              tr(model.lang, "Machine", "机器"),
+              machine_menu_items(model, fn(value) {
+                ProjectMachineSelect(value)
+              }),
+              model.project.machine_id,
+              model.project.machine_picker_open,
+              fn(open) { ProjectMachinePicker(open) },
+              tr(model.lang, "Select a machine", "选择机器"),
+              240.0,
+            ),
+          ],
+          spacing=8.0,
+        ).padding(20.0)
+      },
+    ),
+    width=640.0,
+    height=320.0,
+  )
+  let trigger_label = ui_truncate(long_name, 196.0, 13.0)
+  assert_true(harness.has_text(trigger_label))
+  assert_false(harness.has_text(long_name))
+  harness.tap_text(trigger_label)
+  assert_true(cell.val.project.machine_picker_open)
+  manage_picker_test_settle(harness, time_ms=400.0)
+  assert_true(harness.has_text(long_name))
+  let frame = match harness.text_frame(long_name) {
+    Some(frame) => frame
+    None => fail("expected the full machine option")
+  }
+  assert_true(frame.size.width >= ui_advance(long_name, 13.0))
+}
+
+///|
 test "Manage machine picker closes when its trigger is tapped again" {
   let (manage, _) = update_full(Model::new(), SelectPage(Manage))
   let manage = update(
