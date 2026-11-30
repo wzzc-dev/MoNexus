@@ -1382,8 +1382,8 @@ fn workroom_send_button() -> @moui.View[Msg] {
 fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
   let bot_items = workroom_bot_items(model)
   // Three context pickers share the row evenly so long Bot/Agent names keep
-  // readable labels instead of competing with a trailing workspace caption.
-  let meta_gap = 8.0
+  // readable labels. The 16pt gutter keeps Reply and Agent visibly apart.
+  let meta_gap = 16.0
   let meta_field_width = ((workroom_inner_width() - 2.0 * meta_gap) / 3.0)
     .max(96.0)
   let meta : Array[@moui.View[Msg]] = [
@@ -1418,7 +1418,6 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       tr(model.lang, "Select a workspace", "选择工作区"),
       meta_field_width,
     ),
-    @views.spacer(weight=1.0),
   ]
   let tools : Array[@moui.View[Msg]] = [
     workroom_tool("paperclip", SelectManageTab(ManageProjects)),
@@ -1484,9 +1483,11 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
     @views.padding_edges(
       @views.column(
         [
-          @views.row(meta, spacing=8.0, align=@style.CrossAlign::Center).frame(
-            width=workroom_inner_width(),
-          ),
+          @views.row(
+            meta,
+            spacing=meta_gap,
+            align=@style.CrossAlign::Center,
+          ).frame(width=workroom_inner_width()),
           @views.column(feedback, spacing=3.0, align=@style.CrossAlign::Start),
           @views.text_area(
             model.agent.input,
