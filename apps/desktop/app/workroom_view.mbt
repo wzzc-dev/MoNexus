@@ -2155,7 +2155,7 @@ fn workroom_detail_rail(
     @views.padding_edges(
       @views.scroll_view(
         body,
-        width=266.0,
+        width=272.0,
         height=workroom_rail_scroll_height(),
         request=@core.ScrollRequest::new(
           id=model.scroll_epoch + 201,
@@ -2164,7 +2164,7 @@ fn workroom_detail_rail(
         shows_indicator=true,
       ),
       top=17.0,
-      right=9.0,
+      right=3.0,
       bottom=17.0,
       left=17.0,
     ),
