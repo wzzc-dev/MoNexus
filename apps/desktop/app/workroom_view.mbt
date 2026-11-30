@@ -26,14 +26,25 @@ fn workroom_pending_width() -> Double {
 }
 
 ///|
-/// The composer holds two context rows, a three-line draft and the tool row.
-/// It must be tall enough for all three without letting the tool row slide
-/// under the shell's status bar.
-let workroom_composer_height : Double = 224.0
+/// The composer holds one context row, a three-line draft and the tool row.
+/// The base height is the measured content plus 8pt bottom padding; a feedback
+/// line adds one more slot. Hugging that content keeps the tool row close to
+/// the card edge instead of leaving dead space above the status bar.
+let workroom_composer_base_height : Double = 172.0
 
 ///|
-fn workroom_thread_height() -> Double {
-  (ui_scroll_height.val - 95.0 - 1.0 - workroom_composer_height).max(0.0)
+let workroom_composer_feedback_height : Double = 16.0
+
+///|
+fn workroom_composer_height(model : Model) -> Double {
+  let has_feedback = model.chat_error != "" || model.chat_notice != ""
+  workroom_composer_base_height +
+  (if has_feedback { workroom_composer_feedback_height } else { 0.0 })
+}
+
+///|
+fn workroom_thread_height(model : Model) -> Double {
+  (ui_scroll_height.val - 95.0 - 1.0 - workroom_composer_height(model)).max(0.0)
 }
 
 ///|
@@ -1044,7 +1055,7 @@ fn workroom_thread(
       left=28.0,
     ),
     width=workroom_column_width(),
-    height=workroom_thread_height(),
+    height=workroom_thread_height(model),
     request=@core.ScrollRequest::new(
       id=model.scroll_epoch + 101,
       offset=@core.Point::new(x=0.0, y=0.0),
@@ -1480,10 +1491,10 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
   if model.chat_error != "" {
     feedback.push(
       @views.text(
-        model.chat_error,
+        ui_truncate(model.chat_error, workroom_inner_width(), 9.5),
         width=workroom_inner_width(),
         align=@core.TextAlign::TextStart,
-        wrap=true,
+        wrap=false,
       )
       .font(ui_font(9.5, 400))
       .foreground(ui_danger()),
@@ -1525,10 +1536,10 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       ).frame(width=workroom_inner_width()),
       top=10.0,
       right=28.0,
-      bottom=16.0,
+      bottom=8.0,
       left=28.0,
     ),
-    height=workroom_composer_height,
+    height=workroom_composer_height(model),
     background=ui_surface_alt(),
     border=Some(ui_border_style(ui_border_soft(), 1.0)),
     padding=0.0,
