@@ -1353,10 +1353,10 @@ fn workroom_new_chat_page(model : Model) -> @moui.View[Msg] {
 fn workroom_tool(icon : String, msg : Msg) -> @moui.View[Msg] {
   @views.container(
     @views.lucide_icon(icon, size=11.0, color=ui_dim()),
-    width=19.0,
-    height=19.0,
+    width=22.0,
+    height=22.0,
     background=clear_color(),
-    corner_radius=3.0,
+    corner_radius=4.0,
     border=Some(ui_edge(ui_border())),
     padding=0.0,
   )
