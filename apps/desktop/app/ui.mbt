@@ -609,15 +609,8 @@ fn ui_select_field(
       break
     }
   }
-  // A narrow trigger ellipsizes its selection, but the popup grows to fit the
-  // longest option so opening the field always reveals the full name.
-  let mut longest = 0.0
-  for item in items {
-    longest = longest.max(ui_advance(item.label, 13.0))
-  }
-  let menu_width = (width.max(longest + 44.0)).min(
-    (ui_window_width.val - 32.0).max(width),
-  )
+  // The trigger ellipsizes a long selection; the popup sizes itself from the
+  // options instead of the trigger, so opening the field shows whole names.
   let trigger = @views.button(
     ui_truncate(selected_label, (width - 44.0).max(0.0), 13.0),
     on_click=on_expanded_change(!expanded),
@@ -629,7 +622,6 @@ fn ui_select_field(
   )
     .semantics_expanded(expanded~)
     .accessibility_label(label + ": " + selected_label)
-  let row_width = (menu_width - 8.0).max(0.0)
   let rows : Array[@moui.View[Msg]] = []
   for item in items {
     rows.push(
@@ -637,7 +629,6 @@ fn ui_select_field(
         item.label,
         on_click=item.message,
         style=ui_select_option_style(item.id == selected),
-        width=row_width,
         height=32.0,
         label_align=@core.TextAlign::TextStart,
       )
@@ -649,13 +640,11 @@ fn ui_select_field(
     .clamp(min=32.0, max=202.0)
   let menu = @views.scroll_view(
     @views.column(rows, spacing=2.0),
-    width=row_width,
     height=content_height,
     shows_indicator=true,
   )
   let panel = @views.container(
     menu,
-    width=menu_width,
     height=content_height + 8.0,
     background=ui_surface(),
     corner_radius=8.0,
