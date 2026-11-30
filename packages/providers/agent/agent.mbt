@@ -10,7 +10,8 @@
 /// as an explicit fallback; it has no protocol-level readiness handshake.
 
 ///|
-pub const DEFAULT_ACP_PACKAGE : String = "@zed-industries/claude-code-acp@0.16.2"
+pub const DEFAULT_ACP_PACKAGE : String =
+  "@agentclientprotocol/claude-agent-acp@0.113.0"
 
 ///|
 /// Timeout applied to the ACP handshake (initialize + session/new). `npx` may

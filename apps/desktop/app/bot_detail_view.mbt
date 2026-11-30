@@ -1888,8 +1888,8 @@ fn bot_agent_create_form(
       ui_muted_wrapped(
         tr(
           model.lang,
-          "An empty command launches @zed-industries/claude-code-acp@0.16.2. For DSH, set software to dsh and run dsh with --profile acp; use an absolute node path if the host cannot resolve dsh on PATH.",
-          "命令留空时启动 @zed-industries/claude-code-acp@0.16.2。使用 DSH 时，软件填 dsh，命令填 dsh，参数填 --profile acp；若主机在 PATH 中找不到 dsh，请改用 node 的绝对路径。",
+          "An empty command launches @agentclientprotocol/claude-agent-acp@0.113.0. For DSH, set software to dsh and leave command/args blank to default to dsh --profile acp; enter an absolute node path if the host cannot resolve dsh on PATH.",
+          "命令留空时启动 @agentclientprotocol/claude-agent-acp@0.113.0。使用 DSH 时，软件填 dsh，命令和参数可留空，将自动使用 dsh --profile acp；若主机在 PATH 中找不到 dsh，请改用 node 的绝对路径。",
         ),
         bot_page_wide_row_width(),
       ),

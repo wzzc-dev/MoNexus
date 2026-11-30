@@ -26,3 +26,15 @@ test "remote EOF last_error is readable and bounded" {
   assert_eq(remote_eof_last_error("exited"), "")
   assert_eq(remote_eof_last_error("cancelled"), "")
 }
+
+///|
+/// The default adapter must stay on the maintained package name. The old
+/// `claude-code-acp` line bundles an SDK that cannot reuse a current Claude
+/// Code login and fails every prompt with "Authentication required".
+test "default ACP adapter is the maintained Claude package" {
+  assert_eq(default_acp_command(), "npx")
+  let args = default_acp_args()
+  assert_eq(args.length(), 2)
+  assert_eq(args[0], "-y")
+  assert_eq(args[1], "@agentclientprotocol/claude-agent-acp@0.113.0")
+}
