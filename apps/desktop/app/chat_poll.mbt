@@ -33,9 +33,9 @@ pub async fn chat_poll_loop() -> Unit {
 }
 
 ///|
-/// The typewriter reveal repaints at 50ms while the newest answer still has
-/// characters left to show. This keeps a host that batches its reply visually
-/// streaming, and it stops as soon as the last character is on screen.
+/// The typewriter reveal repaints at 50ms while the newest answer or its
+/// reasoning still has characters left to show. This keeps a host that batches
+/// its output visually streaming, and it stops once both are fully on screen.
 let chat_reveal_interval_ms : Int32 = 50
 
 ///|
@@ -48,7 +48,7 @@ let chat_reveal_generation : Ref[Int32] = Ref(0)
 pub fn chat_should_reveal(model : Model) -> Bool {
   (model.page == Workroom || float_agent_visible(model)) &&
   !model.composing_new_chat &&
-  chat_reveal_incomplete(model)
+  (chat_reveal_incomplete(model) || chat_thinking_reveal_incomplete(model))
 }
 
 ///|

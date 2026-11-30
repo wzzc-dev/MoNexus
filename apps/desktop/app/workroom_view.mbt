@@ -549,11 +549,14 @@ fn workroom_assistant_body_entry(
 }
 
 ///|
-/// Compact reasoning disclosure. It streams expanded while the model thinks,
-/// collapses as soon as answer text arrives, and can be reopened afterwards.
+/// Compact reasoning disclosure. It streams expanded while the model thinks or
+/// while a committed thought block is still being revealed, then collapses and
+/// can be reopened afterwards.
 fn workroom_thinking_block(model : Model) -> @moui.View[Msg]? {
-  let thinking = model.chat_live_thinking.trim_end().to_owned()
-  let thinking_active = model.chat_thinking_phase == "thinking"
+  let thinking = chat_visible_thinking(model).trim_end().to_owned()
+  let thinking_pending = chat_thinking_reveal_incomplete(model)
+  let thinking_active = model.chat_thinking_phase == "thinking" ||
+    thinking_pending
   if thinking == "" && !thinking_active {
     return None
   }

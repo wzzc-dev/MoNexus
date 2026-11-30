@@ -613,6 +613,16 @@ test "Chat streams thinking, auto-collapses it, and swaps to the final message" 
   assert_eq(thinking.chat_live_thinking, "checking context")
   assert_eq(thinking.chat_live_answer, "")
   assert_true(thinking.chat_thinking_open)
+  assert_eq(chat_visible_thinking(thinking), "")
+  let (first_tick, _) = update_full(thinking, ChatRevealTick)
+  assert_true(chat_visible_thinking(first_tick).char_length() > 0)
+  assert_true(first_tick.chat_thinking_open)
+  let mut revealed = first_tick
+  for _ in 0..<6 {
+    revealed = update(revealed, ChatRevealTick)
+  }
+  assert_eq(chat_visible_thinking(revealed), "checking context")
+  assert_true(revealed.chat_thinking_open)
   let answer_read = @contracts.ChatReadResult::new(
     session_id="asn_chat_a",
     runtime_session_id="agt_chat_a",
@@ -623,7 +633,7 @@ test "Chat streams thinking, auto-collapses it, and swaps to the final message" 
     answer="MOCK reply",
   )
   let (answering, _) = update_full(
-    thinking,
+    revealed,
     ChatReadLoaded("chat_a", answer_read),
   )
   assert_eq(answering.chat_live_answer, "MOCK reply")
@@ -646,6 +656,60 @@ test "Chat streams thinking, auto-collapses it, and swaps to the final message" 
   assert_false(complete.chat_thinking_open)
   let expanded = update(complete, ChatThinkingToggle)
   assert_true(expanded.chat_thinking_open)
+}
+
+///|
+test "a committed thought batch reveals before the reasoning collapses" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let opened = update(model, ChatOpened(detail))
+  let user = p1_message(
+    "msg_user",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_USER,
+    "hello",
+  )
+  let (asked, _) = update_full(
+    opened,
+    ChatMessagesLoaded("chat_a", [user], "msg_user", false),
+  )
+  // DSH commits reasoning and answer together at the end of a model step, so
+  // one poll can carry both. The thought must still reveal progressively.
+  let read = @contracts.ChatReadResult::new(
+    session_id="asn_chat_a",
+    runtime_session_id="agt_chat_a",
+    cursor=5L,
+    text="[thought] plan the next step MOCK reply",
+    state=@contracts.AGENT_SESSION_STATE_ACTIVE,
+    thinking="plan the next step",
+    answer="MOCK reply",
+  )
+  let (batch, _) = update_full(asked, ChatReadLoaded("chat_a", read))
+  assert_eq(batch.chat_thinking_phase, "answering")
+  assert_eq(chat_visible_thinking(batch), "")
+  assert_true(batch.chat_thinking_open)
+  assert_eq(chat_visible_body(batch, "live:chat_a", "MOCK reply"), "")
+  let (typing, _) = update_full(batch, ChatRevealTick)
+  assert_true(chat_visible_thinking(typing).char_length() > 0)
+  assert_true(typing.chat_thinking_open)
+  let mut revealed = typing
+  for _ in 0..<20 {
+    revealed = update(revealed, ChatRevealTick)
+  }
+  assert_eq(chat_visible_thinking(revealed), "plan the next step")
+  assert_false(revealed.chat_thinking_open)
+  assert_eq(chat_visible_body(revealed, "live:chat_a", "MOCK reply"), "MOCK reply")
 }
 
 ///|

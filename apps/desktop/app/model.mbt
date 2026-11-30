@@ -743,6 +743,9 @@ pub struct Model {
   /// projected assistant message id. Keeps typewriter state across the swap.
   chat_reveal_key : String
   chat_reveal_count : Int32
+  /// DSH's ACP bridge only delivers reasoning after the model step commits, so
+  /// reveal the received snapshot progressively instead of showing one block.
+  chat_thinking_reveal_count : Int32
   /// True while the transcript keeps its viewport on the newest content. User
   /// scrolling away clears it; sending or reaching the bottom re-arms it.
   chat_follow_latest : Bool
@@ -1219,6 +1222,7 @@ pub fn Model::new_with_preferences(
     chat_thinking_phase: "done",
     chat_reveal_key: "",
     chat_reveal_count: 0,
+    chat_thinking_reveal_count: 0,
     chat_follow_latest: false,
     chat_scroll_offset: 0.0,
     chat_scroll_request_id: 0,
@@ -3038,6 +3042,50 @@ fn advance_chat_reveal(model : Model) -> Model {
 }
 
 ///|
+pub fn chat_visible_thinking(model : Model) -> String {
+  let body = model.chat_live_thinking
+  let count = chat_reveal_clamp(model.chat_thinking_reveal_count, body)
+  if count >= body.char_length() {
+    return body
+  }
+  match body.offset_of_nth_char(count) {
+    Some(offset) => body[:offset].to_owned()
+    None => body
+  }
+}
+
+///|
+fn chat_thinking_reveal_incomplete(model : Model) -> Bool {
+  model.chat_live_thinking != "" &&
+  model.chat_thinking_reveal_count < model.chat_live_thinking.char_length()
+}
+
+///|
+/// Advance the reasoning reveal. DSH commits the whole thought block at once,
+/// so this uses a faster adaptive step than answer text to keep the wait short
+/// while still reading as a stream instead of a single dump.
+fn advance_chat_thinking_reveal(model : Model) -> Model {
+  if !chat_thinking_reveal_incomplete(model) {
+    return model
+  }
+  let total = model.chat_live_thinking.char_length()
+  let remaining = total - model.chat_thinking_reveal_count
+  let adaptive = remaining / 4
+  let step = if adaptive < 2 {
+    2
+  } else if adaptive > 128 {
+    128
+  } else {
+    adaptive
+  }
+  let next = model.chat_thinking_reveal_count + step
+  {
+    ..model,
+    chat_thinking_reveal_count: if next > total { total } else { next },
+  }
+}
+
+///|
 /// Reveal state after a `chat.messages` projection. While the turn is open the
 /// live key owns the reveal; once the final assistant message arrives the key
 /// switches to that message id without restarting, so the body keeps typing
@@ -3928,6 +3976,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               chat_thinking_phase: "done",
               chat_reveal_key: "",
               chat_reveal_count: 0,
+              chat_thinking_reveal_count: 0,
               chat_follow_latest: false,
               chat_scroll_offset: 0.0,
               chat_session_state: if session_id == "" {
@@ -4076,6 +4125,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_thinking_phase: "done",
           chat_reveal_key: "",
           chat_reveal_count: 0,
+          chat_thinking_reveal_count: 0,
           chat_follow_latest: false,
           chat_scroll_offset: 0.0,
           chat_session_state: "",
@@ -4559,6 +4609,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_thinking_phase: "done",
             chat_reveal_key: "",
             chat_reveal_count: 0,
+            chat_thinking_reveal_count: 0,
             // Opening a Chat lands on its newest content. The measured
             // transcript height arrives after the next layout, so the first
             // follow request becomes effective on the next poll/reveal tick.
@@ -4652,7 +4703,12 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_scroll_request_id: chat_next_scroll_request_id(model),
             chat_thinking_phase: phase,
             chat_thinking_open: if phase_changed {
-              phase == "thinking"
+              if phase == "thinking" {
+                true
+              } else {
+                chat_thinking_reveal_incomplete(model) &&
+                model.chat_thinking_open
+              }
             } else {
               model.chat_thinking_open
             },
@@ -4719,6 +4775,19 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         } else {
           ""
         }
+        let thinking = read.thinking
+        // `chat.read` carries reasoning as a cumulative snapshot. Keep the
+        // reveal cursor while the snapshot only grows; reset it when a new
+        // turn replaces the reasoning text.
+        let thinking_reveal = if thinking == "" {
+          0
+        } else if thinking.has_prefix(model.chat_live_thinking) {
+          chat_reveal_clamp(model.chat_thinking_reveal_count, thinking)
+        } else {
+          0
+        }
+        let thinking_incomplete = thinking != "" &&
+          thinking_reveal < thinking.char_length()
         let phase = next_chat_thinking_phase(
           model.chat_messages,
           session_state,
@@ -4738,7 +4807,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               model.chat_read_cursor
             },
             chat_live_text: live,
-            chat_live_thinking: read.thinking,
+            chat_live_thinking: thinking,
             chat_live_answer: answer,
             chat_reveal_key: if reveal_started {
               live_key
@@ -4750,12 +4819,17 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             } else {
               model.chat_reveal_count
             },
+            chat_thinking_reveal_count: thinking_reveal,
             chat_scroll_request_id: chat_next_scroll_request_id(model),
             chat_thinking_phase: phase,
-            // Thinking opens while it streams and collapses as soon as the
-            // answer starts; a manual toggle still wins within one phase.
+            // Reasoning stays open while its committed snapshot is still
+            // revealing, then collapses once the reader has seen all of it.
             chat_thinking_open: if phase_changed {
-              phase == "thinking"
+              if phase == "thinking" {
+                true
+              } else {
+                thinking_incomplete && model.chat_thinking_open
+              }
             } else {
               model.chat_thinking_open
             },
@@ -4812,6 +4886,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_live_answer: "",
           chat_reveal_key: chat_reveal_live_key(message.chat_id),
           chat_reveal_count: 0,
+          chat_thinking_reveal_count: 0,
           chat_follow_latest: true,
           chat_scroll_request_id: model.chat_scroll_request_id + 1,
           chat_thinking_phase: "thinking",
@@ -4984,6 +5059,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_thinking_phase: "done",
           chat_reveal_key: "",
           chat_reveal_count: 0,
+          chat_thinking_reveal_count: 0,
           chat_pending_decision: "",
           chat_pending_prompt: if selected {
             ""
@@ -5047,7 +5123,15 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         )
       }
     ChatRevealTick => {
-      let next = advance_chat_reveal(model)
+      let thought_revealed = advance_chat_thinking_reveal(model)
+      let thought_finished = chat_thinking_reveal_incomplete(model) &&
+        !chat_thinking_reveal_incomplete(thought_revealed)
+      let next = advance_chat_reveal(thought_revealed)
+      let next = if thought_finished && next.chat_thinking_phase != "thinking" {
+        { ..next, chat_thinking_open: false }
+      } else {
+        next
+      }
       (
         {
           ..next,
@@ -5191,6 +5275,11 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             0
           } else {
             model.chat_reveal_count
+          },
+          chat_thinking_reveal_count: if restores_prompt {
+            0
+          } else {
+            model.chat_thinking_reveal_count
           },
           chat_thinking_phase: if selected {
             "done"
