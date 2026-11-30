@@ -910,6 +910,39 @@ test "DSH Agent creation defaults to the ACP profile" {
 }
 
 ///|
+test "retired Agents are hidden from the Agents tab" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let active = p1_agent(
+    "agent_active",
+    "bot_a",
+    "Active Worker",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let retired = p1_agent(
+    "agent_retired",
+    "bot_a",
+    "Retired Worker",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_RETIRED,
+  )
+  let base = update(Model::new(), BotsLoaded([bot]))
+  let base = update(base, OpenBotDetail("bot_a"))
+  let base = update(base, SelectBotTab(BotAgents))
+  let model = update(base, BotAgentsLoaded("bot_a", [active, retired]))
+  let harness = test_harness_for_model(model)
+  assert_true(harness.has_text("Active Worker"))
+  assert_false(harness.has_text("Retired Worker"))
+  let only_retired = update(base, BotAgentsLoaded("bot_a", [retired]))
+  let retired_harness = test_harness_for_model(only_retired)
+  assert_true(
+    retired_harness.has_text(
+      "No active Agents. Retired Agents are hidden from this list.",
+    ),
+  )
+}
+
+///|
 test "startup route metadata round-trips for base and id routes" {
   defer @env.unset_env_var("MONEXUS_ROUTE")
   defer @env.unset_env_var("MONEXUS_SCENE_PAGE")

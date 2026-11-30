@@ -1961,6 +1961,12 @@ fn bot_agent_create_form(
 fn bot_agents_tab(model : Model) -> @moui.View[Msg] {
   let bot_identity = active_bot_identity(model)
   let bot_record = bot_by_id(model.bots, bot_identity.id)
+  let visible_agents : Array[@contracts.AgentRecord] = []
+  for agent in model.bot_agents {
+    if agent.state != @contracts.AGENT_LIFECYCLE_RETIRED {
+      visible_agents.push(agent)
+    }
+  }
   let rows : Array[@moui.View[Msg]] = [
     @views.row(
       [
@@ -1998,14 +2004,23 @@ fn bot_agents_tab(model : Model) -> @moui.View[Msg] {
       .font(ui_font(10.0, 400))
       .foreground(ui_dim()),
     )
-  } else if model.bot_agents.is_empty() {
+  } else if visible_agents.is_empty() {
+    let message = if model.bot_agents.is_empty() {
+      tr(
+        model.lang,
+        "No Agents for this Bot yet. Create one by name and software below.",
+        "此 Bot 尚无 Agent。请在下方按名称和软件创建。",
+      )
+    } else {
+      tr(
+        model.lang,
+        "No active Agents. Retired Agents are hidden from this list.",
+        "没有可用的 Agent。已停用的 Agent 已从此列表隐藏。",
+      )
+    }
     rows.push(
       @views.text(
-        tr(
-          model.lang,
-          "No Agents for this Bot yet. Create one by name and software below.",
-          "此 Bot 尚无 Agent。请在下方按名称和软件创建。",
-        ),
+        message,
         width=bot_page_inner_width(),
         align=@core.TextAlign::TextStart,
         wrap=true,
@@ -2014,7 +2029,7 @@ fn bot_agents_tab(model : Model) -> @moui.View[Msg] {
       .foreground(ui_dim()),
     )
   } else {
-    for agent in model.bot_agents {
+    for agent in visible_agents {
       rows.push(bot_agent_row(model, agent))
     }
   }
