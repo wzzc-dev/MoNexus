@@ -1482,6 +1482,8 @@ pub(all) enum Msg {
   /// Open the Bot identity/work-ledger page directly. Used by Bot rows and the
   /// Bot identity in the Chat header so the Bot page is always reachable.
   OpenBotDetail(String)
+  /// Open a Bot's Agents tab directly, for empty-state "create an Agent" actions.
+  OpenBotAgents(String)
   /// Select the Bot whose identity owns the next Chat from the composer.
   SelectComposerBot(String)
   ComposerBotPicker(Bool)
@@ -2864,6 +2866,20 @@ fn bot_agents_loaded_for(model : Model, bot_id : String) -> Bool {
 }
 
 ///|
+fn bot_has_selectable_agents(model : Model, bot_id : String) -> Bool {
+  if !bot_agents_loaded_for(model, bot_id) {
+    return false
+  }
+  for record in model.bot_agents {
+    if record.state != @contracts.AGENT_LIFECYCLE_SUSPENDED &&
+      record.state != @contracts.AGENT_LIFECYCLE_RETIRED {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// Only a real Bot projection has Agents. The legacy AgentSession fallback
 /// carries its `agent_id` (for example `default`) as the Bot identity id, so
 /// asking the host for that id's Agents always fails with a NotFound error.
@@ -2878,6 +2894,50 @@ fn bot_agent_list_commands(model : Model, bot_id : String) -> Array[MachineComma
   } else {
     []
   }
+}
+
+///|
+fn open_bot_page(
+  model : Model,
+  bot_id : String,
+  tab : BotTab,
+) -> (Model, Array[MachineCommand]) {
+  let target_bot = if bot_id == "" {
+    active_bot_identity(model).id
+  } else {
+    bot_id
+  }
+  let commands = [
+    AgentList,
+    BotList,
+    ChatList("", ""),
+    ProjectList,
+    ProjectCatalog,
+    ProjectMembershipList,
+    RefreshMachines,
+    TaskRefresh(model.task.event_seq),
+  ]
+  if bot_projection_exists(model, target_bot) {
+    commands.push(BotAgentList(target_bot))
+  }
+  (
+    {
+      ..model,
+      page: BotDetail,
+      bot_tab: tab,
+      selected_bot: target_bot,
+      bot_work_open: "",
+      bot_agent_manage: false,
+      bot_comment_note: "",
+      composing_new_chat: false,
+      chat_draft: { ..model.chat_draft, agent_picker_open: false },
+      composer_agent_picker_open: false,
+      route_target: RouteBot(target_bot),
+      hover_row: "",
+      scroll_epoch: model.scroll_epoch + 1,
+    },
+    commands,
+  )
 }
 
 ///|
@@ -3495,42 +3555,8 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         }
       }
     }
-    OpenBotDetail(bot_id) => {
-      let target_bot = if bot_id == "" {
-        active_bot_identity(model).id
-      } else {
-        bot_id
-      }
-      let commands = [
-        AgentList,
-        BotList,
-        ChatList("", ""),
-        ProjectList,
-        ProjectCatalog,
-        ProjectMembershipList,
-        RefreshMachines,
-        TaskRefresh(model.task.event_seq),
-      ]
-      if bot_projection_exists(model, target_bot) {
-        commands.push(BotAgentList(target_bot))
-      }
-      (
-        {
-          ..model,
-          page: BotDetail,
-          bot_tab: BotHome,
-          selected_bot: target_bot,
-          bot_work_open: "",
-          bot_agent_manage: false,
-          bot_comment_note: "",
-          composing_new_chat: false,
-          route_target: RouteBot(target_bot),
-          hover_row: "",
-          scroll_epoch: model.scroll_epoch + 1,
-        },
-        commands,
-      )
-    }
+    OpenBotDetail(bot_id) => open_bot_page(model, bot_id, BotHome)
+    OpenBotAgents(bot_id) => open_bot_page(model, bot_id, BotAgents)
     SelectComposerBot(bot_id) =>
       (
         {
@@ -5016,8 +5042,8 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               ..draft,
               message: tr(
                 model.lang,
-                "Choose an active Agent for this Bot.",
-                "请为此 Bot 选择一个可用的 Agent。",
+                "Choose an active Agent for this Bot; create one from the Bot page if none exists.",
+                "请为此 Bot 选择一个可用的 Agent；若尚未创建，请先在 Bot 页面创建一个。",
               ),
             },
           },

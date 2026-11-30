@@ -1273,3 +1273,25 @@ test "a loaded Bot still loads its Agents on New Chat" {
   )
   assert_true(has_bot_agent_list(commands))
 }
+
+///|
+test "OpenBotAgents opens the Bot Agents tab and loads its Agents" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let model = update(Model::new(), BotsLoaded([bot]))
+  let (opened, commands) = update_full(model, OpenBotAgents("bot_a"))
+  assert_true(opened.page == BotDetail)
+  assert_true(opened.bot_tab == BotAgents)
+  assert_eq(opened.selected_bot, "bot_a")
+  assert_true(has_bot_agent_list(commands))
+}
+
+///|
+test "a Bot without Agents points New Chat at its Agents tab" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let model = update(Model::new(), BotsLoaded([bot]))
+  let model = update(model, NewChat)
+  let model = update(model, BotAgentsLoaded("bot_a", []))
+  let harness = test_harness_for_model(model)
+  assert_true(harness.has_text("No Agents yet"))
+  assert_true(harness.has_text("Create an Agent"))
+}

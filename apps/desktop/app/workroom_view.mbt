@@ -183,19 +183,36 @@ fn chat_bot_menu_items(
 ///|
 fn chat_agent_menu_items(
   model : Model,
+  bot_id : String,
   on_select : (String) -> Msg,
 ) -> Array[@views.MenuItem[Msg]] {
   let items : Array[@views.MenuItem[Msg]] = []
-  for record in model.bot_agents {
-    if record.state == @contracts.AGENT_LIFECYCLE_SUSPENDED ||
-      record.state == @contracts.AGENT_LIFECYCLE_RETIRED {
-      continue
+  if bot_agents_loaded_for(model, bot_id) {
+    for record in model.bot_agents {
+      if record.state == @contracts.AGENT_LIFECYCLE_SUSPENDED ||
+        record.state == @contracts.AGENT_LIFECYCLE_RETIRED {
+        continue
+      }
+      items.push(
+        @views.MenuItem::new(
+          id=record.id,
+          label=record.name,
+          message=on_select(record.id),
+        ),
+      )
     }
+  }
+  if items.is_empty() && bot_agents_loaded_for(model, bot_id) &&
+    bot_projection_exists(model, bot_id) {
     items.push(
       @views.MenuItem::new(
-        id=record.id,
-        label=record.name,
-        message=on_select(record.id),
+        id="__create_agent__",
+        label=tr(
+          model.lang,
+          "No active Agent — create one",
+          "没有可用的 Agent——去创建",
+        ),
+        message=OpenBotAgents(bot_id),
       ),
     )
   }
@@ -1143,7 +1160,7 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
   ) {
     ChatDraftWorktree(value)
   })
-  let agent_items = chat_agent_menu_items(model, fn(value) {
+  let agent_items = chat_agent_menu_items(model, draft.bot_id, fn(value) {
     ChatDraftAgent(value)
   })
   let fields : Array[@moui.View[Msg]] = [
@@ -1211,10 +1228,14 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
           draft.agent_id,
           draft.agent_picker_open,
           fn(open) { ChatDraftPickerExpanded(ChatPickerAgent, open) },
-          if model.bot_agents_loaded {
-            tr(model.lang, "Select an Agent", "选择智能体")
-          } else {
+          if draft.bot_id == "" {
+            tr(model.lang, "Choose a Bot first", "请先选择 Bot")
+          } else if !bot_agents_loaded_for(model, draft.bot_id) {
             tr(model.lang, "Loading Agents...", "正在加载智能体...")
+          } else if !bot_has_selectable_agents(model, draft.bot_id) {
+            tr(model.lang, "No Agents yet", "还没有 Agent")
+          } else {
+            tr(model.lang, "Select an Agent", "选择智能体")
           },
           152.0,
         ),
@@ -1304,6 +1325,34 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
           ui_ghost_small(
             tr(model.lang, "Create a Bot", "新建 Bot"),
             SelectManageTab(ManageBots),
+          ),
+        ],
+        spacing=10.0,
+        align=@style.CrossAlign::Center,
+      ).frame(width=workroom_inner_width()),
+    )
+  } else if draft.bot_id != "" &&
+    bot_projection_exists(model, draft.bot_id) &&
+    bot_agents_loaded_for(model, draft.bot_id) &&
+    !bot_has_selectable_agents(model, draft.bot_id) {
+    fields.push(
+      @views.row(
+        [
+          @views.text(
+            tr(
+              model.lang,
+              "This Bot has no active Agent yet. Create one to start a Chat.",
+              "这个 Bot 还没有可用的 Agent。请先创建一个，再发起对话。",
+            ),
+            width=(workroom_inner_width() - 140.0).max(160.0),
+            align=@core.TextAlign::TextStart,
+            wrap=true,
+          )
+          .font(ui_font(10.0, 400))
+          .foreground(ui_warning()),
+          ui_ghost_small(
+            tr(model.lang, "Create an Agent", "创建 Agent"),
+            OpenBotAgents(draft.bot_id),
           ),
         ],
         spacing=10.0,
@@ -1421,7 +1470,7 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
     ),
     ui_select_field(
       tr(model.lang, "Agent", "智能体"),
-      chat_agent_menu_items(model, fn(value) { ComposerAgent(value) }),
+      chat_agent_menu_items(model, bot.id, fn(value) { ComposerAgent(value) }),
       composer_agent_id(model),
       model.composer_agent_picker_open,
       fn(open) { ComposerAgentPicker(open) },
@@ -1429,13 +1478,14 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
         tr(model.lang, "Loading Bots...", "正在加载 Bot...")
       } else if model.bots.is_empty() {
         tr(model.lang, "Create a Bot first", "请先创建 Bot")
-      } else if bot_projection_exists(model, bot.id) &&
-        bot_agents_loaded_for(model, bot.id) {
-        tr(model.lang, "Select an Agent", "选择智能体")
-      } else if bot_projection_exists(model, bot.id) {
-        tr(model.lang, "Loading Agents...", "正在加载智能体...")
-      } else {
+      } else if !bot_projection_exists(model, bot.id) {
         tr(model.lang, "Select a Bot first", "请先选择 Bot")
+      } else if !bot_agents_loaded_for(model, bot.id) {
+        tr(model.lang, "Loading Agents...", "正在加载智能体...")
+      } else if !bot_has_selectable_agents(model, bot.id) {
+        tr(model.lang, "No Agents yet", "还没有 Agent")
+      } else {
+        tr(model.lang, "Select an Agent", "选择智能体")
       },
       meta_field_width,
     ),
