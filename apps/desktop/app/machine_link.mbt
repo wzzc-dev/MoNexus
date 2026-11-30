@@ -382,6 +382,27 @@ async fn copy_to_system_clipboard(text : String) -> Bool {
 }
 
 ///|
+/// A manually created Agent is usable immediately: the host has no separate
+/// activation RPC, and every AgentSession start requires an active Agent.
+fn bot_agent_record_for_create(
+  now_ms : Int64,
+  org_id : String,
+  bot_id : String,
+  name : String,
+  runtime_binding : @contracts.RuntimeBinding,
+) -> @contracts.AgentRecord {
+  @contracts.AgentRecord::new(
+    id=@contracts.new_agent_id(now_ms),
+    org_id~,
+    bot_id~,
+    name~,
+    runtime_binding~,
+    created_at=@contracts.format_rfc3339(now_ms),
+    state=@contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+}
+
+///|
 /// One command per connection. Commands are rare (user actions and one list
 /// refresh per reconnect), so reconnecting is simpler and more robust than
 /// keeping a second long-lived socket in sync with host restarts.
@@ -1237,14 +1258,12 @@ async fn execute_machine_command(
         ..binding,
         hash: @contracts.bots_canonical_hash(binding.to_json()),
       }
-      let agent = @contracts.AgentRecord::new(
-        id=@contracts.new_agent_id(now_ms),
-        org_id~,
-        bot_id~,
-        name~,
-        runtime_binding=binding,
-        created_at=@contracts.format_rfc3339(now_ms),
-        state=@contracts.AGENT_LIFECYCLE_PROVISIONING,
+      let agent = bot_agent_record_for_create(
+        now_ms,
+        org_id,
+        bot_id,
+        name,
+        binding,
       )
       let id = request_id("cmd")
       match
