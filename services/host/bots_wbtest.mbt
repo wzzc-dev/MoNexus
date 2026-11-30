@@ -119,6 +119,48 @@ test "chat launch defaults an existing DSH Agent to the acp profile" {
 }
 
 ///|
+test "a command-launched ACP Agent starts Chat sessions in ACP mode" {
+  let binding = @contracts.RuntimeBinding::new(
+    software_id="dsh",
+    adapter_id="acp",
+    launch_kind=@contracts.RUNTIME_LAUNCH_COMMAND,
+    command="/opt/node/bin/node",
+    args=["/opt/dsh/lib/bin.js", "--profile", "acp"],
+    model_profile="",
+    hash="sha256:remote-dsh",
+  )
+  let agent = @contracts.AgentRecord::new(
+    id=@contracts.new_agent_id(7_106L),
+    org_id=@contracts.ORG_LOCAL,
+    bot_id=@contracts.new_bot_id(7_107L),
+    name="Remote DSH Worker",
+    runtime_binding=binding,
+    created_at="2026-11-27T04:00:04Z",
+    state=@contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  // The launch kind says `command` (the absolute Node path is stored so SSH
+  // can find it), but the adapter is ACP: a Chat session must perform the
+  // ACP handshake instead of skipping `session/new`.
+  assert_true(agent_runtime_uses_acp(agent))
+  let (command, args) = chat_agent_launch_binding(agent)
+  assert_eq(command, "/opt/node/bin/node")
+  assert_eq(args, ["/opt/dsh/lib/bin.js", "--profile", "acp"])
+  let no_args = {
+    ..agent,
+    runtime_binding: { ..binding, command: "dsh", args: [] },
+  }
+  let (_, default_args) = chat_agent_launch_binding(no_args)
+  assert_eq(default_args, ["--profile", "acp"])
+  let stdout = {
+    ..binding,
+    adapter_id: "stdout",
+    launch_kind: @contracts.RUNTIME_LAUNCH_COMMAND,
+  }
+  let stdout_agent = { ..agent, runtime_binding: stdout, }
+  assert_false(agent_runtime_uses_acp(stdout_agent))
+}
+
+///|
 fn bots_host_chat(title : String) -> @contracts.ChatRecord {
   @contracts.ChatRecord::new(
     id=@contracts.new_chat_id(7_102L),

@@ -1050,6 +1050,18 @@ fn bots_permission_snapshot(
 }
 
 ///|
+/// Whether the Agent's runtime binding speaks ACP. Remote Agents store an
+/// absolute Node command and use the `command` launch kind, but their adapter
+/// is still ACP; the Chat session mode must follow the adapter or the start
+/// path skips `initialize`/`session/new` and the first prompt fails with
+/// `unknown session`.
+fn agent_runtime_uses_acp(agent : @contracts.AgentRecord) -> Bool {
+  let binding = agent.runtime_binding
+  binding.launch_kind == @contracts.RUNTIME_LAUNCH_ACP ||
+  binding.adapter_id.trim().to_lower() == "acp"
+}
+
+///|
 /// Existing DSH Agents may predate the form default and store no arguments.
 /// Their automation surface still lives behind `dsh --profile acp`, so use
 /// that profile at launch instead of failing the handshake. Explicit commands
@@ -1058,7 +1070,7 @@ fn chat_agent_launch_binding(
   agent : @contracts.AgentRecord,
 ) -> (String, Array[String]) {
   let binding = agent.runtime_binding
-  if binding.launch_kind != @contracts.RUNTIME_LAUNCH_ACP ||
+  if !agent_runtime_uses_acp(agent) ||
     binding.software_id.trim().to_lower() != "dsh" {
     return (binding.command, binding.args)
   }
@@ -1428,7 +1440,7 @@ async fn handle_chat_agent_session_start(
     }
   }
   state.mutex.release()
-  let mode = if agent.runtime_binding.launch_kind == @contracts.RUNTIME_LAUNCH_ACP {
+  let mode = if agent_runtime_uses_acp(agent) {
     @contracts.AGENT_MODE_ACP
   } else {
     @contracts.AGENT_MODE_STDOUT
