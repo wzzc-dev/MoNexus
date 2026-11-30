@@ -189,8 +189,7 @@ fn chat_agent_menu_items(
   let items : Array[@views.MenuItem[Msg]] = []
   if bot_agents_loaded_for(model, bot_id) {
     for record in model.bot_agents {
-      if record.state == @contracts.AGENT_LIFECYCLE_SUSPENDED ||
-        record.state == @contracts.AGENT_LIFECYCLE_RETIRED {
+      if !agent_is_selectable(record) {
         continue
       }
       items.push(

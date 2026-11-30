@@ -2866,13 +2866,19 @@ fn bot_agents_loaded_for(model : Model, bot_id : String) -> Bool {
 }
 
 ///|
+/// Only an active Agent can own an AgentSession. Provisioning Agents have no
+/// host RPC that activates them, so they must not be offered for a Chat.
+fn agent_is_selectable(record : @contracts.AgentRecord) -> Bool {
+  record.state == @contracts.AGENT_LIFECYCLE_ACTIVE
+}
+
+///|
 fn bot_has_selectable_agents(model : Model, bot_id : String) -> Bool {
   if !bot_agents_loaded_for(model, bot_id) {
     return false
   }
   for record in model.bot_agents {
-    if record.state != @contracts.AGENT_LIFECYCLE_SUSPENDED &&
-      record.state != @contracts.AGENT_LIFECYCLE_RETIRED {
+    if agent_is_selectable(record) {
       return true
     }
   }
@@ -2947,8 +2953,7 @@ fn sole_selectable_agent_id(records : Array[@contracts.AgentRecord]) -> String {
   let mut selected = ""
   let mut count = 0
   for record in records {
-    if record.state != @contracts.AGENT_LIFECYCLE_SUSPENDED &&
-      record.state == @contracts.AGENT_LIFECYCLE_ACTIVE {
+    if agent_is_selectable(record) {
       selected = record.id
       count = count + 1
     }
@@ -3082,9 +3087,7 @@ fn agent_for_bot(
   agent_id : String,
 ) -> @contracts.AgentRecord? {
   for record in records {
-    if record.id == agent_id &&
-      record.state != @contracts.AGENT_LIFECYCLE_SUSPENDED &&
-      record.state != @contracts.AGENT_LIFECYCLE_RETIRED {
+    if record.id == agent_id && agent_is_selectable(record) {
       return Some(record)
     }
   }
@@ -5161,9 +5164,13 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           bot_agents: records,
           bot_agents_bot: bot_id,
           bot_agents_loaded: true,
-          chat_draft: if bot_id == model.chat_draft.bot_id &&
-            model.chat_draft.agent_id == "" {
-            let agent_id = sole_selectable_agent_id(records)
+          chat_draft: if bot_id == model.chat_draft.bot_id {
+            let agent_id = if model.chat_draft.agent_id != "" &&
+              agent_for_bot(records, model.chat_draft.agent_id) is Some(_) {
+              model.chat_draft.agent_id
+            } else {
+              sole_selectable_agent_id(records)
+            }
             { ..model.chat_draft, agent_id, }
           } else {
             model.chat_draft

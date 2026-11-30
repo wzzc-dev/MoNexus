@@ -1234,6 +1234,17 @@ fn has_bot_agent_list(commands : Array[MachineCommand]) -> Bool {
 }
 
 ///|
+fn has_chat_create(commands : Array[MachineCommand]) -> Bool {
+  for command in commands {
+    match command {
+      ChatCreate(_, _, _, _, _, _, _, _, _) => return true
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
 test "a legacy AgentSession fallback never asks the host for Bot Agents" {
   let model = update(
     Model::new(),
@@ -1294,4 +1305,44 @@ test "a Bot without Agents points New Chat at its Agents tab" {
   let harness = test_harness_for_model(model)
   assert_true(harness.has_text("No Agents yet"))
   assert_true(harness.has_text("Create an Agent"))
+}
+
+///|
+test "provisioning Agents are not offered or preselected for a Chat" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let provisioning = p1_agent(
+    "agent_provisioning",
+    "bot_a",
+    "Provisioning worker",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_PROVISIONING,
+  )
+  let active = p1_agent(
+    "agent_active",
+    "bot_a",
+    "Active worker",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let model = update(Model::new(), NewChat)
+  let model = update(model, BotsLoaded([bot]))
+  let model = update(
+    model,
+    BotAgentsLoaded("bot_a", [provisioning, active]),
+  )
+  assert_eq(model.chat_draft.agent_id, "agent_active")
+  let picker = update(model, ChatDraftPicker(ChatPickerAgent))
+  let harness = test_harness_for_model(picker)
+  assert_true(harness.has_text("Active worker"))
+  assert_false(harness.has_text("Provisioning worker"))
+  let only_provisioning = update(
+    model,
+    BotAgentsLoaded("bot_a", [provisioning]),
+  )
+  assert_eq(only_provisioning.chat_draft.agent_id, "")
+  let harness = test_harness_for_model(only_provisioning)
+  assert_true(harness.has_text("No Agents yet"))
+  let (submitted, commands) = update_full(only_provisioning, ChatCreateSubmit)
+  assert_false(has_chat_create(commands))
+  assert_true(submitted.chat_draft.message.contains("active Agent"))
 }
