@@ -1,20 +1,29 @@
 # MoNexus V0.1
 
-MoNexus is a local-first desktop workbench for machines, workspaces, tasks and
-agent sessions. One `monexus` command starts (or reuses) a `monexus-host`
-single-instance process and opens the MoUI desktop window on Linux or macOS.
-The host keeps the authoritative state — machines, workspaces/worktrees,
-agent sessions, decisions, projects/tasks/runs/evidence, artifacts and the
-append-only event log — in SQLite under `~/.monexus`, and serves it over
-authenticated WebSocket JSON-RPC on loopback.
+MoNexus is a local-first desktop workbench for machines, workspaces, Bots,
+Chats, tasks and agent sessions. One `monexus` command starts (or reuses) a
+`monexus-host` single-instance process and opens the MoUI desktop window on
+Linux or macOS. The host keeps the authoritative state — machines,
+workspaces/worktrees, Bots/Agents/Chats, agent sessions, decisions,
+projects/tasks/runs/evidence, artifacts and the append-only event log — in
+SQLite under `~/.monexus`, and serves it over authenticated WebSocket JSON-RPC
+on loopback.
 
-V0.1 is the M1–M7 vertical slice. Its recovery rule is **silence is not
-exit**: a Run settles only from an observed exit code or a verified result.
-Anything the host cannot observe becomes `unverifiable` and asks the owner
-through the Inbox — it is never silently retried or marked successful.
-Secrets are redacted before logs, artifacts, events and audit records.
+Bots own long-lived Agents; a Chat binds one Bot, one Agent and one open
+workspace, and its AgentSession streams into the Chat timeline. The same host
+can run agent runtimes locally, on a paired runtime machine, or (behind an
+explicit gate) over SSH on a remote machine.
+
+V0.1 is the M1–M7 vertical slice plus the P0 Bot/Chat slice (ADR-0017). Its
+recovery rule is **silence is not exit**: a Run settles only from an observed
+exit code or a verified result. Anything the host cannot observe becomes
+`unverifiable` and asks the owner through the Inbox — it is never silently
+retried or marked successful. Secrets are redacted before logs, artifacts,
+events and audit records.
 
 - Start here: [Quick start](#quick-start), [Acceptance](#acceptance).
+- Bot Chats and Agents: [Chat with a Bot](#chat-with-a-bot).
+- Remote Agent runtimes: [Install DSH and ACP on a remote machine](#install-dsh-and-acp-on-a-remote-machine).
 - Day-to-day use: [`docs/usage.md`](docs/usage.md).
 - Failures: [`docs/troubleshooting.md`](docs/troubleshooting.md).
 - M7 verification and the architecture §14 mapping: [`docs/m7.md`](docs/m7.md).
@@ -189,8 +198,8 @@ sequence and reconciles projections from the append-only log.
 
 ## Register machines
 
-The desktop **Machines** page can add/probe/remove machines. The CLI uses the
-same RPC surface through `monexus host` (the host must be running):
+The desktop **Manage → Machines** page can add/probe/remove machines. The CLI
+uses the same RPC surface through `monexus host` (the host must be running):
 
 ```bash
 # This machine: a host-side local provider, no SSH.
@@ -217,8 +226,8 @@ Probe failures are classified as `Unauthorized`, `Timeout`, `NotFound`,
 
 ## Open a Workspace
 
-In the desktop: **Projects** → pick a machine (the local record or an SSH
-one), enter a root path, **Open project**. The page lists the directory,
+In the desktop: **Manage → Projects** → pick a machine (the local record or an
+SSH one), enter a root path, **Open project**. The page lists the directory,
 reads/writes files atomically via temp-file + rename, shows git status/diff,
 opens a terminal, and creates worktrees.
 
@@ -240,11 +249,31 @@ provider. The first-run sample is
 
 ## Start an Agent session
 
-Desktop: **Agents** → choose the workspace (or worktree), keep the default
-ACP adapter or provide a command, then **Start session**. The streamed
-transcript, state, follow-up prompts and stop/resume controls are on the same
-page. ACP permission requests are converted into Decisions and appear in the
-Inbox; nothing is auto-approved.
+Desktop: **Manage → Bots** → open a Bot → **Agents** to create or select an
+Agent, then open **Chats** and send a message (or press **Start session** in
+the composer). The streamed transcript, state, follow-up prompts and stop
+controls live in the Chat. ACP permission requests are converted into
+Decisions and appear in the Inbox; nothing is auto-approved.
+
+Agents belong to a Bot and move through `provisioning`, `active`, `suspended`,
+`retired` and `deleted`. A retired Agent stays listed so the owner can delete
+it once its sessions are terminal; deletion appends an audit tombstone and
+removes the Agent from new Chats while historical sessions keep resolving it.
+
+### Chat with a Bot
+
+Desktop: **Manage → Bots** → create a Bot and an Agent for it, then
+**Chats** → **New Chat**, choose the Bot, Agent and an open workspace, and
+send the first message. The first send starts the AgentSession and queues the
+prompt, so a Chat needs no separate start step; the composer's Agent selector
+chooses the Agent for the next session after the current one ends.
+
+Chat messages and session boundaries are the durable history authority. The
+runtime transcript is an execution/audit cache, not UI replay: after a host
+restart the Chat shows its messages and the next turn starts a new runtime
+transcript. A Chat on an SSH workspace needs remote Agent execution enabled
+first; see
+[Install DSH and ACP on a remote machine](#install-dsh-and-acp-on-a-remote-machine).
 
 CLI example with the test double (no account or network needed):
 
@@ -262,21 +291,182 @@ monexus host rpc --method agent.read --params '{"session_id":"ags_...","cursor":
 monexus host rpc --method agent.stop --params '{"session_id":"ags_..."}'
 ```
 
-A real ACP session needs Node, network access for the first
-`npx -y @zed-industries/claude-code-acp@0.16.2` download, and a logged-in
-Claude Code account on the host machine. The host spawns the adapter with
-`env -u CLAUDECODE` and reuses the machine's login; it never reads or logs
-credentials. Without a login the readiness probe fails and the Inbox shows a
-readiness Decision. The real adapter was verified on 2026-11-25
-(`@zed-industries/claude-code-acp 0.16.2`): the readiness probe passed and one
-real turn streamed the requested output with `stop_reason=end_turn`. Agent
-sessions are local-workspace only by default in V0.1; a gated round-1 PoC
-(`MONEXUS_AGENT_SSH=1`) can launch an SSH workspace's adapter over `ssh -T` —
-see `docs/usage.md` §4. For that PoC, a turn that loses its transport ends as
-`lost` (stop reason `lost`, event `agent.session.lost`) and a remote agent
-that exits mid-turn ends as `interrupted` (stop reason `interrupted`, event
-`agent.session.interrupted`); neither is a success, and a clean turn followed
-by EOF is still `exited`.
+A real ACP session needs Node on the host, network access for the first
+`npx -y @agentclientprotocol/claude-agent-acp@0.113.0` download, and a
+logged-in Claude Code account on the host machine. The host spawns the adapter
+with `env -u CLAUDECODE` and reuses the machine's login; it never reads or
+logs credentials. Without a login the readiness probe fails and the Inbox
+shows a readiness Decision. The real adapter was verified on 2026-11-30
+(`@agentclientprotocol/claude-agent-acp 0.113.0`): the readiness probe passed
+and one real turn streamed the requested output with
+`stop_reason=end_turn`.
+
+A DSH Agent uses software `dsh`: blank command/args default to
+`dsh --profile acp`, and the ACP profile needs its own working model route and
+credentials (see [`docs/usage.md`](docs/usage.md) §4). If the host cannot
+resolve `dsh` on its PATH, create the Agent with an absolute node command and
+the DSH `lib/bin.js` path — the same rule documented for remote launch below.
+
+Agent sessions run locally by default; a paired runtime machine is selected
+with `machine_id`. SSH-backed agent sessions are a gated PoC
+(`MONEXUS_AGENT_SSH=1`) and need the runtime installed on the remote account —
+see
+[Install DSH and ACP on a remote machine](#install-dsh-and-acp-on-a-remote-machine).
+Without the gate an SSH workspace returns the local-only error. For the PoC, a
+turn that loses its transport ends as `lost` (stop reason `lost`, event
+`agent.session.lost`) and a remote agent that exits mid-turn ends as
+`interrupted` (stop reason `interrupted`, event `agent.session.interrupted`);
+neither is a success, and a clean turn followed by EOF is still `exited`.
+
+## Install DSH and ACP on a remote machine
+
+An SSH workspace can host a MoNexus Agent only when the remote account has an
+agent runtime installed, a working model route, and the host is started with
+`MONEXUS_AGENT_SSH=1`. The examples below use `me@10.0.0.10` and
+`/home/me/.nvm/versions/node/v26.13.0`; replace them with your machine and
+Node prefix. They install DSH (whose `acp` profile speaks ACP over stdio) and
+the Claude ACP adapter, so either kind of Agent can run remotely.
+
+### 1. Check the remote runtime
+
+Node.js 20 or newer and npm must be available to the remote account. A plain
+`ssh host command` runs with a minimal PATH, so check through a login shell:
+
+```bash
+ssh -t me@10.0.0.10 'bash -lc "node -v && npm -v"'
+```
+
+The examples below assume npm global installs under the account's nvm prefix,
+for example `~/.nvm/versions/node/v26.13.0`. If `node` is not on the login
+PATH, install it first (nvm, distro package or a `~/.local/bin` symlink).
+
+### 2. Install DSH and the ACP adapter
+
+```bash
+ssh me@10.0.0.10
+export PATH="$HOME/.local/bin:$PATH"
+npm install -g --no-audit --no-fund \
+  --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs \
+  @deepseek-ai/dsh@0.2.2-rc.5 \
+  @agentclientprotocol/claude-agent-acp@0.113.0
+```
+
+`--allow-scripts` is required by npm 11 and newer, which block lifecycle
+scripts by default; the four named packages need their install hooks. Omit
+the flag on older npm. Use the version pair above unless you are deliberately
+testing another one.
+
+### 3. Resolve the absolute paths
+
+`ssh -T` starts the Agent through a fixed `sh -c` script with the remote
+account's reduced PATH, so a bare `dsh` will normally not resolve. Record the
+absolute node and JavaScript entry points to put into the MoNexus Agent:
+
+```bash
+NODE="$(readlink -f "$(command -v node)")"
+DSH_JS="$(npm root -g)/@deepseek-ai/dsh/lib/bin.js"
+ACP_JS="$(npm root -g)/@agentclientprotocol/claude-agent-acp/dist/index.js"
+printf 'command: %s\nDSH args: %s --profile acp\nACP args: %s\n' \
+  "$NODE" "$DSH_JS" "$ACP_JS"
+```
+
+For the example prefix the result is:
+
+```
+command: /home/me/.nvm/versions/node/v26.13.0/bin/node
+DSH args: /home/me/.nvm/versions/node/v26.13.0/lib/node_modules/@deepseek-ai/dsh/lib/bin.js --profile acp
+ACP args: /home/me/.nvm/versions/node/v26.13.0/lib/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js
+```
+
+If your remote account uses a different prefix, use the paths it prints — do
+not copy the example verbatim.
+
+### 4. Verify ACP initialize
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}' \
+  | "$NODE" "$DSH_JS" --profile acp
+```
+
+The first stdout line must be an ACP response with
+`"protocolVersion":1` and `agentInfo.name` `deepseek-harness-acp`. Repeat with
+`"$NODE" "$ACP_JS"` for the Claude adapter; it reports
+`agentInfo.name` `@agentclientprotocol/claude-agent-acp`. Diagnostics go to
+stderr; ACP stdout must stay JSON-RPC only. Check the remote install with
+`--version` too (`0.2.2-rc.5` and `0.113.0` in the example).
+
+### 5. Configure model credentials on the remote account
+
+MoNexus never copies model keys or private keys to the remote machine; the
+remote account authenticates itself:
+
+- DSH: configure a model route and its key for the `acp` profile. The shipped
+  route is `deepseek-official`, which needs `DEEPSEEK_API_KEY` stored through
+  DSH's credentials service (its web Models page writes it) or present in the
+  launching environment. A plain `ssh -T` session does not read `.bashrc`, so
+  exporting the key in an interactive shell is not enough; use the credentials
+  service, or override `~/.dsh/profiles/acp/cordis.patch.yml` to a route whose
+  key is already stored on the remote account. Without a key, `session/prompt`
+  fails with `no API key for provider route "deepseek-official"` even though
+  `initialize` and `session/new` succeed.
+- Claude: run `claude` once on the remote account and complete login.
+
+Do not copy `~/.ssh`, `~/.dsh/.credentials.yaml` or other secrets into the
+MoNexus state directory. The host only stores the machine's SSH identity
+reference and never logs credentials.
+
+### 6. Create a remote Agent with absolute command/args
+
+Register the machine with example values:
+
+```bash
+monexus host machine add --name box --host 10.0.0.10 --port 22 --user me \
+  --identity ~/.ssh/id_ed25519 --use-ssh-config false \
+  --host-key-policy accept-new --known-hosts-file ~/.monexus/known_hosts
+monexus host machine probe --id mch_... --timeout-seconds 10
+```
+
+In **Manage → Bots** → **Agents**, create an Agent with launch kind **ACP**
+whose software is `dsh` (or Claude), and enter the absolute paths from step 3:
+
+| Field | DSH | Claude |
+| --- | --- | --- |
+| command | `/home/me/.nvm/versions/node/v26.13.0/bin/node` | same node path |
+| args | `/home/me/.nvm/versions/node/v26.13.0/lib/node_modules/@deepseek-ai/dsh/lib/bin.js --profile acp` | `/home/me/.nvm/versions/node/v26.13.0/lib/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js` |
+
+Separate the arguments with spaces in the desktop form; these paths contain no
+spaces. A bare `dsh` also fails when the remote PATH lacks its bin directory
+(usually `~/.nvm/.../bin` or `~/.local/bin`); the absolute form is the reliable
+choice for `ssh -T`. The runtime binding is fixed when an Agent is created, so
+create a new Agent for the remote machine instead of reusing one that was
+created with a bare command.
+
+Then open a workspace on that machine in **Manage → Projects**, create a Chat
+with the remote workspace and the Agent, and send a message. The first send
+starts the session and queues the prompt.
+
+### 7. Start the host with remote Agent execution enabled
+
+Stop any host that is already running first: `monexus start` reuses a live
+host and cannot change its environment (`monexus stop`, or stop the
+`monexus-host serve` process directly).
+
+```bash
+monexus stop
+MONEXUS_AGENT_SSH=1 monexus start
+# or, managing the host directly:
+MONEXUS_AGENT_SSH=1 monexus-host serve --state-dir ~/.monexus
+```
+
+The gate is off by default. Without it, `chat.agent_session.start` returns
+`agent sessions currently run only on local workspaces`, and the Chat shows
+that the remote runtime is not enabled; with it, the host launches the adapter
+through `ssh -T`, using the machine's stored identity, known-hosts file and
+host-key policy. Remote sessions keep the same failure semantics: losing the
+transport ends `lost`/`interrupted`, never a silent success. The host does not
+auto-install anything on the remote machine; repeat the steps above after
+replacing the remote OS or Node prefix.
 
 ## Tasks, evidence and approvals
 
@@ -423,8 +613,9 @@ start/status/stop check. Require both checks for merges to `main`.
 ```
 moon.work                     workspace manifest
 VERSION                       product version (0.1.0)
-packages/contracts/           JSON-RPC, discovery, machine/agent/task/version contracts
+packages/contracts/           JSON-RPC, discovery, machine/agent/bot/chat/task/version contracts
 packages/machines/            SQLite store + projections/replay
+packages/bots/                Bot/Agent/Chat invariants and event-sourced state
 packages/providers/           SSH/PTY, local-or-SSH workspace, ACP agent, policy
 packages/host-client/         host.json discovery + WebSocket JSON-RPC client
 services/host/                monexus-host executable + handlers + recovery
@@ -446,20 +637,22 @@ spikes/m0/                    frozen M0 spike
 - Transport: WebSocket JSON-RPC 2.0 at `ws://127.0.0.1:<random>/ws`;
   `Authorization: Bearer <token>` during upgrade (missing/wrong token → 401).
 - Requests include `host.status`, `events.subscribe/list`, `machine.*`,
-  `workspace.*`, `worktree.*`, `lease.*`, `terminal.*`, `agent.*`,
-  `decision.*`, `project.*`, `task.*`, `run.*`, `artifact.read`,
+  `workspace.*`, `worktree.*`, `lease.*`, `terminal.*`, `agent.*`, `bot.*`,
+  `chat.*` (including `chat.agent_session.start/end`, `chat.send` and
+  `chat.read`), `decision.*`, `project.*`, `task.*`, `run.*`, `artifact.read`,
   `search.sessions`, `audit.list`, and the generic `rpc --method ...`.
   Every request carries a non-empty `params.client_request_id`; the host
   caches responses for retries with the same key.
 - Notifications: `events.event` (full projection in the ADR-0002 envelope),
   plus a `host.heartbeat` every second (`--heartbeat-ms`). Machine, workspace,
-  agent, decision, task/run/evidence, artifact and audit events each carry
-  enough state for the desktop to upsert without another request.
+  agent, Bot/Chat/AgentSession, decision, task/run/evidence, artifact and audit
+  events each carry enough state for the desktop to upsert without another
+  request.
 - Persistence: SQLite WAL at `<state_dir>/monexus.db`, with monotonic
-  `meta.last_seq`; startup replays machine/workspace/task projections and
-  reconciles agent sessions and active Runs. The in-memory event ring feeds
-  `events.subscribe --since`; older history is available through
-  `events.list --since`.
+  `meta.last_seq`; startup replays the machine/workspace/Bot-Chat/task
+  projections and reconciles agent sessions and active Runs. The in-memory
+  event ring feeds `events.subscribe --since`; older history is available
+  through `events.list --since`.
 - Errors: JSON-RPC `-32700/-32600/-32601/-32602/-32603`; provider kinds
   `unauthorized|timeout|not_found|unreachable|host_key|remote|invalid|
   conflict|internal` (plus `readiness|unsupported` for agents), with a
@@ -473,25 +666,32 @@ spikes/m0/                    frozen M0 spike
   separately exercised.
 - Remote machine verification covers a real **Debian 13 x86_64** machine
   (machine add/probe online, remote workspace read/write/git/terminal,
-  parallel local + remote Runs `2/2` with evidence verified). Ubuntu has not
-  been separately verified — Debian is not Ubuntu — and RISC-V is out of V0.1
-  scope.
+  parallel local + remote Runs `2/2` with evidence verified). Ubuntu 24.04
+  x86_64 was used for the remote DSH/Claude ACP install and `initialize` /
+  `session/new` handshake (2026-11-30), but not the full M7 matrix — Debian is
+  not Ubuntu, and RISC-V is out of V0.1 scope.
 - The Linux window needs Wayland/X11; headless Linux machines use `--headless`,
   tests, or `xvfb-run` (there is no built-in virtual display). The macOS
   window needs a logged-in GUI session; use `--headless` over SSH.
 - Building from source needs MoonBit + Node; the packaged binaries do not
   need Node at runtime.
-- A real ACP session needs Node, a first-run npx download and a logged-in
-  account. The real adapter (`claude-code-acp 0.16.2`) was verified locally
-  on 2026-11-25 (readiness plus one turn, `stop_reason=end_turn`). Agent
-  sessions and their in-memory transcripts are local-only and do not survive
-  a host restart (session/decision/artifact records do); remote agent
-  sessions are not supported in V0.1, and the Agent-over-SSH design is
-  PoC-only ([ADR-0011](docs/adr/0011-agent-over-ssh.md)).
+- A real ACP session needs Node on the target, a first-run npx download of
+  `@agentclientprotocol/claude-agent-acp@0.113.0` and a logged-in account. The
+  adapter was verified locally on 2026-11-30 (readiness plus one turn,
+  `stop_reason=end_turn`). Agent runtime transcripts are not replayed after a
+  host restart; the visible Chat timeline, session records, decisions and
+  artifacts are durable.
+- SSH-backed agent sessions remain a gated PoC (`MONEXUS_AGENT_SSH=1`,
+  [ADR-0011](docs/adr/0011-agent-over-ssh.md)). The remote account needs Node,
+  DSH or the Claude ACP adapter, a working model route, and an Agent bound to
+  absolute command/args because `ssh -T` uses a reduced PATH. There is no
+  auto-install, reconnect or transcript resume; losing the transport settles
+  `lost`/`interrupted`, never a silent success. See
+  [Install DSH and ACP on a remote machine](#install-dsh-and-acp-on-a-remote-machine).
 - Durable command Runs need `tmux` on the target. Without it the host uses a
   synchronous fallback and such a Run is `unverifiable` after a host restart.
-- Probing is manual (Machines page/CLI); there is no background probe loop.
-  Heartbeats are host events, not per-machine liveness checks.
+- Probing is manual (**Manage → Machines** or CLI); there is no background
+  probe loop. Heartbeats are host events, not per-machine liveness checks.
 - File listing is one directory level; reads are whole-file and diffs stop at
   128 KiB. No recursive walk or file watcher.
 - The response idempotency cache is in memory; a retry with the same

@@ -161,9 +161,10 @@ ceiling plus the existing permission snapshot.
 
 ## 4. Agent sessions
 
-Desktop: **Agents** → workspace/worktree + adapter → **Start session**; the
-transcript streams in, follow-up prompts use **Send**, **Stop** ends it, and
-**Resume** uses `session/load` when the adapter supports it. Permission
+Desktop: **Manage → Bots** → **Agents** to create or select an Agent, then
+open a Chat and send a message (or press **Start session** in the composer).
+The transcript streams in, follow-up prompts use **Send**, **Stop** ends it,
+and **Resume** uses `session/load` when the adapter supports it. Permission
 requests become Decisions in **Inbox**.
 
 Test double (no account, no network):
@@ -190,13 +191,20 @@ monexus host rpc --method agent.stop --params '{"session_id":"ags_..."}'
 Real ACP adapter:
 
 - Node must be on `PATH`; the first start downloads
-  `@zed-industries/claude-code-acp` via npx.
+  `@agentclientprotocol/claude-agent-acp@0.113.0` via npx.
 - The machine must be logged in to Claude Code. The host spawns the adapter
   with `env -u CLAUDECODE` and never reads/logs credentials.
 - If readiness fails, the Inbox receives a readiness Decision.
-- Verified on 2026-11-25 with `@zed-industries/claude-code-acp 0.16.2`: the
-  readiness probe passed, and one real turn streamed the requested output with
-  `stop_reason=end_turn`.
+- Verified on 2026-11-30 with `@agentclientprotocol/claude-agent-acp 0.113.0`:
+  the readiness probe passed, and one real turn streamed the requested output
+  with `stop_reason=end_turn`.
+- DSH Agents use software `dsh`; blank command/args default to
+  `dsh --profile acp`. The `acp` profile needs a working model route and its
+  own credentials (`~/.dsh/profiles/acp/cordis.patch.yml` plus
+  `~/.dsh/.credentials.yaml`). When `dsh` is not on the host PATH, use an
+  absolute node command and the DSH `lib/bin.js` path in the Agent binding.
+  For a remote SSH workspace, see the root
+  [README](../README.md#install-dsh-and-acp-on-a-remote-machine).
 - Agent sessions run on a local machine, or on a V0.2 paired runtime machine
   selected with `machine_id` (see §10). For a runtime machine the primary-side
   absolute cwd is mapped into the node's `--runtime-workspace-root`; an
