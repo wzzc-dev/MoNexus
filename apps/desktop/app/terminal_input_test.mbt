@@ -469,7 +469,7 @@ test "wheel and Shift+PageUp/PageDown navigate the terminal scrollback" {
       ),
     ),
   )
-  assert_eq(state.val.project.terminal_emulator.scroll_offset(), 5)
+  assert_eq(state.val.project.terminal_emulator.scroll_offset(), 4)
   harness.dispatch(
     @core.Pointer(
       @core.PointerEvent::new(
@@ -489,7 +489,7 @@ test "wheel and Shift+PageUp/PageDown navigate the terminal scrollback" {
       ),
     ),
   )
-  assert_eq(state.val.project.terminal_emulator.scroll_offset(), 5)
+  assert_eq(state.val.project.terminal_emulator.scroll_offset(), 4)
   harness.tap_at(x~, y~)
   // Plain PageDown must reach less/vim rather than being captured by the
   // viewport; Shift is the terminal's scrollback modifier.

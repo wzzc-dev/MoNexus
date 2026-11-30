@@ -4,7 +4,7 @@
 /// Layout at the 1280x800 reference: 8pt outer margin, two islands with an 8pt
 /// gap. The 224pt sidebar owns navigation; the main island is capped at 1032pt
 /// and takes the remaining viewport width on narrower windows, with a 44pt top
-/// bar, a 992pt body rhythm and a 26pt status bar. Every colour, font and radius
+/// bar, a 992pt body rhythm and a 20pt status bar. Every colour, font and radius
 /// comes from `theme.mbt`/`ui.mbt`; this file only composes.
 
 ///|

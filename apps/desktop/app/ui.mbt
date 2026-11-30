@@ -2,7 +2,7 @@
 /// Shell metrics and shared widgets.
 ///
 /// The design contract is an 8pt outer margin, 8pt island gap, 224pt sidebar,
-/// 44pt top bar and 26pt status bar. The main island keeps the 1032pt cap on
+/// 44pt top bar and 20pt status bar. The main island keeps the 1032pt cap on
 /// wide windows and contracts to the remaining width on the owner's 1248pt
 /// window, so no right-hand control or rail is lost at the window edge. Views
 /// never re-derive these values; they read the metrics installed from the
@@ -39,7 +39,7 @@ let ui_main_height : Ref[Double] = Ref(784.0)
 let ui_topbar_height : Double = 44.0
 
 ///|
-let ui_statusbar_height : Double = 26.0
+let ui_statusbar_height : Double = 20.0
 
 ///|
 let ui_body_padding : Ref[Double] = Ref(20.0)

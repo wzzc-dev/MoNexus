@@ -26,7 +26,18 @@ fn workroom_pending_width() -> Double {
 }
 
 ///|
+/// The composer holds two context rows, a three-line draft and the tool row.
+/// It must be tall enough for all three without letting the tool row slide
+/// under the shell's status bar.
+let workroom_composer_height : Double = 224.0
+
+///|
 fn workroom_thread_height() -> Double {
+  (ui_scroll_height.val - 95.0 - 1.0 - workroom_composer_height).max(0.0)
+}
+
+///|
+fn workroom_new_chat_form_height() -> Double {
   (ui_scroll_height.val - 95.0 - 1.0 - 172.0).max(0.0)
 }
 
@@ -1314,7 +1325,7 @@ fn workroom_new_chat_form(model : Model) -> @moui.View[Msg] {
       left=28.0,
     ),
     width=workroom_column_width(),
-    height=workroom_thread_height(),
+    height=workroom_new_chat_form_height(),
     request=@core.ScrollRequest::new(
       id=model.scroll_epoch + 102,
       offset=@core.Point::new(x=0.0, y=0.0),
@@ -1513,7 +1524,7 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       bottom=16.0,
       left=28.0,
     ),
-    height=172.0,
+    height=workroom_composer_height,
     background=ui_surface_alt(),
     border=Some(ui_border_style(ui_border_soft(), 1.0)),
     padding=0.0,
