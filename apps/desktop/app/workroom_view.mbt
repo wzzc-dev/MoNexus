@@ -1196,21 +1196,37 @@ fn workroom_thread(
       ).frame(width=workroom_inner_width()),
     )
   }
+  let viewport_height = workroom_thread_height(model)
+  let measured_height = chat_measured_content_height(model.chat_messages_chat)
+  let max_scroll = (measured_height - viewport_height).max(0.0)
+  let request_offset = if model.chat_follow_latest {
+    @core.Point::new(x=0.0, y=max_scroll)
+  } else {
+    @core.Point::new(x=0.0, y=model.chat_scroll_offset)
+  }
   @views.scroll_view(
-    @views.padding_edges(
-      @views.column(entries, spacing=18.0, align=@style.CrossAlign::Start).frame(
-        width=workroom_inner_width(),
-      ),
-      top=18.0,
-      right=28.0,
-      bottom=12.0,
-      left=28.0,
+    @core.View::from_node(
+      ChatThreadMeasure::{ chat_id: model.chat_messages_chat },
+      children=_ => [
+        @views.padding_edges(
+          @views.column(
+            entries,
+            spacing=18.0,
+            align=@style.CrossAlign::Start,
+          ).frame(width=workroom_inner_width()),
+          top=18.0,
+          right=28.0,
+          bottom=12.0,
+          left=28.0,
+        ),
+      ],
     ),
     width=workroom_column_width(),
-    height=workroom_thread_height(model),
+    height=viewport_height,
+    on_scroll=Some(fn(position) { ChatScrolled(position) }),
     request=@core.ScrollRequest::new(
-      id=model.scroll_epoch + 101,
-      offset=@core.Point::new(x=0.0, y=0.0),
+      id=model.chat_scroll_request_id,
+      offset=request_offset,
     ),
     shows_indicator=true,
   )

@@ -496,6 +496,81 @@ test "a late first history page merges before the optimistic send" {
 }
 
 ///|
+test "streaming output follows the bottom until the reader scrolls away" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let (opened, _) = update_full(model, ChatOpened(detail))
+  let user = p1_message(
+    "msg_user",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_USER,
+    "hello",
+  )
+  let (loaded, _) = update_full(
+    opened,
+    ChatMessagesLoaded("chat_a", [user], "msg_user", false),
+  )
+  assert_true(loaded.chat_follow_latest)
+  // Pretend the transcript measured 2000pt; the viewport is about 444pt.
+  chat_publish_measured_content("chat_a", 2000.0)
+  let (at_end, _) = update_full(
+    loaded,
+    ChatScrolled(@core.Point::new(x=0.0, y=1900.0)),
+  )
+  assert_true(at_end.chat_follow_latest)
+  let before_read = at_end.chat_scroll_request_id
+  let read = @contracts.ChatReadResult::new(
+    session_id="asn_chat_a",
+    runtime_session_id="",
+    cursor=1L,
+    text="live",
+    state=@contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let (streaming, _) = update_full(at_end, ChatReadLoaded("chat_a", read))
+  assert_true(streaming.chat_scroll_request_id > before_read)
+  let (scrolled_away, _) = update_full(
+    streaming,
+    ChatScrolled(@core.Point::new(x=0.0, y=0.0)),
+  )
+  assert_false(scrolled_away.chat_follow_latest)
+  let away_request_id = scrolled_away.chat_scroll_request_id
+  let (read_away, _) = update_full(
+    scrolled_away,
+    ChatReadLoaded("chat_a", read),
+  )
+  assert_eq(read_away.chat_scroll_request_id, away_request_id)
+  // Sending re-attaches the viewport even if the reader had scrolled away.
+  let session = match detail.active_agent_session {
+    Some(record) => record
+    None => fail("fixture has no AgentSession")
+  }
+  let sent_message = @contracts.ChatMessage::new(
+    id="msg_sent",
+    chat_id="chat_a",
+    role=@contracts.CHAT_MESSAGE_ROLE_USER,
+    body_ref="",
+    body="ship it",
+    digest="",
+    created_at="2026-01-02T00:10:00Z",
+  )
+  let (sent, _) = update_full(read_away, ChatSent(sent_message, session))
+  assert_true(sent.chat_follow_latest)
+  assert_true(sent.chat_scroll_request_id > away_request_id)
+  chat_publish_measured_content("", 0.0)
+}
+
+///|
 test "Chat streams thinking, auto-collapses it, and swaps to the final message" {
   let bot = p1_bot("bot_a", "Ada", ["claude-code"])
   let detail = p1_chat_detail(

@@ -743,6 +743,14 @@ pub struct Model {
   /// projected assistant message id. Keeps typewriter state across the swap.
   chat_reveal_key : String
   chat_reveal_count : Int32
+  /// True while the transcript keeps its viewport on the newest content. User
+  /// scrolling away clears it; sending or reaching the bottom re-arms it.
+  chat_follow_latest : Bool
+  chat_scroll_offset : Double
+  /// Monotonic `ScrollRequest` id for the transcript. It is bumped while
+  /// following so each new answer chunk can request the freshly measured
+  /// bottom offset.
+  chat_scroll_request_id : Int32
   chat_session_state : String
   chat_pending_decision : String
   chat_workspace_id : String
@@ -1211,6 +1219,9 @@ pub fn Model::new_with_preferences(
     chat_thinking_phase: "done",
     chat_reveal_key: "",
     chat_reveal_count: 0,
+    chat_follow_latest: false,
+    chat_scroll_offset: 0.0,
+    chat_scroll_request_id: 0,
     chat_session_state: "",
     chat_pending_decision: "",
     chat_workspace_id: "",
@@ -1550,6 +1561,7 @@ pub(all) enum Msg {
   ChatRevealTick
   ChatStartSession
   ChatThinkingToggle
+  ChatScrolled(@core.Point)
   ChatError(String, String)
   ChatNotice(String)
   ChatCreateSubmit
@@ -2868,6 +2880,15 @@ fn chat_message_precedes(
 }
 
 ///|
+fn chat_next_scroll_request_id(model : Model) -> Int32 {
+  if model.chat_follow_latest {
+    model.chat_scroll_request_id + 1
+  } else {
+    model.chat_scroll_request_id
+  }
+}
+
+///|
 fn merge_chat_messages(
   existing : Array[@contracts.ChatMessage],
   incoming : Array[@contracts.ChatMessage],
@@ -3907,6 +3928,8 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               chat_thinking_phase: "done",
               chat_reveal_key: "",
               chat_reveal_count: 0,
+              chat_follow_latest: false,
+              chat_scroll_offset: 0.0,
               chat_session_state: if session_id == "" {
                 chat.state
               } else {
@@ -4053,6 +4076,8 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_thinking_phase: "done",
           chat_reveal_key: "",
           chat_reveal_count: 0,
+          chat_follow_latest: false,
+          chat_scroll_offset: 0.0,
           chat_session_state: "",
           chat_pending_decision: "",
           chat_workspace_id: workspace_id,
@@ -4534,6 +4559,14 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_thinking_phase: "done",
             chat_reveal_key: "",
             chat_reveal_count: 0,
+            // Opening a Chat lands on its newest content. The measured
+            // transcript height arrives after the next layout, so the first
+            // follow request becomes effective on the next poll/reveal tick.
+            chat_follow_latest: true,
+            chat_scroll_offset: 0.0,
+            chat_scroll_request_id: (model.chat_scroll_request_id + 1).max(
+              model.scroll_epoch + 102,
+            ),
             chat_session_state: chat.agent_state,
             chat_pending_decision: "",
             chat_workspace_id: workspace_id,
@@ -4616,6 +4649,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             },
             chat_reveal_key: reveal_key,
             chat_reveal_count: reveal_count,
+            chat_scroll_request_id: chat_next_scroll_request_id(model),
             chat_thinking_phase: phase,
             chat_thinking_open: if phase_changed {
               phase == "thinking"
@@ -4716,6 +4750,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             } else {
               model.chat_reveal_count
             },
+            chat_scroll_request_id: chat_next_scroll_request_id(model),
             chat_thinking_phase: phase,
             // Thinking opens while it streams and collapses as soon as the
             // answer starts; a manual toggle still wins within one phase.
@@ -4777,6 +4812,8 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_live_answer: "",
           chat_reveal_key: chat_reveal_live_key(message.chat_id),
           chat_reveal_count: 0,
+          chat_follow_latest: true,
+          chat_scroll_request_id: model.chat_scroll_request_id + 1,
           chat_thinking_phase: "thinking",
           chat_thinking_open: true,
           chat_poll_in_flight: false,
@@ -5009,15 +5046,41 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           commands,
         )
       }
-    ChatRevealTick => (advance_chat_reveal(model), none)
+    ChatRevealTick => {
+      let next = advance_chat_reveal(model)
+      (
+        {
+          ..next,
+          chat_scroll_request_id: chat_next_scroll_request_id(next),
+        },
+        none,
+      )
+    }
     ChatThinkingToggle =>
       (
         {
           ..model,
           chat_thinking_open: !model.chat_thinking_open,
+          chat_scroll_request_id: chat_next_scroll_request_id(model),
         },
         none,
       )
+    ChatScrolled(position) => {
+      let measured = chat_measured_content_height(model.chat_messages_chat)
+      let viewport = workroom_thread_height(model)
+      let max_scroll = (measured - viewport).max(0.0)
+      (
+        {
+          ..model,
+          chat_scroll_offset: position.y,
+          // Within one row of the end still counts as following: a pixel
+          // round-off must not detach the viewport while a reply streams.
+          chat_follow_latest: max_scroll <= 0.0 ||
+            position.y >= max_scroll - 24.0,
+        },
+        none,
+      )
+    }
     ChatStartSession =>
       if model.selected_chat == "" {
         (
