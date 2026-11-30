@@ -1381,7 +1381,11 @@ fn workroom_send_button() -> @moui.View[Msg] {
 ///|
 fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
   let bot_items = workroom_bot_items(model)
-  let workspace_name = workspace_context_name(model, model.agent.workspace_id)
+  // Three context pickers share the row evenly so long Bot/Agent names keep
+  // readable labels instead of competing with a trailing workspace caption.
+  let meta_gap = 8.0
+  let meta_field_width = ((workroom_inner_width() - 2.0 * meta_gap) / 3.0)
+    .max(96.0)
   let meta : Array[@moui.View[Msg]] = [
     ui_select_field(
       tr(model.lang, "Reply", "回复"),
@@ -1390,7 +1394,7 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       model.composer_bot_picker_open,
       fn(open) { ComposerBotPicker(open) },
       tr(model.lang, "Select a Bot", "选择 Bot"),
-      170.0,
+      meta_field_width,
     ),
     ui_select_field(
       tr(model.lang, "Agent", "智能体"),
@@ -1403,7 +1407,7 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       } else {
         tr(model.lang, "Loading Agents...", "正在加载智能体...")
       },
-      150.0,
+      meta_field_width,
     ),
     ui_select_field(
       tr(model.lang, "Project", "项目"),
@@ -1412,23 +1416,10 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       model.agent.workspace_picker_open,
       fn(open) { AgentWorkspacePicker(open) },
       tr(model.lang, "Select a workspace", "选择工作区"),
-      180.0,
+      meta_field_width,
     ),
+    @views.spacer(weight=1.0),
   ]
-  if workspace_name != "" {
-    meta.push(ui_meta(workspace_name))
-  } else {
-    meta.push(
-      ui_meta(
-        tr(
-          model.lang,
-          "No workspace selected; host default",
-          "未选择工作区；使用主机默认目录",
-        ),
-      ),
-    )
-  }
-  meta.push(@views.spacer(weight=1.0))
   let tools : Array[@moui.View[Msg]] = [
     workroom_tool("paperclip", SelectManageTab(ManageProjects)),
     workroom_tool("terminal", ProjectTerminalFocus),
