@@ -327,6 +327,39 @@ agent runtime installed, a working model route, and the host is started with
 Node prefix. They install DSH (whose `acp` profile speaks ACP over stdio) and
 the Claude ACP adapter, so either kind of Agent can run remotely.
 
+### Automated setup
+
+`scripts/remote_agent_setup.sh` performs the steps below over SSH and prints
+the values for step 6. It assumes key-based SSH auth to the same account and
+identity MoNexus uses, and it never reads the local credential store or prints
+the key:
+
+```bash
+# Install/upgrade the pinned versions and point the acp profile at a custom
+# OpenAI-compatible provider.
+scripts/remote_agent_setup.sh --install --configure \
+  --provider acme-gateway \
+  --base-url https://gateway.example.com/v1 \
+  --model acme-chat \
+  --api-key-env ACME_API_KEY \
+  --reasoning-effort max \
+  me@10.0.0.10
+
+# Store the route key from stdin. The default run above already verified both
+# ACP handshakes; --no-probe skips that check.
+printf '%s\n' "$ACME_API_KEY" | \
+  scripts/remote_agent_setup.sh --store-key --api-key-env ACME_API_KEY \
+  me@10.0.0.10
+```
+
+The script writes `~/.dsh/profiles/acp/cordis.patch.yml` with a timestamped
+backup (a non-empty patch is replaced only with `--force`) and the `refs` entry
+in `~/.dsh/.credentials.yaml` with mode 600. It does not create the MoNexus
+machine, workspace, Agent or Chat, and it does not restart the host. Use
+`--deepseek-compat` when the gateway needs the DeepSeek-style request switches.
+Run `scripts/remote_agent_setup.sh --help` for every option and for the
+`--port`, `--identity` and `--node-prefix` variants.
+
 ### 1. Check the remote runtime
 
 Node.js 20 or newer and npm must be available to the remote account. A plain
@@ -416,6 +449,55 @@ Do not copy `~/.ssh`, `~/.dsh/.credentials.yaml` or other secrets into the
 MoNexus state directory. The host only stores the machine's SSH identity
 reference and never logs credentials.
 
+#### Custom OpenAI-compatible provider
+
+The shipped `deepseek-official` route is not the only option: the `acp` profile
+already mounts `@deepseek-ai/dsh-llm-pi-ai`, so `cordis.patch.yml` can declare
+any OpenAI-compatible endpoint. This patch registers an `acme-gateway` route,
+selects it for both the default model and the ACP app, and keeps the key out of
+the file by naming a credential reference:
+
+```yaml
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: acme-gateway
+    model: acme-chat
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      acme-gateway:
+        apiKeyEnv: ACME_API_KEY
+        api: openai-completions
+        baseURL: https://gateway.example.com/v1
+        models:
+          - id: acme-chat
+            name: acme-chat
+- id: acp
+  name: '@deepseek-ai/dsh-acp'
+  config:
+    provider: acme-gateway
+    model: acme-chat
+```
+
+Store `ACME_API_KEY` through DSH's Models page or as a `refs` entry in
+`~/.dsh/.credentials.yaml` (mode 600), exactly like the shipped route:
+
+```yaml
+version: 1
+refs:
+  ACME_API_KEY: <key>
+```
+
+`apiKeyEnv` is a credential reference resolved per request; omitting it keeps
+the route keyless. A model can declare `reasoningEfforts` and the two profile
+entries can set `reasoningEffort`; `compat` switches such as
+`supportsDeveloperRole` and `maxTokensField` reshape requests for gateways that
+need them. Changes take effect on the next request, so no DSH restart is
+required. The setup script writes this patch with `--configure` and stores the
+key with `--store-key`; see [Automated setup](#automated-setup).
+
 ### 6. Create a remote Agent with absolute command/args
 
 Register the machine with example values:
@@ -428,7 +510,8 @@ monexus host machine probe --id mch_... --timeout-seconds 10
 ```
 
 In **Manage → Bots** → **Agents**, create an Agent with launch kind **ACP**
-whose software is `dsh` (or Claude), and enter the absolute paths from step 3:
+whose software is `dsh` (or Claude), and enter the absolute paths from step 3
+(or the `command`/`args` values the setup script printed):
 
 | Field | DSH | Claude |
 | --- | --- | --- |
@@ -624,6 +707,7 @@ apps/desktop/linux_skia/      Linux native entry + Vulkan linker shim
 apps/desktop/macos_skia/      macOS native entry (AppKit backend)
 scripts/monexus.sh, start.sh  single-command launcher
 scripts/package.sh            release build, install layout, tar.gz + SHA-256
+scripts/remote_agent_setup.sh remote DSH/ACP install, provider patch, credential
 scripts/acceptance.sh         fresh-HOME PASS/FAIL acceptance
 tests/agent/                  mock ACP/stdout test doubles (test-only, JS)
 docs/m1.md … docs/m7.md       milestone notes, verification and limitations
@@ -685,8 +769,9 @@ spikes/m0/                    frozen M0 spike
   [ADR-0011](docs/adr/0011-agent-over-ssh.md)). The remote account needs Node,
   DSH or the Claude ACP adapter, a working model route, and an Agent bound to
   absolute command/args because `ssh -T` uses a reduced PATH. There is no
-  auto-install, reconnect or transcript resume; losing the transport settles
-  `lost`/`interrupted`, never a silent success. See
+  host-driven install, reconnect or transcript resume; the operator-run
+  `scripts/remote_agent_setup.sh` sets up the runtime explicitly. Losing the
+  transport settles `lost`/`interrupted`, never a silent success. See
   [Install DSH and ACP on a remote machine](#install-dsh-and-acp-on-a-remote-machine).
 - Durable command Runs need `tmux` on the target. Without it the host uses a
   synchronous fallback and such a Run is `unverifiable` after a host restart.

@@ -204,7 +204,9 @@ Real ACP adapter:
   `~/.dsh/.credentials.yaml`). When `dsh` is not on the host PATH, use an
   absolute node command and the DSH `lib/bin.js` path in the Agent binding.
   For a remote SSH workspace, see the root
-  [README](../README.md#install-dsh-and-acp-on-a-remote-machine).
+  [README](../README.md#install-dsh-and-acp-on-a-remote-machine); the
+  `scripts/remote_agent_setup.sh` helper installs and configures the runtime
+  over SSH, including a custom OpenAI-compatible route and its credential.
 - Agent sessions run on a local machine, or on a V0.2 paired runtime machine
   selected with `machine_id` (see §10). For a runtime machine the primary-side
   absolute cwd is mapped into the node's `--runtime-workspace-root`; an
