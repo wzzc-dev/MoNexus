@@ -382,6 +382,120 @@ test "opening a Chat loads messages and appends chat.read cursor without duplica
 }
 
 ///|
+test "reopening the active Chat keeps its transcript and scroll position" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let (opened, _) = update_full(model, ChatOpened(detail))
+  let history = p1_message(
+    "msg_history",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    "the previous reply",
+  )
+  let loaded = update(
+    opened,
+    ChatMessagesLoaded("chat_a", [history], "msg_history", false),
+  )
+  let session = match detail.active_agent_session {
+    Some(record) => record
+    None => fail("fixture has no AgentSession")
+  }
+  let sent_message = @contracts.ChatMessage::new(
+    id="msg_sent",
+    chat_id="chat_a",
+    role=@contracts.CHAT_MESSAGE_ROLE_USER,
+    body_ref="",
+    body="ship it",
+    digest="",
+    created_at="2026-01-02T00:10:00Z",
+  )
+  let (sent, _) = update_full(loaded, ChatSent(sent_message, session))
+  let epoch = sent.scroll_epoch
+  let cursor = sent.chat_messages_after
+  // A `chat.message_appended` event refreshes the projection with chat.get;
+  // that must not navigate or restart the transcript.
+  let (refreshed, refresh_commands) = update_full(sent, ChatOpened(detail))
+  assert_eq(refreshed.scroll_epoch, epoch)
+  assert_eq(refreshed.chat_messages.length(), 2)
+  assert_eq(refreshed.chat_messages[1].id, "msg_sent")
+  assert_eq(refreshed.chat_messages_after, cursor)
+  assert_true(refreshed.chat_messages_loaded)
+  assert_eq(refresh_commands.length(), 0)
+}
+
+///|
+test "a late first history page merges before the optimistic send" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let (opened, _) = update_full(model, ChatOpened(detail))
+  let session = match detail.active_agent_session {
+    Some(record) => record
+    None => fail("fixture has no AgentSession")
+  }
+  let sent_message = @contracts.ChatMessage::new(
+    id="msg_sent",
+    chat_id="chat_a",
+    role=@contracts.CHAT_MESSAGE_ROLE_USER,
+    body_ref="",
+    body="ship it",
+    digest="",
+    created_at="2026-01-02T00:10:00Z",
+  )
+  let (sent, _) = update_full(opened, ChatSent(sent_message, session))
+  let old_user = @contracts.ChatMessage::new(
+    id="msg_old_user",
+    chat_id="chat_a",
+    role=@contracts.CHAT_MESSAGE_ROLE_USER,
+    body_ref="",
+    body="hello",
+    digest="",
+    created_at="2026-01-02T00:00:00Z",
+  )
+  let old_reply = @contracts.ChatMessage::new(
+    id="msg_old_reply",
+    chat_id="chat_a",
+    role=@contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    body_ref="",
+    body="hi",
+    digest="",
+    created_at="2026-01-02T00:01:00Z",
+  )
+  let (merged, _) = update_full(
+    sent,
+    ChatMessagesLoaded("chat_a", [old_user, old_reply], "", false),
+  )
+  assert_eq(merged.chat_messages.length(), 3)
+  assert_eq(merged.chat_messages[0].id, "msg_old_user")
+  assert_eq(merged.chat_messages[1].id, "msg_old_reply")
+  assert_eq(merged.chat_messages[2].id, "msg_sent")
+  // The page cursor stays on the page the host returned so pagination can
+  // still fill in the gap created by the send-before-load race.
+  assert_eq(merged.chat_messages_after, "msg_old_reply")
+}
+
+///|
 test "Chat streams thinking, auto-collapses it, and swaps to the final message" {
   let bot = p1_bot("bot_a", "Ada", ["claude-code"])
   let detail = p1_chat_detail(

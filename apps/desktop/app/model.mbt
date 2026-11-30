@@ -2851,6 +2851,23 @@ fn bot_chats_filtered(
 }
 
 ///|
+fn chat_message_precedes(
+  left : @contracts.ChatMessage,
+  right : @contracts.ChatMessage,
+) -> Bool {
+  // Chat history pages can arrive out of order (for example the first page
+  // resolves after an optimistic send). Timestamp order is authoritative;
+  // equal or missing timestamps keep the arrival order stable.
+  if left.created_at == "" {
+    false
+  } else if right.created_at == "" {
+    true
+  } else {
+    left.created_at < right.created_at
+  }
+}
+
+///|
 fn merge_chat_messages(
   existing : Array[@contracts.ChatMessage],
   incoming : Array[@contracts.ChatMessage],
@@ -2868,7 +2885,17 @@ fn merge_chat_messages(
       out.push(message)
     }
   }
-  out
+  // Stable insertion sort: a late page of older messages slides in front of
+  // the messages that are already on screen instead of after them.
+  let sorted : Array[@contracts.ChatMessage] = []
+  for message in out {
+    let mut index = sorted.length()
+    while index > 0 && chat_message_precedes(message, sorted[index - 1]) {
+      index = index - 1
+    }
+    sorted.insert(index, message)
+  }
+  sorted
 }
 
 ///|
@@ -4424,6 +4451,49 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           Some(session) => session.worktree_id
           None => ""
         }
+        // A chat.get for the Chat that is already open is a metadata refresh,
+        // not a navigation. Replaying the initial load here would clear the
+        // optimistic send, restart pagination from the oldest page, and bump
+        // `scroll_epoch`, which snaps the transcript back to the top after
+        // every `chat.message_appended` event.
+        let already_open = model.selected_chat == chat.id &&
+          model.chat_messages_chat == chat.id &&
+          (model.chat_messages_loaded || !model.chat_messages.is_empty())
+        if already_open {
+          return (
+            {
+              ..model,
+              page: Workroom,
+              chats,
+              chat_details: details,
+              chats_loaded: true,
+              selected_chat: chat.id,
+              selected_bot: if chat.bot_id == "" {
+                model.selected_bot
+              } else {
+                chat.bot_id
+              },
+              composing_new_chat: false,
+              route_target: RouteChat(chat.id),
+              route_note: "",
+              // A metadata refresh must not cancel an in-flight session start
+              // just because chat.get raced ahead of the new session.
+              chat_session_state: if chat.agent_state == "" &&
+                model.chat_session_state ==
+                @contracts.AGENT_SESSION_STATE_STARTING {
+                model.chat_session_state
+              } else {
+                chat.agent_state
+              },
+              chat_workspace_id: workspace_id,
+              chat_worktree_id: worktree_id,
+              chat_git_review_workspace: workspace_id,
+              chat_git_review_worktree: worktree_id,
+              chat_get_chat: "",
+            },
+            none,
+          )
+        }
         let commands : Array[MachineCommand] = [ChatMessages(chat.id, "", 50)]
         if session_id != "" {
           commands.push(ChatRead(chat.id, 0L))
@@ -4510,6 +4580,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         (model, none)
       } else {
         let merged = merge_chat_messages(model.chat_messages, records)
+        let page_last = last_chat_message_id(records)
         let turn_open = chat_turn_open(merged)
         let phase = next_chat_thinking_phase(
           merged,
@@ -4527,10 +4598,13 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             ..model,
             chat_messages: merged,
             chat_messages_chat: chat_id,
-            chat_messages_after: if after != "" {
-              after
+            // Keep the page cursor, not the last merged message: a late
+            // history page must not make the cursor jump over the pages
+            // between it and an optimistically appended send.
+            chat_messages_after: if page_last != "" {
+              page_last
             } else {
-              last_chat_message_id(merged)
+              after
             },
             chat_messages_loaded: true,
             // The projected assistant message owns the answer now; dropping
@@ -4554,7 +4628,13 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_error: "",
           },
           if has_more {
-            [ChatMessages(chat_id, last_chat_message_id(merged), 50)]
+            [
+              ChatMessages(
+                chat_id,
+                if page_last != "" { page_last } else { after },
+                50,
+              ),
+            ]
           } else {
             none
           },
@@ -4929,8 +5009,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           commands,
         )
       }
-    ChatRevealTick =>
-      (advance_chat_reveal(model), none)
+    ChatRevealTick => (advance_chat_reveal(model), none)
     ChatThinkingToggle =>
       (
         {
