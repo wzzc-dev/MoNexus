@@ -520,6 +520,100 @@ test "the composer Agent choice starts the session with the chosen Agent" {
 }
 
 ///|
+test "a failed AgentSession start returns the prompt and keeps the Agent choice" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let agent = p1_agent(
+    "agent_1",
+    "bot_a",
+    "Ada · coding",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ENDED,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let opened = update(model, ChatOpened(detail))
+  let model = update(opened, BotAgentsLoaded("bot_a", [agent]))
+  let chosen = update(model, ComposerAgent("agent_1"))
+  let drafted = update(chosen, AgentInputDraft("ship it"))
+  let (starting, _) = update_full(drafted, ComposerSend)
+  assert_eq(starting.chat_pending_prompt, "ship it")
+  let (failed, _) = update_full(
+    starting,
+    ChatError(
+      "chat_a",
+      "chat.agent_session.start: Internal: runtime start failed: Unsupported: agent sessions currently run only on local workspaces",
+    ),
+  )
+  assert_eq(failed.chat_pending_prompt, "")
+  assert_eq(failed.agent.input, "ship it")
+  assert_eq(failed.chat_agent_choice, "agent_1")
+  assert_eq(failed.chat_session_state, "")
+  assert_true(failed.chat_error.contains("remote machine"))
+}
+
+///|
+test "a New Chat keeps the form Agent choice after it opens" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let agent = p1_agent(
+    "agent_1",
+    "bot_a",
+    "Ada · coding",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let workspace = p1_workspace("ws_1", "demo")
+  let model = update(Model::new(), NewChat)
+  let model = update(model, BotsLoaded([bot]))
+  let model = update(model, ProjectWorkspaces([workspace]))
+  let model = update(model, BotAgentsLoaded("bot_a", [agent]))
+  let (submitted, _) = update_full(model, ChatCreateSubmit)
+  assert_eq(submitted.chat_agent_choice, "agent_1")
+  let detail = p1_chat_before_agent_session("chat_new", "bot_a", "Chat with Ada")
+  let (opened, _) = update_full(submitted, ChatOpened(detail))
+  assert_eq(opened.chat_agent_choice, "agent_1")
+  match opened.chat_details[0].agent {
+    Some(_) => fail("fixture must not bind an Agent before the session")
+    None => ()
+  }
+}
+
+///|
+test "a New Chat send queues the typed prompt for the first session" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let agent = p1_agent(
+    "agent_1",
+    "bot_a",
+    "Ada · coding",
+    "claude-code",
+    @contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let workspace = p1_workspace("ws_1", "demo")
+  let model = update(Model::new(), NewChat)
+  let model = update(model, BotsLoaded([bot]))
+  let model = update(model, ProjectWorkspaces([workspace]))
+  let model = update(model, BotAgentsLoaded("bot_a", [agent]))
+  let drafted = update(model, AgentInputDraft("ship it"))
+  let (sent, commands) = update_full(drafted, ComposerSend)
+  assert_eq(sent.chat_pending_prompt, "ship it")
+  assert_eq(sent.agent.input, "")
+  assert_eq(commands.length(), 1)
+  match commands[0] {
+    ChatCreate(_, _, _, _, _, _, _, _, _) => ()
+    _ => fail("expected chat.create from the New Chat send")
+  }
+}
+
+///|
 test "New Chat creates from names, starts the AgentSession, and enters the real Chat" {
   let bot = p1_bot("bot_a", "Ada", ["claude-code"])
   let agent = p1_agent(

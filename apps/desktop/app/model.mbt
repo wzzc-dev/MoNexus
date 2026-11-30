@@ -4279,7 +4279,16 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_get_chat: "",
             chat_error: "",
             chat_pending_prompt: "",
-            chat_agent_choice: "",
+            // The New Chat form already chose this Agent. Keep it when the
+            // created Chat opens so the composer never falls back to the
+            // placeholder before the first session start resolves. A refresh
+            // of the same Chat keeps the owner's explicit choice as well.
+            chat_agent_choice: if model.composing_new_chat ||
+              model.selected_chat == chat.id {
+              model.chat_agent_choice
+            } else {
+              ""
+            },
             composer_agent_picker_open: false,
             route_target: RouteChat(chat.id),
             route_note: "",
@@ -4689,16 +4698,50 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           )
         }
       }
-    ChatError(chat_id, message) =>
+    ChatError(chat_id, message) => {
+      let selected = chat_id == model.selected_chat || chat_id == ""
+      let failed_start = selected &&
+        model.chat_session_state == @contracts.AGENT_SESSION_STATE_STARTING
+      let queued = model.chat_pending_prompt
+      // A prompt queued for a Chat that never started must return to the
+      // composer instead of disappearing with the failed start.
+      let restores_prompt = selected &&
+        queued != "" &&
+        (failed_start ||
+          message.has_prefix("chat.create") ||
+          message.has_prefix("chat.worktree.create"))
+      // SSH workspaces cannot host an Agent session in this build. Say so in
+      // the owner's language instead of only echoing the host's internal
+      // local-only error.
+      let remote_workspace = message.contains("only on local work")
+      let error_text = if remote_workspace {
+        tr(
+          model.lang,
+          "This Chat is bound to a remote machine, where Agent sessions are not enabled yet. Choose a local workspace, or start the host with MONEXUS_AGENT_SSH=1.",
+          "此对话绑定在远程机器上，远程智能体会话尚未启用。请改用本地工作区，或以 MONEXUS_AGENT_SSH=1 启动主机。",
+        ) + " (" + message + ")"
+      } else {
+        message
+      }
       (
         {
           ..model,
-          chat_error: message,
-          chat_pending_prompt: if chat_id == model.selected_chat ||
-            chat_id == "" {
-            ""
+          chat_error: error_text,
+          chat_pending_prompt: if selected { "" } else { queued },
+          agent: if restores_prompt {
+            {
+              ..model.agent,
+              input: if model.agent.input.trim() == "" {
+                queued
+              } else {
+                model.agent.input
+              },
+              state_text: if failed_start { "" } else { model.agent.state_text },
+            }
+          } else if failed_start {
+            { ..model.agent, state_text: "" }
           } else {
-            model.chat_pending_prompt
+            model.agent
           },
           // A failed start leaves the local state at "starting"; fall back to
           // inactive so the next send retries instead of waiting forever.
@@ -4750,6 +4793,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         },
         none,
       )
+    }
     ChatNotice(text) => ({ ..model, chat_notice: text, }, none)
     ChatGitStatusLoaded(workspace_id, worktree_id, text) =>
       if workspace_id != model.chat_git_review_workspace ||
@@ -5169,6 +5213,11 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               ),
             },
             chat_error: "",
+            // Hand the form's Agent choice to the composer before the Chat
+            // opens; the Chat projection itself has no Agent until a session
+            // exists, so without this the selector falls back to the
+            // placeholder as soon as the new Chat appears.
+            chat_agent_choice: draft.agent_id,
           },
           [
             ChatCreate(
@@ -7367,7 +7416,34 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
     ComposerSend => {
       let prompt = model.agent.input.trim().to_owned()
       if model.composing_new_chat {
-        update_full(model, ChatCreateSubmit)
+        let (submitting, commands) = update_full(model, ChatCreateSubmit)
+        let mut starts_chat = false
+        for command in commands {
+          match command {
+            ChatCreate(_, _, _, _, _, _, _, _, _) => starts_chat = true
+            _ => ()
+          }
+        }
+        if starts_chat && prompt != "" {
+          // The typed prompt belongs to the Chat being created. Queue it so
+          // the first AgentSession start sends it, instead of silently
+          // dropping it with the New Chat draft.
+          (
+            {
+              ..submitting,
+              agent: { ..submitting.agent, input: "" },
+              chat_pending_prompt: prompt,
+              chat_notice: tr(
+                model.lang,
+                "Sending to the Chat...",
+                "正在发送到对话...",
+              ),
+            },
+            commands,
+          )
+        } else {
+          (submitting, commands)
+        }
       } else if model.selected_chat != "" &&
         chat_by_id(model.chats, model.selected_chat) is Some(_) {
         if prompt == "" {
