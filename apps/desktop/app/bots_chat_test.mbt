@@ -1221,3 +1221,55 @@ test "ChatStartSession carries the selected worktree id" {
     _ => fail("expected chat.agent_session.start at the workspace root")
   }
 }
+
+///|
+fn has_bot_agent_list(commands : Array[MachineCommand]) -> Bool {
+  for command in commands {
+    match command {
+      BotAgentList(_) => return true
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
+test "a legacy AgentSession fallback never asks the host for Bot Agents" {
+  let model = update(
+    Model::new(),
+    AgentStarted(
+      test_agent_session(
+        "asn_legacy",
+        "default",
+        "ws_legacy",
+        "2026-01-01T00:00:00Z",
+      ),
+    ),
+  )
+  let (new_chat, new_chat_commands) = update_full(model, NewChat)
+  assert_eq(new_chat.chat_draft.bot_id, "")
+  assert_false(has_bot_agent_list(new_chat_commands))
+  let (opened, opened_commands) = update_full(model, OpenBotDetail(""))
+  assert_eq(opened.selected_bot, "default")
+  assert_false(has_bot_agent_list(opened_commands))
+  let (_, selected_commands) = update_full(model, SelectComposerBot("default"))
+  assert_false(has_bot_agent_list(selected_commands))
+}
+
+///|
+test "the composer asks for a Bot when no Bot projection exists" {
+  let model = update(Model::new(), BotsLoaded([]))
+  let harness = test_harness_for_model(model)
+  assert_true(harness.has_text("Create a Bot first"))
+  assert_false(harness.has_text("Loading Agents..."))
+}
+
+///|
+test "a loaded Bot still loads its Agents on New Chat" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let (_, commands) = update_full(
+    update(Model::new(), NewChat),
+    BotsLoaded([bot]),
+  )
+  assert_true(has_bot_agent_list(commands))
+}

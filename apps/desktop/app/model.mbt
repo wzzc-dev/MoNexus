@@ -2864,6 +2864,23 @@ fn bot_agents_loaded_for(model : Model, bot_id : String) -> Bool {
 }
 
 ///|
+/// Only a real Bot projection has Agents. The legacy AgentSession fallback
+/// carries its `agent_id` (for example `default`) as the Bot identity id, so
+/// asking the host for that id's Agents always fails with a NotFound error.
+fn bot_projection_exists(model : Model, bot_id : String) -> Bool {
+  bot_id != "" && bot_by_id(model.bots, bot_id) is Some(_)
+}
+
+///|
+fn bot_agent_list_commands(model : Model, bot_id : String) -> Array[MachineCommand] {
+  if bot_projection_exists(model, bot_id) {
+    [BotAgentList(bot_id)]
+  } else {
+    []
+  }
+}
+
+///|
 /// M1 preselects only when exactly one Agent is runnable. With multiple
 /// Agents the owner chooses explicitly instead of the window guessing.
 fn sole_selectable_agent_id(records : Array[@contracts.AgentRecord]) -> String {
@@ -3448,7 +3465,20 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             { ..model, selected_bot: bot_id, hover_row: "", },
             SelectChat(chat.id),
           )
-        None =>
+        None => {
+          let commands = [
+            AgentList,
+            BotList,
+            ChatList("", ""),
+            ProjectList,
+            ProjectCatalog,
+            ProjectMembershipList,
+            RefreshMachines,
+            TaskRefresh(model.task.event_seq),
+          ]
+          if bot_projection_exists(model, bot_id) {
+            commands.push(BotAgentList(bot_id))
+          }
           (
             {
               ..model,
@@ -3460,63 +3490,47 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               hover_row: "",
               scroll_epoch: model.scroll_epoch + 1,
             },
-            [
-              AgentList,
-              BotList,
-              ChatList("", ""),
-              BotAgentList(bot_id),
-              ProjectList,
-              ProjectCatalog,
-              ProjectMembershipList,
-              RefreshMachines,
-              TaskRefresh(model.task.event_seq),
-            ],
+            commands,
           )
+        }
       }
     }
-    OpenBotDetail(bot_id) =>
+    OpenBotDetail(bot_id) => {
+      let target_bot = if bot_id == "" {
+        active_bot_identity(model).id
+      } else {
+        bot_id
+      }
+      let commands = [
+        AgentList,
+        BotList,
+        ChatList("", ""),
+        ProjectList,
+        ProjectCatalog,
+        ProjectMembershipList,
+        RefreshMachines,
+        TaskRefresh(model.task.event_seq),
+      ]
+      if bot_projection_exists(model, target_bot) {
+        commands.push(BotAgentList(target_bot))
+      }
       (
         {
           ..model,
           page: BotDetail,
           bot_tab: BotHome,
-          selected_bot: if bot_id == "" {
-            active_bot_identity(model).id
-          } else {
-            bot_id
-          },
+          selected_bot: target_bot,
           bot_work_open: "",
           bot_agent_manage: false,
           bot_comment_note: "",
           composing_new_chat: false,
-          route_target: RouteBot(
-            if bot_id == "" {
-              active_bot_identity(model).id
-            } else {
-              bot_id
-            },
-          ),
+          route_target: RouteBot(target_bot),
           hover_row: "",
           scroll_epoch: model.scroll_epoch + 1,
         },
-        [
-          AgentList,
-          BotList,
-          ChatList("", ""),
-          BotAgentList(
-            if bot_id == "" {
-              active_bot_identity(model).id
-            } else {
-              bot_id
-            },
-          ),
-          ProjectList,
-          ProjectCatalog,
-          ProjectMembershipList,
-          RefreshMachines,
-          TaskRefresh(model.task.event_seq),
-        ],
+        commands,
       )
+    }
     SelectComposerBot(bot_id) =>
       (
         {
@@ -3531,7 +3545,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             ""
           },
         },
-        if bot_id == "" { none } else { [BotAgentList(bot_id)] },
+        bot_agent_list_commands(model, bot_id),
       )
     ComposerBotPicker(open) =>
       ({ ..model, composer_bot_picker_open: open, }, none)
@@ -3681,10 +3695,14 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       } else {
         bots_in_project(model, project_id)
       }
-      let preferred = if model.selected_bot != "" {
+      let preferred = if model.selected_bot != "" &&
+        bot_by_id(model.bots, model.selected_bot) is Some(_) {
         model.selected_bot
       } else {
-        active_bot_identity(model).id
+        match model.bots {
+          [record, ..] => record.id
+          [] => ""
+        }
       }
       let bot_id = if project_id == "" {
         preferred
@@ -3795,7 +3813,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           if !model.project.workspaces_loaded {
             commands.push(ProjectList)
           }
-          if bot_id != "" {
+          if bot_projection_exists(model, bot_id) {
             commands.push(BotAgentList(bot_id))
           }
           if workspace_id != "" {
@@ -3825,33 +3843,29 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         },
         none,
       )
-    SelectBotTab(tab) =>
+    SelectBotTab(tab) => {
+      let target_bot = if model.selected_bot == "" {
+        active_bot_identity(model).id
+      } else {
+        model.selected_bot
+      }
       (
         {
           ..model,
           page: BotDetail,
           bot_tab: tab,
-          selected_bot: if model.selected_bot == "" {
-            active_bot_identity(model).id
-          } else {
-            model.selected_bot
-          },
+          selected_bot: target_bot,
           bot_agent_manage: false,
-          route_target: RouteBot(
-            if model.selected_bot == "" {
-              active_bot_identity(model).id
-            } else {
-              model.selected_bot
-            },
-          ),
+          route_target: RouteBot(target_bot),
           scroll_epoch: model.scroll_epoch + 1,
         },
         match tab {
-          BotAgents => [BotAgentList(model.selected_bot)]
+          BotAgents => bot_agent_list_commands(model, target_bot)
           BotChats => [ChatList("", "")]
           _ => none
         },
       )
+    }
     ToggleBotWorkItem(task_id) =>
       (
         {
@@ -3963,11 +3977,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           route_target,
           route_note,
         },
-        if selected_bot == "" {
-          none
-        } else {
-          [BotAgentList(selected_bot)]
-        },
+        bot_agent_list_commands({ ..model, bots }, selected_bot),
       )
     }
     BotDraftName(value) =>
@@ -4170,7 +4180,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           commands.push(ChatGitStatus(workspace_id, worktree_id))
           commands.push(ChatGitDiff(workspace_id, "", worktree_id))
         }
-        if chat.bot_id != "" {
+        if bot_projection_exists(model, chat.bot_id) {
           // The composer's Agent control lists this Bot's Agents; load them
           // with the Chat instead of relying on whichever Bot was selected
           // last in the sidebar.
@@ -4816,11 +4826,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             bot_agents: [],
             bot_agents_loaded: false,
           },
-          if bot_id == "" {
-            none
-          } else {
-            [BotAgentList(bot_id)]
-          },
+          bot_agent_list_commands(model, bot_id),
         )
       }
     }
@@ -4875,11 +4881,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       }
       (
         { ..model, chat_draft: draft, selected_bot: draft.bot_id, },
-        if draft.bot_id == "" {
-          none
-        } else {
-          [BotAgentList(draft.bot_id)]
-        },
+        bot_agent_list_commands(model, draft.bot_id),
       )
     }
     ChatDraftWorkspace(workspace_id) =>
@@ -5019,7 +5021,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               ),
             },
           },
-          [BotAgentList(draft.bot_id)],
+          bot_agent_list_commands(model, draft.bot_id),
         )
       } else if draft.workspace_id == "" {
         (
@@ -5322,7 +5324,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             "Agent 记录已更新",
           ),
         },
-        [BotAgentList(model.selected_bot)],
+        bot_agent_list_commands(model, model.selected_bot),
       )
     }
     SuspendBotAgent(agent_id) =>
@@ -5559,14 +5561,18 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             ProjectMembershipList,
             ChatGet(id),
           ]
-        RouteBot(_) =>
-          [
+        RouteBot(_) => {
+          let commands = [
             BotList,
             ChatList("", ""),
             ProjectCatalog,
             ProjectMembershipList,
-            BotAgentList(selected_bot),
           ]
+          if bot_projection_exists(model, selected_bot) {
+            commands.push(BotAgentList(selected_bot))
+          }
+          commands
+        }
         RouteProjects(_) =>
           [ProjectCatalog, ProjectMembershipList, BotList, ChatList("", "")]
         RouteWorkroom =>

@@ -1425,10 +1425,17 @@ fn workroom_composer(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       composer_agent_id(model),
       model.composer_agent_picker_open,
       fn(open) { ComposerAgentPicker(open) },
-      if model.bot_agents_loaded {
+      if !model.bots_loaded {
+        tr(model.lang, "Loading Bots...", "正在加载 Bot...")
+      } else if model.bots.is_empty() {
+        tr(model.lang, "Create a Bot first", "请先创建 Bot")
+      } else if bot_projection_exists(model, bot.id) &&
+        bot_agents_loaded_for(model, bot.id) {
         tr(model.lang, "Select an Agent", "选择智能体")
-      } else {
+      } else if bot_projection_exists(model, bot.id) {
         tr(model.lang, "Loading Agents...", "正在加载智能体...")
+      } else {
+        tr(model.lang, "Select a Bot first", "请先选择 Bot")
       },
       meta_field_width,
     ),

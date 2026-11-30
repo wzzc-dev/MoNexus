@@ -714,16 +714,16 @@ test "selecting context pages asks the worker for projections" {
     _ => fail("expected RefreshMachines")
   }
   let (_, agent_commands) = update_full(Model::new(), OpenBotDetail(""))
-  assert_eq(agent_commands.length(), 9)
+  assert_eq(agent_commands.length(), 8)
   match agent_commands[0] {
     AgentList => ()
     _ => fail("expected AgentList for the Bot page")
   }
-  match agent_commands[6] {
+  match agent_commands[5] {
     ProjectMembershipList => ()
     _ => fail("expected ProjectMembershipList for the Bot page")
   }
-  match agent_commands[7] {
+  match agent_commands[6] {
     RefreshMachines => ()
     _ => fail("expected RefreshMachines for the Bot page")
   }
