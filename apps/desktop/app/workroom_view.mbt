@@ -1351,8 +1351,20 @@ fn workroom_new_chat_page(model : Model) -> @moui.View[Msg] {
 
 ///|
 fn workroom_tool(icon : String, msg : Msg) -> @moui.View[Msg] {
+  // Lucide's bare terminal path sits low in its 24pt view box. A window frame
+  // around the prompt balances the glyph, so the icon reads centred like the
+  // paperclip and list marks beside it.
+  let glyph = if icon == "terminal" {
+    @views.icon_svg(
+      "<svg viewBox=\"0 0 24 24\"><path d=\"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M8 9l3 3-3 3 M14 15h3\"/></svg>",
+      size=11.0,
+      color=ui_dim(),
+    )
+  } else {
+    @views.lucide_icon(icon, size=11.0, color=ui_dim())
+  }
   @views.container(
-    @views.lucide_icon(icon, size=11.0, color=ui_dim()),
+    glyph,
     width=22.0,
     height=22.0,
     background=clear_color(),
