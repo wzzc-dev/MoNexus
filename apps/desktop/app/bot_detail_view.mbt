@@ -30,6 +30,14 @@ fn bot_page_inner_width() -> Double {
 }
 
 ///|
+/// Tab scrollports reach the right edge while keeping the content column at
+/// `bot_page_inner_width`. The extra 16pt gutter is where the overlay
+/// scrollbar lives, so moving the bar right never covers a row's actions.
+fn bot_page_scroll_width() -> Double {
+  (ui_main_width.val - 24.0).max(0.0)
+}
+
+///|
 fn bot_page_row_width() -> Double {
   (bot_page_inner_width() - 24.0).max(0.0)
 }
@@ -1592,7 +1600,7 @@ fn bot_chats_tab(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
         @views.column(rows, spacing=10.0, align=@style.CrossAlign::Start).frame(
           width=bot_page_inner_width(),
         ),
-        width=bot_page_inner_width(),
+        width=bot_page_scroll_width(),
         height=bot_tab_scroll_height(),
         request=@core.ScrollRequest::new(
           id=model.scroll_epoch + 302,
@@ -1601,7 +1609,7 @@ fn bot_chats_tab(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
         shows_indicator=true,
       ),
       top=16.0,
-      right=20.0,
+      right=4.0,
       bottom=16.0,
       left=20.0,
     ),
@@ -2063,7 +2071,7 @@ fn bot_agents_tab(model : Model) -> @moui.View[Msg] {
         @views.column(rows, spacing=10.0, align=@style.CrossAlign::Start).frame(
           width=bot_page_inner_width(),
         ),
-        width=bot_page_inner_width(),
+        width=bot_page_scroll_width(),
         height=bot_agents_scroll_height(),
         request=@core.ScrollRequest::new(
           id=model.scroll_epoch + 303,
@@ -2072,7 +2080,7 @@ fn bot_agents_tab(model : Model) -> @moui.View[Msg] {
         shows_indicator=true,
       ),
       top=20.0,
-      right=20.0,
+      right=4.0,
       bottom=20.0,
       left=20.0,
     ),
@@ -2121,7 +2129,7 @@ fn bot_files_tab(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
         @views.column(rows, spacing=10.0, align=@style.CrossAlign::Start).frame(
           width=bot_page_inner_width(),
         ),
-        width=bot_page_inner_width(),
+        width=bot_page_scroll_width(),
         height=bot_tab_scroll_height(),
         request=@core.ScrollRequest::new(
           id=model.scroll_epoch + 304,
@@ -2130,7 +2138,7 @@ fn bot_files_tab(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
         shows_indicator=true,
       ),
       top=16.0,
-      right=20.0,
+      right=4.0,
       bottom=16.0,
       left=20.0,
     ),
