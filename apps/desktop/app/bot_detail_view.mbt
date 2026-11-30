@@ -1841,28 +1841,50 @@ fn bot_agent_create_form(
       align=@style.CrossAlign::End,
     ).frame(width=bot_page_wide_row_width()),
   ]
-  if draft.launch_kind == @contracts.RUNTIME_LAUNCH_COMMAND {
+  fields.push(
+    @views.row(
+      [
+        ui_field(
+          tr(model.lang, "Command", "命令"),
+          draft.command,
+          fn(value) { AgentDraftCommand(value) },
+          if draft.launch_kind == @contracts.RUNTIME_LAUNCH_ACP {
+            tr(
+              model.lang,
+              "optional ACP executable; blank uses Claude ACP",
+              "可选 ACP 可执行文件；留空使用 Claude ACP",
+            )
+          } else {
+            tr(model.lang, "runtime executable", "运行时可执行文件")
+          },
+          380.0,
+        ),
+        ui_field(
+          tr(model.lang, "Arguments", "参数"),
+          draft.args,
+          fn(value) { AgentDraftArgs(value) },
+          if draft.launch_kind == @contracts.RUNTIME_LAUNCH_ACP {
+            tr(model.lang, "e.g. --profile acp", "例如：--profile acp")
+          } else {
+            tr(model.lang, "space-separated", "以空格分隔")
+          },
+          560.0,
+        ),
+      ],
+      spacing=12.0,
+      align=@style.CrossAlign::End,
+    ).frame(width=bot_page_wide_row_width()),
+  )
+  if draft.launch_kind == @contracts.RUNTIME_LAUNCH_ACP {
     fields.push(
-      @views.row(
-        [
-          ui_field(
-            tr(model.lang, "Command", "命令"),
-            draft.command,
-            fn(value) { AgentDraftCommand(value) },
-            tr(model.lang, "runtime executable", "运行时可执行文件"),
-            380.0,
-          ),
-          ui_field(
-            tr(model.lang, "Arguments", "参数"),
-            draft.args,
-            fn(value) { AgentDraftArgs(value) },
-            tr(model.lang, "space-separated", "以空格分隔"),
-            560.0,
-          ),
-        ],
-        spacing=12.0,
-        align=@style.CrossAlign::End,
-      ).frame(width=bot_page_wide_row_width()),
+      ui_muted_wrapped(
+        tr(
+          model.lang,
+          "An empty command launches @zed-industries/claude-code-acp@0.16.2. For DSH, set software to dsh and run dsh with --profile acp; use an absolute node path if the host cannot resolve dsh on PATH.",
+          "命令留空时启动 @zed-industries/claude-code-acp@0.16.2。使用 DSH 时，软件填 dsh，命令填 dsh，参数填 --profile acp；若主机在 PATH 中找不到 dsh，请改用 node 的绝对路径。",
+        ),
+        bot_page_wide_row_width(),
+      ),
     )
   }
   if bot.software_allowlist.is_empty() {
