@@ -253,6 +253,12 @@ pub(all) struct ChatReadResult {
   text : String
   state : String
   pending_decision : String
+  /// Assistant reasoning accumulated for the current turn. It is a snapshot,
+  /// not a cursor delta, so a late poll cannot duplicate or lose a thought.
+  thinking : String
+  /// Assistant-visible answer accumulated for the current turn. Empty after
+  /// the host projects the final answer into `chat.messages`.
+  answer : String
 }
 
 ///|
@@ -263,8 +269,19 @@ pub fn ChatReadResult::new(
   text~ : String,
   state~ : String,
   pending_decision~ : String = "",
+  thinking~ : String = "",
+  answer~ : String = "",
 ) -> ChatReadResult {
-  { session_id, runtime_session_id, cursor, text, state, pending_decision, }
+  {
+    session_id,
+    runtime_session_id,
+    cursor,
+    text,
+    state,
+    pending_decision,
+    thinking,
+    answer,
+  }
 }
 
 ///|
@@ -276,6 +293,8 @@ pub fn ChatReadResult::to_json(self : ChatReadResult) -> @json.Json {
     ("text", json_string(self.text)),
     ("state", json_string(self.state)),
     ("pending_decision", json_string(self.pending_decision)),
+    ("thinking", json_string(self.thinking)),
+    ("answer", json_string(self.answer)),
   ])
 }
 
@@ -296,6 +315,8 @@ pub fn chat_read_result_from_json(json : @json.Json) -> ChatReadResult? {
     text: string_field_or(object, "text", ""),
     state: string_field_or(object, "state", ""),
     pending_decision: string_field_or(object, "pending_decision", ""),
+    thinking: string_field_or(object, "thinking", ""),
+    answer: string_field_or(object, "answer", ""),
   })
 }
 
@@ -1100,6 +1121,8 @@ pub fn chat_read_result(
   cursor : Int64,
   text : String,
   pending_decision : String,
+  thinking~ : String = "",
+  answer~ : String = "",
 ) -> @json.Json {
   ChatReadResult::new(
     session_id=session.id,
@@ -1108,6 +1131,8 @@ pub fn chat_read_result(
     text~,
     state=session.state,
     pending_decision~,
+    thinking~,
+    answer~,
   ).to_json()
 }
 

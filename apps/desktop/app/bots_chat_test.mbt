@@ -382,6 +382,240 @@ test "opening a Chat loads messages and appends chat.read cursor without duplica
 }
 
 ///|
+test "Chat streams thinking, auto-collapses it, and swaps to the final message" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let opened = update(model, ChatOpened(detail))
+  let user = p1_message(
+    "msg_user",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_USER,
+    "hello",
+  )
+  let (asked, _) = update_full(
+    opened,
+    ChatMessagesLoaded("chat_a", [user], "msg_user", false),
+  )
+  assert_eq(asked.chat_thinking_phase, "thinking")
+  assert_true(asked.chat_thinking_open)
+  let thinking_read = @contracts.ChatReadResult::new(
+    session_id="asn_chat_a",
+    runtime_session_id="agt_chat_a",
+    cursor=5L,
+    text="[thought] checking context",
+    state=@contracts.AGENT_SESSION_STATE_ACTIVE,
+    thinking="checking context",
+  )
+  let (thinking, _) = update_full(
+    asked,
+    ChatReadLoaded("chat_a", thinking_read),
+  )
+  assert_eq(thinking.chat_live_thinking, "checking context")
+  assert_eq(thinking.chat_live_answer, "")
+  assert_true(thinking.chat_thinking_open)
+  let answer_read = @contracts.ChatReadResult::new(
+    session_id="asn_chat_a",
+    runtime_session_id="agt_chat_a",
+    cursor=10L,
+    text=" MOCK reply",
+    state=@contracts.AGENT_SESSION_STATE_ACTIVE,
+    thinking="checking context",
+    answer="MOCK reply",
+  )
+  let (answering, _) = update_full(
+    thinking,
+    ChatReadLoaded("chat_a", answer_read),
+  )
+  assert_eq(answering.chat_live_answer, "MOCK reply")
+  assert_eq(answering.chat_thinking_phase, "answering")
+  assert_false(answering.chat_thinking_open)
+  let assistant = p1_message(
+    "msg_assistant",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    "MOCK reply done",
+  )
+  let (complete, _) = update_full(
+    answering,
+    ChatMessagesLoaded("chat_a", [assistant], "msg_assistant", false),
+  )
+  assert_eq(complete.chat_messages.length(), 2)
+  assert_eq(complete.chat_live_answer, "")
+  assert_eq(complete.chat_live_thinking, "checking context")
+  assert_eq(complete.chat_thinking_phase, "done")
+  assert_false(complete.chat_thinking_open)
+  let expanded = update(complete, ChatThinkingToggle)
+  assert_true(expanded.chat_thinking_open)
+}
+
+///|
+test "Chat reveal types the answer and survives the projection hand-off" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let opened = update(model, ChatOpened(detail))
+  let user = p1_message(
+    "msg_user",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_USER,
+    "hello",
+  )
+  let (asked, _) = update_full(
+    opened,
+    ChatMessagesLoaded("chat_a", [user], "msg_user", false),
+  )
+  let read = @contracts.ChatReadResult::new(
+    session_id="asn_chat_a",
+    runtime_session_id="agt_chat_a",
+    cursor=5L,
+    text=" MOCK reply",
+    state=@contracts.AGENT_SESSION_STATE_ACTIVE,
+    answer="Hello there!",
+  )
+  let (streaming, _) = update_full(asked, ChatReadLoaded("chat_a", read))
+  assert_eq(streaming.chat_reveal_key, "live:chat_a")
+  assert_eq(streaming.chat_reveal_count, 0)
+  assert_eq(
+    chat_visible_body(streaming, "live:chat_a", "Hello there!"),
+    "",
+  )
+  let (typed, _) = update_full(streaming, ChatRevealTick)
+  assert_eq(typed.chat_reveal_count, 2)
+  assert_eq(chat_visible_body(typed, "live:chat_a", "Hello there!"), "He")
+  let assistant = p1_message(
+    "msg_assistant",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    "Hello there!",
+  )
+  let (projected, _) = update_full(
+    typed,
+    ChatMessagesLoaded("chat_a", [assistant], "msg_assistant", false),
+  )
+  assert_eq(projected.chat_reveal_key, "msg_assistant")
+  assert_eq(projected.chat_reveal_count, 2)
+  assert_eq(
+    chat_visible_body(projected, "msg_assistant", "Hello there!"),
+    "He",
+  )
+  let mut done = projected
+  for _ in 0..<20 {
+    done = update(done, ChatRevealTick)
+  }
+  assert_eq(
+    chat_visible_body(done, "msg_assistant", "Hello there!"),
+    "Hello there!",
+  )
+}
+
+///|
+test "opening a finished Chat shows its reply already revealed" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let opened = update(model, ChatOpened(detail))
+  let user = p1_message(
+    "msg_user",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_USER,
+    "hello",
+  )
+  let assistant = p1_message(
+    "msg_assistant",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    "Already finished",
+  )
+  let (loaded, _) = update_full(
+    opened,
+    ChatMessagesLoaded("chat_a", [user, assistant], "msg_assistant", false),
+  )
+  assert_eq(loaded.chat_reveal_key, "msg_assistant")
+  assert_eq(loaded.chat_reveal_count, "Already finished".char_length())
+  assert_eq(
+    chat_visible_body(loaded, "msg_assistant", "Already finished"),
+    "Already finished",
+  )
+}
+
+///|
+test "routine Chat polling does not flash the loading-more label" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let opened = update(model, ChatOpened(detail))
+  let user = p1_message(
+    "msg_user",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_USER,
+    "hello",
+  )
+  let assistant = p1_message(
+    "msg_assistant",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    "hi",
+  )
+  let (loaded, _) = update_full(
+    opened,
+    ChatMessagesLoaded("chat_a", [user, assistant], "msg_assistant", false),
+  )
+  let read = @contracts.ChatReadResult::new(
+    session_id="asn_chat_a",
+    runtime_session_id="agt_chat_a",
+    cursor=1L,
+    text="",
+    state=@contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let (idle, _) = update_full(loaded, ChatReadLoaded("chat_a", read))
+  let (polled, commands) = update_full(idle, ChatPoll)
+  assert_true(polled.chat_messages_in_flight)
+  assert_false(polled.chat_loading_older)
+  assert_eq(commands.length(), 2)
+}
+
+///|
 test "composer sends to the selected Chat and stops its AgentSession" {
   let bot = p1_bot("bot_a", "Ada", ["claude-code"])
   let detail = p1_chat_detail(

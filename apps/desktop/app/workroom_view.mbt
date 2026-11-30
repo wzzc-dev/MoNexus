@@ -490,82 +490,172 @@ fn workroom_assistant_body_entry(
   body_text : String,
   when : String,
   empty : Bool,
+  thinking~ : @moui.View[Msg]? = None,
 ) -> @moui.View[Msg] {
-  let body = if empty {
-    @views.text(
-      body_text,
-      width=workroom_inner_width(),
-      align=@core.TextAlign::TextStart,
-      wrap=true,
-    )
-    .font(ui_font(12.0, 400))
-    .foreground(ui_dim())
-  } else {
-    @views.text(
-      body_text,
-      width=workroom_inner_width(),
-      align=@core.TextAlign::TextStart,
-      wrap=true,
-    )
-    .font(ui_font(13.0, 400))
-    .foreground(ui_text_color())
+  let parts : Array[@moui.View[Msg]] = [
+    @views.row(
+      [
+        @views.text(name, align=@core.TextAlign::TextStart)
+        .font(ui_font(11.0, 620))
+        .foreground(ui_text_color()),
+        @views.text(
+          tr(model.lang, "agent", "智能体"),
+          align=@core.TextAlign::TextStart,
+        )
+        .font(ui_font(9.5, 400))
+        .foreground(ui_dim()),
+        @views.spacer(weight=1.0),
+        if when == "" {
+          ui_meta("")
+        } else {
+          ui_mono(when, 8.5)
+        },
+      ],
+      spacing=7.0,
+      align=@style.CrossAlign::Center,
+    ).frame(width=workroom_inner_width()),
+  ]
+  match thinking {
+    Some(view) => parts.push(view)
+    None => ()
+  }
+  if body_text != "" {
+    let body = if empty {
+      @views.text(
+        body_text,
+        width=workroom_inner_width(),
+        align=@core.TextAlign::TextStart,
+        wrap=true,
+      )
+      .font(ui_font(12.0, 400))
+      .foreground(ui_dim())
+    } else {
+      @views.text(
+        body_text,
+        width=workroom_inner_width(),
+        align=@core.TextAlign::TextStart,
+        wrap=true,
+      )
+      .font(ui_font(13.0, 400))
+      .foreground(ui_text_color())
+    }
+    parts.push(body)
   }
   @views.column(
-    [
-      @views.row(
-        [
-          @views.text(name, align=@core.TextAlign::TextStart)
-          .font(ui_font(11.0, 620))
-          .foreground(ui_text_color()),
-          @views.text(
-            tr(model.lang, "agent", "智能体"),
-            align=@core.TextAlign::TextStart,
-          )
-          .font(ui_font(9.5, 400))
-          .foreground(ui_dim()),
-          @views.spacer(weight=1.0),
-          if when == "" {
-            ui_meta("")
-          } else {
-            ui_mono(when, 8.5)
-          },
-        ],
-        spacing=7.0,
-        align=@style.CrossAlign::Center,
-      ).frame(width=workroom_inner_width()),
-      body,
-    ],
+    parts,
     spacing=7.0,
     align=@style.CrossAlign::Start,
   ).frame(width=workroom_inner_width())
 }
 
 ///|
-/// `chat.read` streams the runtime transcript. The host also projects
-/// assistant-visible ACP chunks into `chat.messages`, so rendering both raw
-/// surfaces would duplicate the reply. Strip already-projected assistant
-/// bodies from the tail and only paint genuinely unprojected runtime text.
-fn chat_live_tail(model : Model) -> String {
-  let mut tail = model.chat_live_text
-  if tail == "" {
-    return ""
+/// Compact reasoning disclosure. It streams expanded while the model thinks,
+/// collapses as soon as answer text arrives, and can be reopened afterwards.
+fn workroom_thinking_block(model : Model) -> @moui.View[Msg]? {
+  let thinking = model.chat_live_thinking.trim_end().to_owned()
+  let thinking_active = model.chat_thinking_phase == "thinking"
+  if thinking == "" && !thinking_active {
+    return None
   }
-  let assistant_bodies : Array[String] = []
+  let label = if thinking_active {
+    tr(model.lang, "Thinking", "思考中")
+  } else {
+    tr(model.lang, "Thought", "思考")
+  }
+  let header = @views.container(
+    @views.row(
+      [
+        @views.lucide_icon(
+          if model.chat_thinking_open {
+            "chevron-down"
+          } else {
+            "chevron-right"
+          },
+          size=11.0,
+          color=ui_dim(),
+        ),
+        @views.text(label, align=@core.TextAlign::TextStart)
+        .font(ui_font(9.5, 570))
+        .foreground(ui_dim()),
+        @views.spacer(weight=1.0),
+        if thinking_active {
+          ui_meta(tr(model.lang, "streaming", "输出中"))
+        } else if thinking != "" {
+          ui_meta(tr(model.lang, "collapsed", "已收起"))
+        } else {
+          ui_meta("")
+        },
+      ],
+      spacing=5.0,
+      align=@style.CrossAlign::Center,
+    ).frame(width=workroom_inner_width()),
+    width=workroom_inner_width(),
+    background=clear_color(),
+    padding=0.0,
+  )
+  .on_tap(ChatThinkingToggle)
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+  .semantics_expanded(expanded=model.chat_thinking_open)
+  let rows : Array[@moui.View[Msg]] = [header]
+  if model.chat_thinking_open {
+    let body = if thinking == "" {
+      tr(
+        model.lang,
+        "Waiting for the model to produce its first thought...",
+        "等待模型输出第一条思考...",
+      )
+    } else {
+      thinking
+    }
+    rows.push(
+      @views.container(
+        @views.padding_edges(
+          @views.text(
+            body,
+            width=workroom_inner_width() - 18.0,
+            align=@core.TextAlign::TextStart,
+            wrap=true,
+          )
+          .font(ui_font(11.0, 400))
+          .foreground(ui_muted()),
+          top=7.0,
+          right=9.0,
+          bottom=7.0,
+          left=9.0,
+        ),
+        background=ui_surface_alt(),
+        corner_radius=4.0,
+        border=Some(ui_edge(ui_border_soft())),
+        padding=0.0,
+      ),
+    )
+  }
+  Some(
+    @views.column(
+      rows,
+      spacing=5.0,
+      align=@style.CrossAlign::Start,
+    ).frame(width=workroom_inner_width()),
+  )
+}
+
+///|
+/// The streaming turn is open until the host projects its assistant message.
+/// Once that message exists, the message entry owns both answer and thinking,
+/// so the live copy must disappear atomically instead of flashing.
+fn chat_turn_is_streaming(model : Model) -> Bool {
+  chat_turn_open(model.chat_messages)
+}
+
+///|
+fn chat_latest_assistant_id(model : Model) -> String {
+  let mut id = ""
   for message in model.chat_messages {
-    if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT &&
-      message.body != "" {
-      assistant_bodies.push(message.body)
+    if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT {
+      id = message.id
     }
   }
-  let mut index = assistant_bodies.length()
-  while index > 0 {
-    let body = assistant_bodies[index - 1]
-    if tail.has_suffix(body) {
-      tail = tail[:tail.length() - body.length()].to_owned()
-    }
-    index = index - 1
-  }
-  tail.trim_end().to_owned()
+  id
 }
 
 ///|
@@ -587,12 +677,25 @@ fn workroom_chat_message_entry(
   model : Model,
   message : @contracts.ChatMessage,
   bot : BotIdentity,
+  show_thinking~ : Bool = false,
 ) -> @moui.View[Msg] {
   let when = workroom_clock(message.created_at)
   if message.role == @contracts.CHAT_MESSAGE_ROLE_USER {
     workroom_user_entry(model, message.body, when)
   } else if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT {
-    workroom_assistant_body_entry(model, bot.name, message.body, when, false)
+    let thinking = if show_thinking {
+      workroom_thinking_block(model)
+    } else {
+      None
+    }
+    workroom_assistant_body_entry(
+      model,
+      bot.name,
+      chat_visible_body(model, message.id, message.body),
+      when,
+      false,
+      thinking~,
+    )
   } else {
     @views.column(
       [
@@ -934,11 +1037,25 @@ fn workroom_thread(
         .foreground(ui_dim()),
       )
     } else {
+      let latest_assistant_id = chat_latest_assistant_id(model)
+      let latest_is_assistant = match model.chat_messages.last() {
+        Some(message) =>
+          message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT
+        None => false
+      }
       for message in model.chat_messages {
-        entries.push(workroom_chat_message_entry(model, message, bot))
+        entries.push(
+          workroom_chat_message_entry(
+            model,
+            message,
+            bot,
+            show_thinking=latest_is_assistant &&
+              message.id == latest_assistant_id,
+          ),
+        )
       }
     }
-    if model.chat_messages_in_flight && !model.chat_messages.is_empty() {
+    if model.chat_loading_older && !model.chat_messages.is_empty() {
       entries.push(
         ui_meta(
           tr(
@@ -949,11 +1066,30 @@ fn workroom_thread(
         ),
       )
     }
-    let live = chat_live_tail(model)
-    if live != "" {
-      entries.push(
-        workroom_assistant_body_entry(model, bot.name, live, "", false),
-      )
+    if chat_turn_is_streaming(model) {
+      let thinking = workroom_thinking_block(model)
+      let has_thinking = match thinking {
+        Some(_) => true
+        None => false
+      }
+      if model.chat_live_answer != "" ||
+        has_thinking ||
+        chat_session_active(model.chat_session_state) {
+        entries.push(
+          workroom_assistant_body_entry(
+            model,
+            bot.name,
+            chat_visible_body(
+              model,
+              chat_reveal_live_key(model.chat_messages_chat),
+              model.chat_live_answer,
+            ),
+            tr(model.lang, "streaming", "输出中"),
+            false,
+            thinking~,
+          ),
+        )
+      }
     }
     if !chat_session_active(model.chat_session_state) {
       let interrupted = chat_has_restart_boundary(model.chat_messages)
@@ -2075,10 +2211,16 @@ fn workroom_detail_rail(
     ),
     ui_code_block(git_diff_body, 250.0, height=142.0, size=8.5),
   ]
-  let mut latest_result = ""
-  for message in model.chat_messages {
-    if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT {
-      latest_result = message.body
+  let mut latest_result = chat_visible_body(
+    model,
+    chat_reveal_live_key(model.chat_messages_chat),
+    model.chat_live_answer,
+  )
+  if latest_result == "" {
+    for message in model.chat_messages {
+      if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT {
+        latest_result = chat_visible_body(model, message.id, message.body)
+      }
     }
   }
   if latest_result == "" {

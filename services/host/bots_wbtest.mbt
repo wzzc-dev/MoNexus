@@ -1350,6 +1350,9 @@ async test "fake ACP Chat bridge start/send/read/stop" {
     }
     assert_true(transcript.contains("MOCK#1 start"))
     assert_true(!transcript.contains("jsonrpc"))
+    // Reasoning stays on the raw transcript for chat.read, separately from the
+    // assistant-visible answer that becomes the final Chat message.
+    assert_true(transcript.contains("[thought] checking injected context"))
 
     // The cursor is the end of the runtime delta, so a follow-up poll must be
     // empty instead of replaying the already-delivered transcript.
@@ -1370,6 +1373,7 @@ async test "fake ACP Chat bridge start/send/read/stop" {
     }
     assert_eq(tail.cursor, cursor)
     assert_eq(tail.text, "")
+    assert_eq(tail.thinking, "checking injected context")
 
     let mut messages : Array[@contracts.ChatMessage] = []
     let messages_deadline = @async.now() + 10_000L
@@ -1391,6 +1395,31 @@ async test "fake ACP Chat bridge start/send/read/stop" {
     // Raw ACP frames and hidden prompt text never become Chat messages.
     assert_true(!messages[1].body.contains("jsonrpc"))
     assert_true(!messages[1].body.contains("session/update"))
+    assert_true(!messages[1].body.contains("checking injected context"))
+
+    // Once the turn is projected, chat.read keeps the reasoning snapshot but
+    // drops the duplicate answer snapshot.
+    let after_turn_text = bots_host_call(
+      state,
+      @contracts.RpcRequest::new(
+        "req_chat_read_after_turn",
+        @contracts.METHOD_CHAT_READ,
+        @contracts.chat_read_params(
+          "cid_chat_read_after_turn",
+          created_chat.id,
+          cursor,
+        ),
+      ),
+    ) catch {
+      error => fail(error.to_string())
+    }
+    let after_turn = match
+      @contracts.chat_read_result_from_json(bots_host_result(after_turn_text)) {
+      Some(value) => value
+      None => fail("chat.read after-turn result did not decode")
+    }
+    assert_eq(after_turn.answer, "")
+    assert_eq(after_turn.thinking, "checking injected context")
 
     let paged_text = bots_host_call(
       state,

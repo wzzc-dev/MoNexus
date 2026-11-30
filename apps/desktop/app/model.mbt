@@ -730,6 +730,19 @@ pub struct Model {
   chat_messages_loaded : Bool
   chat_read_cursor : Int64
   chat_live_text : String
+  /// Current-turn reasoning snapshot from `chat.read`; kept out of the final
+  /// assistant message so the live surface can collapse it after the answer.
+  chat_live_thinking : String
+  /// Current-turn answer snapshot. It wins over `chat.messages` until the host
+  /// projects the final assistant message, which avoids a duplicate flash.
+  chat_live_answer : String
+  chat_thinking_open : Bool
+  /// "thinking", "answering" or "done"; phase changes drive auto-collapse.
+  chat_thinking_phase : String
+  /// Identity of the body being progressively revealed: a live turn key or a
+  /// projected assistant message id. Keeps typewriter state across the swap.
+  chat_reveal_key : String
+  chat_reveal_count : Int32
   chat_session_state : String
   chat_pending_decision : String
   chat_workspace_id : String
@@ -742,6 +755,10 @@ pub struct Model {
   chat_git_review_worktree : String
   chat_poll_in_flight : Bool
   chat_messages_in_flight : Bool
+  /// True only while a `chat.messages` page that reported `has_more` is being
+  /// fetched. Routine 100ms polls also set `chat_messages_in_flight`, but the
+  /// transcript must not flash its "loading more" label on every poll.
+  chat_loading_older : Bool
   chat_read_in_flight : Bool
   /// Chat id currently being resolved through `chat.get`; prevents a route
   /// list refresh and a direct open from racing two detail requests.
@@ -1188,6 +1205,12 @@ pub fn Model::new_with_preferences(
     chat_messages_loaded: false,
     chat_read_cursor: 0L,
     chat_live_text: "",
+    chat_live_thinking: "",
+    chat_live_answer: "",
+    chat_thinking_open: false,
+    chat_thinking_phase: "done",
+    chat_reveal_key: "",
+    chat_reveal_count: 0,
     chat_session_state: "",
     chat_pending_decision: "",
     chat_workspace_id: "",
@@ -1200,6 +1223,7 @@ pub fn Model::new_with_preferences(
     chat_git_review_worktree: "",
     chat_poll_in_flight: false,
     chat_messages_in_flight: false,
+    chat_loading_older: false,
     chat_read_in_flight: false,
     chat_get_chat: "",
     chat_error: "",
@@ -1523,7 +1547,9 @@ pub(all) enum Msg {
   ChatStopped(@contracts.AgentSession, Bool)
   ChatAgentSessionStarted(@contracts.AgentSession)
   ChatPoll
+  ChatRevealTick
   ChatStartSession
+  ChatThinkingToggle
   ChatError(String, String)
   ChatNotice(String)
   ChatCreateSubmit
@@ -2863,6 +2889,160 @@ fn chat_session_active(state : String) -> Bool {
 }
 
 ///|
+fn chat_turn_open(messages : Array[@contracts.ChatMessage]) -> Bool {
+  if messages.is_empty() {
+    false
+  } else {
+    messages[messages.length() - 1].role == @contracts.CHAT_MESSAGE_ROLE_USER
+  }
+}
+
+///|
+/// Only a live turn can think or answer. A projected assistant message closes
+/// the turn even if the session record still says active for a moment.
+fn next_chat_thinking_phase(
+  messages : Array[@contracts.ChatMessage],
+  session_state : String,
+  answer : String,
+) -> String {
+  if !chat_turn_open(messages) || !chat_session_active(session_state) {
+    "done"
+  } else if answer != "" {
+    "answering"
+  } else {
+    "thinking"
+  }
+}
+
+///|
+fn chat_thinking_phase_changed(
+  model : Model,
+  next : String,
+) -> Bool {
+  model.chat_thinking_phase != next
+}
+
+///|
+/// Reveal key for the answer that `chat.read` is currently streaming. It stays
+/// distinct from a projected message id so the reveal count can survive the
+/// hand-off when the host writes the final assistant message.
+fn chat_reveal_live_key(chat_id : String) -> String {
+  "live:" + chat_id
+}
+
+///|
+/// The identity and full text of the body that may still be revealing. Only the
+/// live turn or the newest assistant message animates; older history is shown
+/// at full length.
+fn chat_reveal_target(model : Model) -> (String, String) {
+  match model.chat_messages.last() {
+    Some(message) =>
+      if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT {
+        (message.id, message.body)
+      } else {
+        (chat_reveal_live_key(model.chat_messages_chat), model.chat_live_answer)
+      }
+    None => (chat_reveal_live_key(model.chat_messages_chat), model.chat_live_answer)
+  }
+}
+
+///|
+fn chat_reveal_clamp(count : Int32, body : String) -> Int32 {
+  let total = body.char_length()
+  if count < 0 {
+    0
+  } else if count > total {
+    total
+  } else {
+    count
+  }
+}
+
+///|
+fn chat_reveal_incomplete(model : Model) -> Bool {
+  let (key, body) = chat_reveal_target(model)
+  model.chat_reveal_key != "" &&
+  model.chat_reveal_key == key &&
+  model.chat_reveal_count < body.char_length()
+}
+
+///|
+/// Advance the typewriter reveal. The step scales with the backlog so a reply
+/// the host delivered in one batch still catches up quickly instead of taking
+/// one character per frame.
+fn advance_chat_reveal(model : Model) -> Model {
+  if !chat_reveal_incomplete(model) {
+    return model
+  }
+  let (_, body) = chat_reveal_target(model)
+  let total = body.char_length()
+  let remaining = total - model.chat_reveal_count
+  let adaptive = remaining / 6
+  let step = if adaptive < 2 {
+    2
+  } else if adaptive > 64 {
+    64
+  } else {
+    adaptive
+  }
+  let next = model.chat_reveal_count + step
+  { ..model, chat_reveal_count: if next > total { total } else { next } }
+}
+
+///|
+/// Reveal state after a `chat.messages` projection. While the turn is open the
+/// live key owns the reveal; once the final assistant message arrives the key
+/// switches to that message id without restarting, so the body keeps typing
+/// across the live-to-projected hand-off. History opens fully revealed.
+fn chat_reveal_after_messages(
+  model : Model,
+  chat_id : String,
+  messages : Array[@contracts.ChatMessage],
+) -> (String, Int32) {
+  let live_key = chat_reveal_live_key(chat_id)
+  if chat_turn_open(messages) {
+    if model.chat_reveal_key == live_key {
+      (live_key, model.chat_reveal_count)
+    } else {
+      (live_key, 0)
+    }
+  } else {
+    match messages.last() {
+      Some(message) =>
+        if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT {
+          let projected_handoff = model.chat_reveal_key == live_key
+          let continuing = model.chat_reveal_key == message.id
+          if projected_handoff || continuing {
+            (message.id, chat_reveal_clamp(model.chat_reveal_count, message.body))
+          } else {
+            (message.id, message.body.char_length())
+          }
+        } else {
+          ("", 0)
+        }
+      None => ("", 0)
+    }
+  }
+}
+
+///|
+/// Answer text as far as the reveal has progressed. A key that is not the
+/// current reveal target is never truncated, so history stays complete.
+pub fn chat_visible_body(model : Model, key : String, body : String) -> String {
+  if key != model.chat_reveal_key {
+    return body
+  }
+  let count = chat_reveal_clamp(model.chat_reveal_count, body)
+  if count >= body.char_length() {
+    return body
+  }
+  match body.offset_of_nth_char(count) {
+    Some(offset) => body[:offset].to_owned()
+    None => body
+  }
+}
+
+///|
 fn bot_agents_loaded_for(model : Model, bot_id : String) -> Bool {
   model.bot_agents_loaded && model.bot_agents_bot == bot_id
 }
@@ -3694,6 +3874,12 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               chat_messages_loaded: false,
               chat_read_cursor: 0L,
               chat_live_text: "",
+              chat_live_thinking: "",
+              chat_live_answer: "",
+              chat_thinking_open: false,
+              chat_thinking_phase: "done",
+              chat_reveal_key: "",
+              chat_reveal_count: 0,
               chat_session_state: if session_id == "" {
                 chat.state
               } else {
@@ -3710,6 +3896,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               chat_git_review_worktree: "",
               chat_poll_in_flight: false,
               chat_messages_in_flight: false,
+              chat_loading_older: false,
               chat_read_in_flight: false,
               chat_get_chat: chat.id,
               chat_error: "",
@@ -3833,6 +4020,12 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_messages_loaded: false,
           chat_read_cursor: 0L,
           chat_live_text: "",
+          chat_live_thinking: "",
+          chat_live_answer: "",
+          chat_thinking_open: false,
+          chat_thinking_phase: "done",
+          chat_reveal_key: "",
+          chat_reveal_count: 0,
           chat_session_state: "",
           chat_pending_decision: "",
           chat_workspace_id: workspace_id,
@@ -3847,6 +4040,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_notice: "",
           chat_poll_in_flight: false,
           chat_messages_in_flight: false,
+          chat_loading_older: false,
           chat_read_in_flight: false,
           chat_get_chat: "",
           bot_comment_note: "",
@@ -3890,6 +4084,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_draft: { ..model.chat_draft, busy: false, message: "", },
           chat_get_chat: "",
           chat_messages_in_flight: false,
+          chat_loading_older: false,
           chat_read_in_flight: false,
           chat_poll_in_flight: false,
           route_target: if model.selected_chat == "" {
@@ -4263,6 +4458,12 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_messages_loaded: false,
             chat_read_cursor: 0L,
             chat_live_text: "",
+            chat_live_thinking: "",
+            chat_live_answer: "",
+            chat_thinking_open: false,
+            chat_thinking_phase: "done",
+            chat_reveal_key: "",
+            chat_reveal_count: 0,
             chat_session_state: chat.agent_state,
             chat_pending_decision: "",
             chat_workspace_id: workspace_id,
@@ -4275,6 +4476,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_git_review_worktree: worktree_id,
             chat_poll_in_flight: false,
             chat_messages_in_flight: true,
+            chat_loading_older: false,
             chat_read_in_flight: session_id != "",
             chat_get_chat: "",
             chat_error: "",
@@ -4308,6 +4510,18 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         (model, none)
       } else {
         let merged = merge_chat_messages(model.chat_messages, records)
+        let turn_open = chat_turn_open(merged)
+        let phase = next_chat_thinking_phase(
+          merged,
+          model.chat_session_state,
+          model.chat_live_answer,
+        )
+        let phase_changed = chat_thinking_phase_changed(model, phase)
+        let (reveal_key, reveal_count) = chat_reveal_after_messages(
+          model,
+          chat_id,
+          merged,
+        )
         (
           {
             ..model,
@@ -4319,8 +4533,24 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               last_chat_message_id(merged)
             },
             chat_messages_loaded: true,
+            // The projected assistant message owns the answer now; dropping
+            // the live copy in the same update is what removes the flicker.
+            chat_live_answer: if !turn_open && !merged.is_empty() {
+              ""
+            } else {
+              model.chat_live_answer
+            },
+            chat_reveal_key: reveal_key,
+            chat_reveal_count: reveal_count,
+            chat_thinking_phase: phase,
+            chat_thinking_open: if phase_changed {
+              phase == "thinking"
+            } else {
+              model.chat_thinking_open
+            },
             chat_poll_in_flight: false,
             chat_messages_in_flight: has_more,
+            chat_loading_older: has_more,
             chat_error: "",
           },
           if has_more {
@@ -4355,6 +4585,36 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         }
         let pending_changed = pending != "" &&
           pending != model.chat_pending_decision
+        let session_state = if read.state == "" {
+          model.chat_session_state
+        } else {
+          read.state
+        }
+        // The host resets the answer snapshot when the turn is projected. Keep
+        // the last streamed answer until `chat.messages` supplies the final
+        // assistant body, otherwise the reply would blank for one poll.
+        let answer = if read.answer != "" {
+          read.answer
+        } else {
+          model.chat_live_answer
+        }
+        // A projected assistant message is authoritative; never keep a stale
+        // streamed copy around it, even if a late read still carries the text.
+        let answer = if chat_turn_open(model.chat_messages) {
+          answer
+        } else {
+          ""
+        }
+        let phase = next_chat_thinking_phase(
+          model.chat_messages,
+          session_state,
+          answer,
+        )
+        let phase_changed = chat_thinking_phase_changed(model, phase)
+        let live_key = chat_reveal_live_key(chat_id)
+        let reveal_started = chat_turn_open(model.chat_messages) &&
+          answer != "" &&
+          model.chat_reveal_key != live_key
         (
           {
             ..model,
@@ -4364,11 +4624,27 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               model.chat_read_cursor
             },
             chat_live_text: live,
-            chat_session_state: if read.state == "" {
-              model.chat_session_state
+            chat_live_thinking: read.thinking,
+            chat_live_answer: answer,
+            chat_reveal_key: if reveal_started {
+              live_key
             } else {
-              read.state
+              model.chat_reveal_key
             },
+            chat_reveal_count: if reveal_started {
+              0
+            } else {
+              model.chat_reveal_count
+            },
+            chat_thinking_phase: phase,
+            // Thinking opens while it streams and collapses as soon as the
+            // answer starts; a manual toggle still wins within one phase.
+            chat_thinking_open: if phase_changed {
+              phase == "thinking"
+            } else {
+              model.chat_thinking_open
+            },
+            chat_session_state: session_state,
             chat_pending_decision: pending,
             chat_poll_in_flight: false,
             chat_read_in_flight: false,
@@ -4417,8 +4693,15 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           chat_messages_after: last_chat_message_id(messages),
           chats,
           chat_session_state: session.state,
+          chat_live_thinking: "",
+          chat_live_answer: "",
+          chat_reveal_key: chat_reveal_live_key(message.chat_id),
+          chat_reveal_count: 0,
+          chat_thinking_phase: "thinking",
+          chat_thinking_open: true,
           chat_poll_in_flight: false,
           chat_messages_in_flight: true,
+          chat_loading_older: false,
           chat_notice: tr(model.lang, "Message sent", "消息已发送"),
           chat_error: "",
         },
@@ -4467,8 +4750,11 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           ..model,
           chats,
           chat_session_state: session.state,
+          chat_thinking_phase: "done",
+          chat_thinking_open: false,
           chat_poll_in_flight: false,
           chat_messages_in_flight: false,
+          chat_loading_older: false,
           chat_read_in_flight: false,
           chat_get_chat: session.chat_id,
           chat_notice: if stopped {
@@ -4575,6 +4861,12 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           },
           chat_read_cursor: 0L,
           chat_live_text: "",
+          chat_live_thinking: "",
+          chat_live_answer: "",
+          chat_thinking_open: false,
+          chat_thinking_phase: "done",
+          chat_reveal_key: "",
+          chat_reveal_count: 0,
           chat_pending_decision: "",
           chat_pending_prompt: if selected {
             ""
@@ -4593,6 +4885,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           },
           chat_poll_in_flight: false,
           chat_messages_in_flight: false,
+          chat_loading_older: false,
           chat_read_in_flight: selected,
           chat_get_chat: "",
           chat_error: "",
@@ -4636,6 +4929,16 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           commands,
         )
       }
+    ChatRevealTick =>
+      (advance_chat_reveal(model), none)
+    ChatThinkingToggle =>
+      (
+        {
+          ..model,
+          chat_thinking_open: !model.chat_thinking_open,
+        },
+        none,
+      )
     ChatStartSession =>
       if model.selected_chat == "" {
         (
@@ -4727,6 +5030,36 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         {
           ..model,
           chat_error: error_text,
+          chat_live_thinking: if restores_prompt {
+            ""
+          } else {
+            model.chat_live_thinking
+          },
+          chat_live_answer: if restores_prompt {
+            ""
+          } else {
+            model.chat_live_answer
+          },
+          chat_reveal_key: if restores_prompt {
+            ""
+          } else {
+            model.chat_reveal_key
+          },
+          chat_reveal_count: if restores_prompt {
+            0
+          } else {
+            model.chat_reveal_count
+          },
+          chat_thinking_phase: if selected {
+            "done"
+          } else {
+            model.chat_thinking_phase
+          },
+          chat_thinking_open: if selected {
+            false
+          } else {
+            model.chat_thinking_open
+          },
           chat_pending_prompt: if selected { "" } else { queued },
           agent: if restores_prompt {
             {

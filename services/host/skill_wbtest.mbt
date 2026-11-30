@@ -692,6 +692,7 @@ async fn skh_fake_runtime(
     active_prompts: Map([]),
     turn_text: Ref(""),
     chat_text: Ref(""),
+    chat_thinking: Ref(""),
     home,
     memory_before: "",
     stderr_tail: Ref(""),

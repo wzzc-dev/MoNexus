@@ -305,6 +305,19 @@ async fn append_chat_text(
 }
 
 ///|
+/// Collect assistant reasoning for the live Chat surface. Thought chunks stay
+/// out of `chat_text`, so they never become an assistant message body.
+async fn append_chat_thinking(
+  state : HostState,
+  runtime : AgentSessionRuntime,
+  text : String,
+) -> Unit {
+  state.mutex.acquire()
+  runtime.chat_thinking.val = runtime.chat_thinking.val + text
+  state.mutex.release()
+}
+
+///|
 /// Write the MEMORY.md snapshot diff for a finished run. The artifact file is
 /// written before its event; the returned id is added to the final session
 /// record by `finalize_agent_session`.
@@ -666,6 +679,7 @@ async fn handle_agent_notification(
         "agent_thought_chunk" => {
           append_transcript(state, runtime, "\n[thought] " + text + "\n")
           append_turn_text(state, runtime, text)
+          append_chat_thinking(state, runtime, text)
         }
         _ => ()
       }
@@ -1672,6 +1686,7 @@ async fn handle_agent_start(
     active_prompts: Map([]),
     turn_text: Ref(""),
     chat_text: Ref(""),
+    chat_thinking: Ref(""),
     home,
     memory_before: memory_text,
     stderr_tail,
@@ -1913,6 +1928,8 @@ async fn handle_agent_send(
   let prompt_id = runtime.process.next_id("turn")
   runtime.active_prompts.set(prompt_id, turn)
   runtime.turn_text.val = ""
+  runtime.chat_text.val = ""
+  runtime.chat_thinking.val = ""
   let now = @async.now()
   let timestamp = @contracts.format_rfc3339(now)
   let updated = {
@@ -2361,6 +2378,7 @@ async fn handle_agent_resume(
     active_prompts: Map([]),
     turn_text: Ref(""),
     chat_text: Ref(""),
+    chat_thinking: Ref(""),
     home,
     memory_before,
     stderr_tail,

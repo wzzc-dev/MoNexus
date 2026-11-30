@@ -972,6 +972,11 @@ fn float_agent_message_entry(
   } else {
     (tr(model.lang, "System", "系统"), "", ui_dim(), ui_muted(), 9.5)
   }
+  let body = if message.role == @contracts.CHAT_MESSAGE_ROLE_ASSISTANT {
+    chat_visible_body(model, message.id, message.body)
+  } else {
+    message.body
+  }
   @views.column(
     [
       @views.row(
@@ -993,7 +998,7 @@ fn float_agent_message_entry(
         align=@style.CrossAlign::Center,
       ).frame(width~),
       @views.text(
-        message.body,
+        body,
         width~,
         align=@core.TextAlign::TextStart,
         wrap=true,
@@ -1084,7 +1089,7 @@ fn float_agent_pane(
           }
         }
       }
-      if model.chat_messages_in_flight && !model.chat_messages.is_empty() {
+      if model.chat_loading_older && !model.chat_messages.is_empty() {
         transcript_children.push(
           ui_meta(
             tr(
@@ -1095,30 +1100,65 @@ fn float_agent_pane(
           ),
         )
       }
-      let live = chat_live_tail(model)
-      if live != "" {
-        transcript_children.push(
-          @views.column(
-            [
-              @views.text(
-                bot.name + tr(model.lang, " · live", " · 实时"),
-                align=@core.TextAlign::TextStart,
-              )
-              .font(ui_font(9.5, 620))
-              .foreground(ui_text_color()),
-              @views.text(
-                live,
-                width~,
-                align=@core.TextAlign::TextStart,
-                wrap=true,
-              )
-              .font(ui_font(11.5, 400))
-              .foreground(ui_text_color()),
-            ],
-            spacing=4.0,
-            align=@style.CrossAlign::Start,
-          ).frame(width~),
-        )
+      if chat_turn_is_streaming(model) {
+        if model.chat_live_thinking != "" {
+          transcript_children.push(
+            @views.column(
+              [
+                @views.text(
+                  tr(model.lang, "Thought", "思考"),
+                  align=@core.TextAlign::TextStart,
+                )
+                .font(ui_font(9.0, 570))
+                .foreground(ui_dim()),
+                @views.text(
+                  ui_truncate(model.chat_live_thinking, width, 10.0),
+                  width~,
+                  align=@core.TextAlign::TextStart,
+                  wrap=false,
+                )
+                .font(ui_font(10.0, 400))
+                .foreground(ui_muted()),
+              ],
+              spacing=3.0,
+              align=@style.CrossAlign::Start,
+            ).frame(width~),
+          )
+        } else if model.chat_live_answer == "" &&
+          chat_session_active(model.chat_session_state) {
+          transcript_children.push(
+            ui_meta(tr(model.lang, "Thinking...", "思考中...")),
+          )
+        }
+        if model.chat_live_answer != "" {
+          let visible_answer = chat_visible_body(
+            model,
+            chat_reveal_live_key(model.chat_messages_chat),
+            model.chat_live_answer,
+          )
+          transcript_children.push(
+            @views.column(
+              [
+                @views.text(
+                  bot.name + tr(model.lang, " · live", " · 实时"),
+                  align=@core.TextAlign::TextStart,
+                )
+                .font(ui_font(9.5, 620))
+                .foreground(ui_text_color()),
+                @views.text(
+                  visible_answer,
+                  width~,
+                  align=@core.TextAlign::TextStart,
+                  wrap=true,
+                )
+                .font(ui_font(11.5, 400))
+                .foreground(ui_text_color()),
+              ],
+              spacing=4.0,
+              align=@style.CrossAlign::Start,
+            ).frame(width~),
+          )
+        }
       }
       if model.chat_pending_decision != "" {
         transcript_children.push(

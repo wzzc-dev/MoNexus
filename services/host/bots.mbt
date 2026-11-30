@@ -1879,17 +1879,30 @@ async fn handle_chat_read(
     }
   }
   let runtime_id = current.runtime_session_id
-  let transcript : AgentTranscript? = if runtime_id == "" {
+  let runtime_entry = if runtime_id == "" {
     None
   } else {
-    match state.agent_sessions.get(runtime_id) {
-      Some(runtime) => Some(runtime.transcript.val)
-      None =>
+    state.agent_sessions.get(runtime_id)
+  }
+  let transcript : AgentTranscript? = match runtime_entry {
+    Some(runtime) => Some(runtime.transcript.val)
+    None =>
+      if runtime_id == "" {
+        None
+      } else {
         match state.agent_transcripts.get(runtime_id) {
           Some(value) => Some(value)
           None => None
         }
-    }
+      }
+  }
+  let thinking = match runtime_entry {
+    Some(runtime) => runtime.chat_thinking.val
+    None => ""
+  }
+  let answer = match runtime_entry {
+    Some(runtime) => runtime.chat_text.val
+    None => ""
   }
   let mut cursor = requested
   let mut text = ""
@@ -1926,7 +1939,7 @@ async fn handle_chat_read(
       Err(_) => ""
     }
   }
-  let session_state = match state.agent_sessions.get(runtime_id) {
+  let session_state = match runtime_entry {
     Some(runtime) =>
       if runtime.pending.size() > 0 {
         @contracts.AGENT_SESSION_STATE_WAITING
@@ -1942,7 +1955,14 @@ async fn handle_chat_read(
     sink,
     request,
     client_request_id,
-    @contracts.chat_read_result(projected, cursor, text, pending),
+    @contracts.chat_read_result(
+      projected,
+      cursor,
+      text,
+      pending,
+      thinking~,
+      answer~,
+    ),
   )
 }
 

@@ -139,6 +139,7 @@ pub fn program_with_preferences(
       @moui.Subscription::batch([
         terminal_poll_subscription(model),
         chat_poll_subscription(model),
+        chat_reveal_subscription(model),
       ])
     },
   ).with_commands(commands=model => {

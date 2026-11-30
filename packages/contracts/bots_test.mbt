@@ -672,7 +672,16 @@ test "ADR-0017 P0.3 RPC result records round-trip" {
   }
   match
     chat_read_result_from_json(
-      round_trip_json(chat_read_result(session, 42L, "delta", "dec_1")),
+      round_trip_json(
+        chat_read_result(
+          session,
+          42L,
+          "delta",
+          "dec_1",
+          thinking="considering",
+          answer="hello",
+        ),
+      ),
     ) {
     Some(value) => {
       assert_eq(value.session_id, session.id)
@@ -680,6 +689,8 @@ test "ADR-0017 P0.3 RPC result records round-trip" {
       assert_eq(value.cursor, 42L)
       assert_eq(value.text, "delta")
       assert_eq(value.pending_decision, "dec_1")
+      assert_eq(value.thinking, "considering")
+      assert_eq(value.answer, "hello")
     }
     None => fail("chat.read result did not decode")
   }

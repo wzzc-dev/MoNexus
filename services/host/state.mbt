@@ -253,6 +253,9 @@ pub struct AgentSessionRuntime {
   /// Assistant-visible ACP text for the current turn; thought chunks and
   /// raw stdout never enter it.
   chat_text : Ref[String]
+  /// Assistant reasoning for the current turn. It is surfaced through
+  /// `chat.read` only and never projected into `chat.messages`.
+  chat_thinking : Ref[String]
   home : String
   memory_before : String
   /// Capability token for this session's stdio skill gateway ("" when skills

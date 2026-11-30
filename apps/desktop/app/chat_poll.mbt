@@ -1,9 +1,9 @@
 ///|
-/// The Chat surface polls `chat.messages` and `chat.read` on the same 250ms
-/// cadence as the project terminal. The subscription is model-driven, so a
-/// route change or a new-Chat draft cancels the timer instead of leaking host
-/// reads into another page.
-let chat_poll_interval_ms : Int32 = 250
+/// The Chat surface polls `chat.messages` and `chat.read` at 100ms so ACP
+/// token chunks paint as a stream instead of four coarse updates per second.
+/// The subscription is model-driven, so a route change or a new-Chat draft
+/// cancels the timer instead of leaking host reads into another page.
+let chat_poll_interval_ms : Int32 = 100
 
 ///|
 let chat_poll_dispatch : Ref[((Msg) -> Unit)?] = Ref(None)
@@ -33,6 +33,36 @@ pub async fn chat_poll_loop() -> Unit {
 }
 
 ///|
+/// The typewriter reveal repaints at 50ms while the newest answer still has
+/// characters left to show. This keeps a host that batches its reply visually
+/// streaming, and it stops as soon as the last character is on screen.
+let chat_reveal_interval_ms : Int32 = 50
+
+///|
+let chat_reveal_dispatch : Ref[((Msg) -> Unit)?] = Ref(None)
+
+///|
+let chat_reveal_generation : Ref[Int32] = Ref(0)
+
+///|
+pub fn chat_should_reveal(model : Model) -> Bool {
+  (model.page == Workroom || float_agent_visible(model)) &&
+  !model.composing_new_chat &&
+  chat_reveal_incomplete(model)
+}
+
+///|
+pub async fn chat_reveal_loop() -> Unit {
+  for ;; {
+    @async.sleep(chat_reveal_interval_ms)
+    match chat_reveal_dispatch.val {
+      Some(dispatch) => dispatch(ChatRevealTick)
+      None => ()
+    }
+  }
+}
+
+///|
 fn chat_poll_subscription(model : Model) -> @moui.Subscription[Msg] {
   if !chat_should_poll(model) {
     return @moui.Subscription::none()
@@ -48,6 +78,28 @@ fn chat_poll_subscription(model : Model) -> @moui.Subscription[Msg] {
         // A stale unmount must not clear the dispatch owned by the next Chat.
         if chat_poll_generation.val == generation {
           chat_poll_dispatch.val = None
+        }
+      })
+    },
+  )
+}
+
+///|
+fn chat_reveal_subscription(model : Model) -> @moui.Subscription[Msg] {
+  if !chat_should_reveal(model) {
+    return @moui.Subscription::none()
+  }
+  @moui.Subscription::timer(
+    key="chat-reveal",
+    label="Reveal the streaming Chat answer",
+    start=dispatch => {
+      let generation = chat_reveal_generation.val + 1
+      chat_reveal_generation.val = generation
+      chat_reveal_dispatch.val = Some(dispatch)
+      Some(fn() {
+        // A stale unmount must not clear the dispatch owned by the next Chat.
+        if chat_reveal_generation.val == generation {
+          chat_reveal_dispatch.val = None
         }
       })
     },
