@@ -807,6 +807,16 @@ pub async fn acp_new_session(
 }
 
 ///|
+/// DSH's ACP app answers `initialize` before its plugin tree has finished
+/// activating. A `session/new` sent in the same event-loop turn then fails
+/// with an internal "inactive context" error; the identical call succeeds a
+/// beat later. Treat only that signature as transient so real failures still
+/// surface immediately.
+fn is_transient_acp_session_error(message : String) -> Bool {
+  message.to_lower().contains("inactive context")
+}
+
+///|
 /// `session/new` with the host-owned MCP gateway list. Default callers keep
 /// the historical empty list.
 pub async fn acp_new_session_with(
@@ -814,8 +824,23 @@ pub async fn acp_new_session_with(
   cwd : String,
   mcp_servers : @json.Json,
 ) -> Result[String, String] {
-  let result = match
-    process.request("session/new", acp_new_session_params_with(cwd, mcp_servers)) {
+  let params = acp_new_session_params_with(cwd, mcp_servers)
+  let mut attempt = 0
+  let mut result = process.request("session/new", params)
+  while true {
+    match result {
+      Ok(_) => break
+      Err(message) =>
+        if attempt >= 4 || !is_transient_acp_session_error(message) {
+          break
+        }
+      _ => ()
+    }
+    attempt = attempt + 1
+    @async.sleep(50)
+    result = process.request("session/new", params)
+  }
+  let result = match result {
     Ok(value) => value
     Err(message) => return Err(message)
   }

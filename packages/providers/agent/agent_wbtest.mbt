@@ -38,3 +38,16 @@ test "default ACP adapter is the maintained Claude package" {
   assert_eq(args[0], "-y")
   assert_eq(args[1], "@agentclientprotocol/claude-agent-acp@0.113.0")
 }
+
+///|
+/// Only DSH's activation race is retried; every other handshake failure must
+/// be reported on the first attempt.
+test "only inactive-context handshake errors are transient" {
+  assert_true(is_transient_acp_session_error(
+    "ACP error response: {\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"details\":\"cannot create effect on inactive context\"}}",
+  ))
+  assert_false(is_transient_acp_session_error(
+    "ACP error response: {\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"details\":\"authentication required\"}}",
+  ))
+  assert_false(is_transient_acp_session_error("agent closed stdout before responding to session/new"))
+}
