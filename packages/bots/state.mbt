@@ -28,6 +28,7 @@ pub fn agent_transition_allowed(from : String, to : String) -> Bool {
       to == @contracts.AGENT_LIFECYCLE_RETIRED
     "suspended" => to == @contracts.AGENT_LIFECYCLE_ACTIVE ||
       to == @contracts.AGENT_LIFECYCLE_RETIRED
+    "retired" => to == @contracts.AGENT_LIFECYCLE_DELETED
     _ => false
   }
 }
@@ -140,7 +141,8 @@ pub fn project_content_mutable(state : String) -> Bool {
 
 ///|
 pub fn agent_metadata_mutable(state : String) -> Bool {
-  state != @contracts.AGENT_LIFECYCLE_RETIRED
+  state != @contracts.AGENT_LIFECYCLE_RETIRED &&
+  state != @contracts.AGENT_LIFECYCLE_DELETED
 }
 
 ///|

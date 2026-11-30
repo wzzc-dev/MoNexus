@@ -160,6 +160,18 @@ test "ADR-0017 state transitions reject terminal revival and no-ops" {
     ),
   )
   assert_true(
+    agent_transition_allowed(
+      @contracts.AGENT_LIFECYCLE_RETIRED,
+      @contracts.AGENT_LIFECYCLE_DELETED,
+    ),
+  )
+  assert_true(
+    !agent_transition_allowed(
+      @contracts.AGENT_LIFECYCLE_DELETED,
+      @contracts.AGENT_LIFECYCLE_ACTIVE,
+    ),
+  )
+  assert_true(
     chat_transition_allowed(
       @contracts.CHAT_STATE_ARCHIVED,
       @contracts.CHAT_STATE_ACTIVE,
@@ -217,6 +229,7 @@ test "archived objects are read-only and retired Agents are not revived" {
   assert_true(chat_content_mutable(@contracts.CHAT_STATE_ACTIVE))
   assert_true(!project_content_mutable(@contracts.PROJECT_STATE_ARCHIVED))
   assert_true(!agent_metadata_mutable(@contracts.AGENT_LIFECYCLE_RETIRED))
+  assert_true(!agent_metadata_mutable(@contracts.AGENT_LIFECYCLE_DELETED))
   assert_true(agent_metadata_mutable(@contracts.AGENT_LIFECYCLE_SUSPENDED))
   assert_true(
     !agent_transition_allowed(
@@ -286,6 +299,24 @@ test "archive and retirement guards require non-terminal sessions to end" {
   match validate_agent_retirement(agent, [ended]) {
     Ok(_) => ()
     Err(reason) => fail("Agent retirement should be allowed after session ends: " + reason)
+  }
+  match validate_agent_deletion(agent, [ended]) {
+    Ok(_) => fail("active Agent was deleted without retirement")
+    Err(reason) => assert_true(reason.contains("deleted"))
+  }
+  let retired = {
+    ..agent,
+    state: @contracts.AGENT_LIFECYCLE_RETIRED,
+    retired_at: "2026-11-27T00:03:00Z",
+  }
+  match validate_agent_deletion(retired, [session]) {
+    Ok(_) => fail("retired Agent deleted with a non-terminal AgentSession")
+    Err(reason) => assert_true(reason.contains("non-terminal"))
+  }
+  match validate_agent_deletion(retired, [ended]) {
+    Ok(_) => ()
+    Err(reason) =>
+      fail("Agent deletion should be allowed after retirement: " + reason)
   }
   match validate_chat_archive(chat, [ended]) {
     Ok(_) => ()

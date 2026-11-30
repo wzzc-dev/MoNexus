@@ -32,6 +32,12 @@ pub const AGENT_LIFECYCLE_SUSPENDED : String = "suspended"
 pub const AGENT_LIFECYCLE_RETIRED : String = "retired"
 
 ///|
+/// Terminal tombstone for a retired Agent the owner has deleted from the
+/// workspace. The projection is retained so historical sessions keep their
+/// Agent identity, but the Agent is absent from every list API.
+pub const AGENT_LIFECYCLE_DELETED : String = "deleted"
+
+///|
 pub const CHAT_STATE_ACTIVE : String = "active"
 
 ///|

@@ -361,6 +361,46 @@ async test "Bot and Chat RPC round-trip with idempotent create" {
   }
   assert_eq(retired.state, @contracts.AGENT_LIFECYCLE_RETIRED)
 
+  let delete_text = bots_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_agent_delete",
+      @contracts.METHOD_BOT_AGENT_DELETE,
+      @contracts.bot_agent_delete_params(
+        "cid_agent_delete",
+        created_agent.id,
+        "owner cleanup",
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let deleted = match
+    @contracts.agent_from_result(bots_host_result(delete_text)) {
+    Ok(value) => value
+    Err(message) => fail("bot.agent.delete result: " + message)
+  }
+  assert_eq(deleted.state, @contracts.AGENT_LIFECYCLE_DELETED)
+  let after_delete_text = bots_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_agent_list_after_delete",
+      @contracts.METHOD_BOT_AGENT_LIST,
+      @contracts.bot_agent_list_params(
+        "cid_agent_list_after_delete",
+        bot.id,
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let after_delete = match
+    @contracts.agents_from_result(bots_host_result(after_delete_text)) {
+    Ok(value) => value
+    Err(message) => fail("bot.agent.list after delete: " + message)
+  }
+  assert_eq(after_delete.length(), 0)
+
   let archive_text = bots_host_call(
     state,
     @contracts.RpcRequest::new(

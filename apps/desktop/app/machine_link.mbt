@@ -57,6 +57,7 @@ fn machine_notice(command : MachineCommand, detail : String) -> String {
     BotAgentCreate(_, _, name, _, _, _, _) => "agent created: " + name
     BotAgentSuspend(_, _) => "agent suspended"
     BotAgentRetire(_, _) => "agent retired"
+    BotAgentDelete(_, _) => "agent deleted"
     ProjectCatalog => "projects loaded"
     ProjectMembershipList => "project memberships loaded"
     ProjectMembershipAdd(_, _) => "project membership added"
@@ -1319,6 +1320,24 @@ async fn execute_machine_command(
           }
         Err(message) =>
           dispatch(ChatError("", "bot.agent.retire: " + message))
+      }
+    }
+    BotAgentDelete(agent_id, reason) => {
+      let id = request_id("cmd")
+      match
+        client.call_json(
+          id,
+          @contracts.METHOD_BOT_AGENT_DELETE,
+          @contracts.bot_agent_delete_params(id, agent_id, reason),
+        ) {
+        Ok(json) =>
+          match @contracts.agent_from_result(json) {
+            Ok(record) => dispatch(BotAgentMutated(record))
+            Err(message) =>
+              dispatch(ChatError("", "bot.agent.delete: " + message))
+          }
+        Err(message) =>
+          dispatch(ChatError("", "bot.agent.delete: " + message))
       }
     }
     ProjectCatalog => {

@@ -178,6 +178,26 @@ pub fn validate_agent_retirement(
 }
 
 ///|
+pub fn validate_agent_deletion(
+  agent : @contracts.AgentRecord,
+  sessions : Array[@contracts.AgentSession],
+) -> Result[Unit, String] {
+  if !agent_transition_allowed(
+    agent.state,
+    @contracts.AGENT_LIFECYCLE_DELETED,
+  ) {
+    return Err("Agent cannot transition to deleted from its current state")
+  }
+  for session in sessions {
+    if session.agent_id == agent.id &&
+      agent_session_is_nonterminal(session.state) {
+      return Err("Agent cannot be deleted while its AgentSession is non-terminal")
+    }
+  }
+  Ok(())
+}
+
+///|
 pub fn validate_chat_archive(
   chat : @contracts.ChatRecord,
   sessions : Array[@contracts.AgentSession],

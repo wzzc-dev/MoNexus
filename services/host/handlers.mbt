@@ -450,6 +450,7 @@ async fn handle_request(
     | @contracts.METHOD_BOT_AGENT_CREATE
     | @contracts.METHOD_BOT_AGENT_SUSPEND
     | @contracts.METHOD_BOT_AGENT_RETIRE
+    | @contracts.METHOD_BOT_AGENT_DELETE
     | @contracts.METHOD_CHAT_LIST
     | @contracts.METHOD_CHAT_GET
     | @contracts.METHOD_CHAT_CREATE

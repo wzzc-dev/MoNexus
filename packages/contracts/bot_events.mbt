@@ -33,6 +33,11 @@ pub const EVENT_BOT_AGENT_SUSPENDED : String = "bot.agent.suspended"
 pub const EVENT_BOT_AGENT_RETIRED : String = "bot.agent.retired"
 
 ///|
+/// Owner removal of a retired Agent. The event is an audit tombstone; the
+/// projection row is retained so old AgentSessions still resolve their Agent.
+pub const EVENT_BOT_AGENT_DELETED : String = "bot.agent.deleted"
+
+///|
 pub const EVENT_BOT_AGENT_UPDATED : String = "bot.agent.updated"
 
 ///|
@@ -242,6 +247,16 @@ pub fn bot_agent_suspended_payload(
 
 ///|
 pub fn bot_agent_retired_payload(
+  bot_id : String,
+  agent : AgentRecord,
+  reason : String,
+  actor : String,
+) -> @json.Json {
+  bot_agent_suspended_payload(bot_id, agent, reason, actor)
+}
+
+///|
+pub fn bot_agent_deleted_payload(
   bot_id : String,
   agent : AgentRecord,
   reason : String,
@@ -670,6 +685,11 @@ pub fn bot_agent_suspended_record(payload : @json.Json) -> AgentRecord? {
 
 ///|
 pub fn bot_agent_retired_record(payload : @json.Json) -> AgentRecord? {
+  bot_agent_created_record(payload)
+}
+
+///|
+pub fn bot_agent_deleted_record(payload : @json.Json) -> AgentRecord? {
   bot_agent_created_record(payload)
 }
 

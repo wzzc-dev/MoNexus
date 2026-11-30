@@ -87,6 +87,8 @@ async fn handle_bots_rpc(
         client_request_id,
         suspend=false,
       )
+    @contracts.METHOD_BOT_AGENT_DELETE =>
+      handle_bot_agent_delete(state, sink, request, client_request_id)
     @contracts.METHOD_CHAT_LIST =>
       handle_chat_list(state, sink, request, client_request_id)
     @contracts.METHOD_CHAT_GET =>
@@ -775,6 +777,54 @@ async fn handle_bot_agent_lifecycle(
   } else {
     state.store.retire_agent(agent_id, reason, now, actor)
   }
+  match result {
+    Ok(record) => {
+      state.sync_bots_events_after(before)
+      state.mutex.release()
+      send_machine_result(
+        state,
+        sink,
+        request,
+        client_request_id,
+        @contracts.agent_result(record),
+      )
+    }
+    Err(message) => {
+      state.mutex.release()
+      bots_domain_error(state, sink, request, client_request_id, message)
+    }
+  }
+}
+
+///|
+/// Tombstone a retired Agent. The row is retained for session history but the
+/// store excludes it from `list_agents`.
+async fn handle_bot_agent_delete(
+  state : HostState,
+  sink : Sink,
+  request : @contracts.RpcRequest,
+  client_request_id : String,
+) -> Unit {
+  let agent_id = match @contracts.bot_agent_id_param(request.params) {
+    Ok(value) => value
+    Err(message) => {
+      bots_param_error(state, sink, request, client_request_id, message)
+      return
+    }
+  }
+  let reason = @contracts.bot_reason_param(request.params)
+  let actor = @contracts.bot_actor_param(request.params)
+  let now = @contracts.format_rfc3339(@async.now())
+  state.mutex.acquire()
+  let before = match state.store.last_seq() {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      bots_domain_error(state, sink, request, client_request_id, message)
+      return
+    }
+  }
+  let result = state.store.delete_agent(agent_id, reason, now, actor)
   match result {
     Ok(record) => {
       state.sync_bots_events_after(before)

@@ -36,6 +36,11 @@ pub const METHOD_BOT_AGENT_SUSPEND : String = "bot.agent.suspend"
 pub const METHOD_BOT_AGENT_RETIRE : String = "bot.agent.retire"
 
 ///|
+/// Remove a retired Agent from the workspace. Only retired Agents can be
+/// deleted; the event keeps an audit tombstone for old sessions.
+pub const METHOD_BOT_AGENT_DELETE : String = "bot.agent.delete"
+
+///|
 pub const METHOD_CHAT_LIST : String = "chat.list"
 
 ///|
@@ -466,6 +471,15 @@ pub fn bot_agent_suspend_params(
 
 ///|
 pub fn bot_agent_retire_params(
+  client_request_id : String,
+  agent_id : String,
+  reason : String,
+) -> Map[String, @json.Json] {
+  bot_agent_suspend_params(client_request_id, agent_id, reason)
+}
+
+///|
+pub fn bot_agent_delete_params(
   client_request_id : String,
   agent_id : String,
   reason : String,

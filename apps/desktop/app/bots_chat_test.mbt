@@ -910,7 +910,7 @@ test "DSH Agent creation defaults to the ACP profile" {
 }
 
 ///|
-test "retired Agents are hidden from the Agents tab" {
+test "retired Agents stay visible and can be deleted" {
   let bot = p1_bot("bot_a", "Ada", ["claude-code"])
   let active = p1_agent(
     "agent_active",
@@ -932,14 +932,29 @@ test "retired Agents are hidden from the Agents tab" {
   let model = update(base, BotAgentsLoaded("bot_a", [active, retired]))
   let harness = test_harness_for_model(model)
   assert_true(harness.has_text("Active Worker"))
-  assert_false(harness.has_text("Retired Worker"))
+  assert_true(harness.has_text("Retired Worker"))
+  assert_true(harness.has_text("Delete"))
   let only_retired = update(base, BotAgentsLoaded("bot_a", [retired]))
   let retired_harness = test_harness_for_model(only_retired)
-  assert_true(
-    retired_harness.has_text(
-      "No active Agents. Retired Agents are hidden from this list.",
-    ),
+  assert_true(retired_harness.has_text("Retired Worker"))
+  let (_, delete_commands) = update_full(
+    model,
+    DeleteBotAgent("agent_retired"),
   )
+  assert_eq(delete_commands.length(), 1)
+  match delete_commands[0] {
+    BotAgentDelete(agent_id, _) => assert_eq(agent_id, "agent_retired")
+    _ => fail("expected bot.agent.delete")
+  }
+  let deleted = {
+    ..retired,
+    state: @contracts.AGENT_LIFECYCLE_DELETED,
+  }
+  let after = update(model, BotAgentMutated(deleted))
+  assert_eq(after.bot_agents.length(), 1)
+  assert_eq(after.bot_agents[0].id, "agent_active")
+  let after_harness = test_harness_for_model(after)
+  assert_false(after_harness.has_text("Retired Worker"))
 }
 
 ///|

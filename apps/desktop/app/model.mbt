@@ -1551,6 +1551,7 @@ pub(all) enum Msg {
   BotAgentMutated(@contracts.AgentRecord)
   SuspendBotAgent(String)
   RetireBotAgent(String)
+  DeleteBotAgent(String)
   BotProjectFilter(String)
   BotProjectFilterPicker(Bool)
   SelectProject(String)
@@ -1815,6 +1816,7 @@ pub(all) enum MachineCommand {
   BotAgentCreate(String, String, String, String, String, Array[String], String)
   BotAgentSuspend(String, String)
   BotAgentRetire(String, String)
+  BotAgentDelete(String, String)
   ProjectCatalog
   ProjectMembershipList
   ProjectMembershipAdd(String, String)
@@ -5348,19 +5350,32 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       }
     }
     BotAgentMutated(record) => {
+      let deleted = record.state == @contracts.AGENT_LIFECYCLE_DELETED
+      let message_state = if record.state == "" {
+        @contracts.AGENT_LIFECYCLE_ACTIVE
+      } else {
+        record.state
+      }
+      let message_suffix = if deleted {
+        tr(model.lang, " · Agent deleted", " · Agent 已删除")
+      } else {
+        tr(model.lang, " · Agent saved", " · Agent 已保存")
+      }
       let mut agents = model.bot_agents
       if record.bot_id == model.bot_agents_bot {
         let out : Array[@contracts.AgentRecord] = []
         let mut replaced = false
         for current in agents {
           if current.id == record.id {
-            out.push(record)
+            if !deleted {
+              out.push(record)
+            }
             replaced = true
           } else {
             out.push(current)
           }
         }
-        if !replaced {
+        if !replaced && !deleted {
           out.push(record)
         }
         agents = out
@@ -5376,18 +5391,13 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             args: "",
             specialty: "",
             busy: false,
-            message: (if record.state == "" {
-              @contracts.AGENT_LIFECYCLE_ACTIVE
-            } else {
-              record.state
-            }) +
-            tr(model.lang, " · Agent saved", " · Agent 已保存"),
+            message: message_state + message_suffix,
           },
-          chat_notice: tr(
-            model.lang,
-            "Agent record updated",
-            "Agent 记录已更新",
-          ),
+          chat_notice: if deleted {
+            tr(model.lang, "Agent deleted", "Agent 已删除")
+          } else {
+            tr(model.lang, "Agent record updated", "Agent 记录已更新")
+          },
         },
         bot_agent_list_commands(model, model.selected_bot),
       )
@@ -5415,6 +5425,18 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           ),
         },
         [BotAgentRetire(agent_id, "owner request")],
+      )
+    DeleteBotAgent(agent_id) =>
+      (
+        {
+          ..model,
+          chat_notice: tr(
+            model.lang,
+            "Deleting Agent...",
+            "正在删除 Agent...",
+          ),
+        },
+        [BotAgentDelete(agent_id, "owner request")],
       )
     BotProjectFilter(project_id) =>
       (

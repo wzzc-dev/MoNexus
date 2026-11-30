@@ -1627,6 +1627,7 @@ fn agent_lifecycle_label(model : Model, state : String) -> String {
     @contracts.AGENT_LIFECYCLE_SUSPENDED =>
       tr(model.lang, "suspended", "已暂停")
     @contracts.AGENT_LIFECYCLE_RETIRED => tr(model.lang, "retired", "已停用")
+    @contracts.AGENT_LIFECYCLE_DELETED => tr(model.lang, "deleted", "已删除")
     @contracts.AGENT_LIFECYCLE_PROVISIONING =>
       tr(model.lang, "provisioning", "创建中")
     "" => tr(model.lang, "unknown", "未知")
@@ -1677,7 +1678,16 @@ fn bot_agent_row(
       ),
     )
   }
-  if state != @contracts.AGENT_LIFECYCLE_RETIRED {
+  if state == @contracts.AGENT_LIFECYCLE_RETIRED {
+    actions.push(
+      ui_ghost_small(
+        tr(model.lang, "Delete", "删除"),
+        DeleteBotAgent(agent.id),
+      ),
+    )
+  }
+  if state != @contracts.AGENT_LIFECYCLE_RETIRED &&
+    state != @contracts.AGENT_LIFECYCLE_DELETED {
     actions.push(
       ui_ghost_small(
         tr(model.lang, "Retire", "停用"),
@@ -1963,7 +1973,7 @@ fn bot_agents_tab(model : Model) -> @moui.View[Msg] {
   let bot_record = bot_by_id(model.bots, bot_identity.id)
   let visible_agents : Array[@contracts.AgentRecord] = []
   for agent in model.bot_agents {
-    if agent.state != @contracts.AGENT_LIFECYCLE_RETIRED {
+    if agent.state != @contracts.AGENT_LIFECYCLE_DELETED {
       visible_agents.push(agent)
     }
   }
@@ -2005,19 +2015,11 @@ fn bot_agents_tab(model : Model) -> @moui.View[Msg] {
       .foreground(ui_dim()),
     )
   } else if visible_agents.is_empty() {
-    let message = if model.bot_agents.is_empty() {
-      tr(
-        model.lang,
-        "No Agents for this Bot yet. Create one by name and software below.",
-        "此 Bot 尚无 Agent。请在下方按名称和软件创建。",
-      )
-    } else {
-      tr(
-        model.lang,
-        "No active Agents. Retired Agents are hidden from this list.",
-        "没有可用的 Agent。已停用的 Agent 已从此列表隐藏。",
-      )
-    }
+    let message = tr(
+      model.lang,
+      "No Agents for this Bot yet. Create one by name and software below.",
+      "此 Bot 尚无 Agent。请在下方按名称和软件创建。",
+    )
     rows.push(
       @views.text(
         message,

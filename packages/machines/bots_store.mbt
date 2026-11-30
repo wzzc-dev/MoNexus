@@ -631,11 +631,12 @@ pub fn MachineStore::list_agents(
   try {
     let stmt = if bot_id == "" {
       self.conn.prepare(
-        "SELECT record_json FROM agents ORDER BY created_at ASC, id ASC",
+        "SELECT record_json FROM agents WHERE state<>'deleted' " +
+        "ORDER BY created_at ASC, id ASC",
       )
     } else {
       let prepared = self.conn.prepare(
-        "SELECT record_json FROM agents WHERE bot_id=?1 " +
+        "SELECT record_json FROM agents WHERE bot_id=?1 AND state<>'deleted' " +
         "ORDER BY created_at ASC, id ASC",
       )
       prepared.bind(index=1, bot_id)
@@ -1183,6 +1184,7 @@ fn apply_bots_event_raw(
   } else if event_type == @contracts.EVENT_BOT_AGENT_CREATED ||
     event_type == @contracts.EVENT_BOT_AGENT_SUSPENDED ||
     event_type == @contracts.EVENT_BOT_AGENT_RETIRED ||
+    event_type == @contracts.EVENT_BOT_AGENT_DELETED ||
     event_type == @contracts.EVENT_BOT_AGENT_UPDATED {
     match @contracts.bot_agent_updated_record(event.payload) {
       Some(record) => agent_put_raw(conn, record)
@@ -1637,7 +1639,8 @@ fn bot_live_agent_count(
 ) -> Int raise @sqlite3.SqliteError {
   bots_count_sql1(
     conn,
-    "SELECT COUNT(*) FROM agents WHERE bot_id=?1 AND state<>'retired'",
+    "SELECT COUNT(*) FROM agents WHERE bot_id=?1 " +
+    "AND state<>'retired' AND state<>'deleted'",
     bot_id,
   )
 }
@@ -2093,6 +2096,9 @@ pub fn MachineStore::update_agent(
   if current.state == @contracts.AGENT_LIFECYCLE_RETIRED {
     return Err("retired Agent is read-only")
   }
+  if current.state == @contracts.AGENT_LIFECYCLE_DELETED {
+    return Err("deleted Agent is read-only")
+  }
   if updated.bot_id != current.bot_id {
     return Err("Agent belongs to a different Bot")
   }
@@ -2191,8 +2197,9 @@ pub fn MachineStore::suspend_agent(
 }
 
 ///|
-/// Retire an Agent. Any non-terminal AgentSession must end first. Retirement is
-/// terminal for the runtime binding; use another Agent to change software.
+/// Retire an Agent. Any non-terminal AgentSession must end first. Retirement
+/// ends the runtime binding; use another Agent to change software. Retired
+/// Agents may later be tombstoned with `delete_agent`.
 pub fn MachineStore::retire_agent(
   self : MachineStore,
   agent_id : String,
@@ -2228,6 +2235,54 @@ pub fn MachineStore::retire_agent(
   match
     self.append_bots_event(
       @contracts.EVENT_BOT_AGENT_RETIRED,
+      @contracts.bot_event_subject(current.bot_id),
+      payload,
+      now,
+      current.org_id,
+    ) {
+    Ok(_) => Ok(record)
+    Err(message) => Err(message)
+  }
+}
+
+///|
+/// Tombstone a retired Agent. The projection row is kept so historical
+/// AgentSessions and Chat messages still resolve their Agent, while
+/// `list_agents` omits deleted rows. Deletion is terminal.
+pub fn MachineStore::delete_agent(
+  self : MachineStore,
+  agent_id : String,
+  reason : String,
+  now : String,
+  actor : String,
+) -> Result[@contracts.AgentRecord, String] {
+  let current = match self.get_agent(agent_id) {
+    Ok(Some(value)) => value
+    Ok(None) => return Err("Agent not found: " + agent_id)
+    Err(message) => return Err(message)
+  }
+  let sessions = match self.list_agent_bot_sessions(agent_id) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  match @bots.validate_agent_deletion(current, sessions) {
+    Ok(_) => ()
+    Err(message) => return Err(message)
+  }
+  let record = {
+    ..current,
+    state: @contracts.AGENT_LIFECYCLE_DELETED,
+    updated_at: now,
+  }
+  let payload = @contracts.bot_agent_deleted_payload(
+    current.bot_id,
+    record,
+    reason,
+    actor,
+  )
+  match
+    self.append_bots_event(
+      @contracts.EVENT_BOT_AGENT_DELETED,
       @contracts.bot_event_subject(current.bot_id),
       payload,
       now,

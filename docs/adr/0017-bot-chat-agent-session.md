@@ -156,7 +156,8 @@ legacy_aliases(
 | `provisioning` | `active` / `retired` | 创建完成或失败 | 必须满足 Bot 策略、cap、allowlist、权限子集；失败不产生可用 Agent。 |
 | `active` | `suspended` / `retired` | owner/策略操作 | 退役前结束其 active AgentSession，或要求先切换。 |
 | `suspended` | `active` / `retired` | owner 操作 | 恢复前重新校验 runtime binding、软件 allowlist 和 readiness。 |
-| `retired` | 无 | 退役 | 终端；要换软件/重新启用，创建新 Agent，不复活旧 binding。 |
+| `retired` | `deleted` | owner 删除 | 退役后可从工作区移除；只写审计墓碑，历史 AgentSession 仍可解析原 Agent 身份。 |
+| `deleted` | 无 | 无 | 终端；不在任何 Agent 列表中返回。 |
 
 `runtime_binding` 在 `provisioning` 期间确定，进入 `active` 后不可变。`runtime_binding` 至少包含软件/适配器标识、命令或 ACP 启动方式、模型 profile、工具/技能能力和版本/哈希；它不包含秘密。模型或软件变化必须产生新 Agent（或先退役再创建），不能修改原 Agent。
 
@@ -312,6 +313,7 @@ causation_id, correlation_id, idempotency_key, payload
 | `bot.archived` | `bot/<bot_id>` | 归档 | reason、active_session_count、actor | `bot.archive:<bot_id>:<client_request_id>`；终端 V1。 |
 | `bot.agent.created` | `bot/<bot_id>` | 创建 Agent | agent_id(`agw_`)、runtime_binding_hash、permission_scope_hash、create_policy、decision_id(若有)、actor、source | `agent.create:<bot_id>:<client_request_id>`；重复返回同一 Agent。 |
 | `bot.agent.suspended` / `bot.agent.retired` | `bot/<bot_id>` | 暂停/退休 | agent_id、reason、actor | `agent.state:<agent_id>:<request_id>`；重复状态变化返回同一结果。 |
+| `bot.agent.deleted` | `bot/<bot_id>` | 删除已退休 Agent | agent_id、reason、actor | `agent.delete:<agent_id>:<request_id>`；仅 `retired` 可删除，投影保留为审计墓碑但不进入列表。 |
 | `bot.agent.creation_denied` | `bot/<bot_id>` | 创建被 Off/Ask/限额/allowlist 拒绝 | requested_software、reason、policy_snapshot_hash、decision_id(若有)、actor | `agent.create.denied:<bot_id>:<client_request_id>`；只审计，不创建 Agent。 |
 | `bot.memory.write.requested` | `bot/<bot_id>` | Agent 请求写共享记忆 | entry_id、agent_session_id、agent_id、digest、requested_scope、actor | `memory.write.request:<bot_id>:<client_request_id>`；只有通过权限/敏感内容检查后才可写 committed。 |
 | `bot.memory.write.committed` | `bot/<bot_id>` | 记忆写入成功 | entry_id、agent_session_id、agent_id、bytes、digest、decision_id、artifact_id | `memory.write:<bot_id>:<entry_id>`；同一 entry 不重复写。 |
