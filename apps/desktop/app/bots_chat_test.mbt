@@ -891,6 +891,25 @@ test "Agent lifecycle uses bot.agent RPC commands and name-only creation" {
 }
 
 ///|
+test "DSH Agent creation defaults to the ACP profile" {
+  let bot = p1_bot("bot_a", "Ada", ["dsh"])
+  let model = update(Model::new(), BotsLoaded([bot]))
+  let model = update(model, OpenBotDetail("bot_a"))
+  let model = update(model, AgentDraftName("AAA"))
+  let model = update(model, AgentDraftSoftware("dsh"))
+  let (_, commands) = update_full(model, BotAgentCreateSubmit)
+  assert_eq(commands.length(), 1)
+  match commands[0] {
+    BotAgentCreate(_, _, _, _, launch_kind, args, command) => {
+      assert_eq(launch_kind, @contracts.RUNTIME_LAUNCH_ACP)
+      assert_eq(command, "dsh")
+      assert_eq(args, ["--profile", "acp"])
+    }
+    _ => fail("expected bot.agent.create")
+  }
+}
+
+///|
 test "startup route metadata round-trips for base and id routes" {
   defer @env.unset_env_var("MONEXUS_ROUTE")
   defer @env.unset_env_var("MONEXUS_SCENE_PAGE")

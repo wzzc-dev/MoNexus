@@ -1000,6 +1000,33 @@ fn bots_permission_snapshot(
 }
 
 ///|
+/// Existing DSH Agents may predate the form default and store no arguments.
+/// Their automation surface still lives behind `dsh --profile acp`, so use
+/// that profile at launch instead of failing the handshake. Explicit commands
+/// and arguments remain authoritative.
+fn chat_agent_launch_binding(
+  agent : @contracts.AgentRecord,
+) -> (String, Array[String]) {
+  let binding = agent.runtime_binding
+  if binding.launch_kind != @contracts.RUNTIME_LAUNCH_ACP ||
+    binding.software_id.trim().to_lower() != "dsh" {
+    return (binding.command, binding.args)
+  }
+  let command = if binding.command.trim() == "" {
+    "dsh"
+  } else {
+    binding.command
+  }
+  let executable = command.trim().to_lower()
+  if binding.args.is_empty() &&
+    (executable == "dsh" || executable.ends_with("/dsh")) {
+    (command, ["--profile", "acp"])
+  } else {
+    (command, binding.args)
+  }
+}
+
+///|
 async fn handle_chat_agent_session_start(
   state : HostState,
   sink : Sink,
@@ -1356,12 +1383,13 @@ async fn handle_chat_agent_session_start(
   } else {
     @contracts.AGENT_MODE_STDOUT
   }
+  let (launch_command, launch_args) = chat_agent_launch_binding(agent)
   let start_params = @contracts.agent_start_params(
     "chat-start-" + starting.id,
     agent.id,
     mode,
-    agent.runtime_binding.command,
-    agent.runtime_binding.args,
+    launch_command,
+    launch_args,
     session_root,
     workspace.id,
     worktree_id,

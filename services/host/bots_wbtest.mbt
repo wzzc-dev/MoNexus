@@ -84,6 +84,41 @@ fn bots_host_agent(bot : @contracts.BotRecord) -> @contracts.AgentRecord {
 }
 
 ///|
+test "chat launch defaults an existing DSH Agent to the acp profile" {
+  let binding = @contracts.RuntimeBinding::new(
+    software_id="dsh",
+    adapter_id="acp",
+    launch_kind=@contracts.RUNTIME_LAUNCH_ACP,
+    command="dsh",
+    args=[],
+    model_profile="",
+    hash="sha256:dsh",
+  )
+  let agent = @contracts.AgentRecord::new(
+    id=@contracts.new_agent_id(7_104L),
+    org_id=@contracts.ORG_LOCAL,
+    bot_id=@contracts.new_bot_id(7_105L),
+    name="DSH Worker",
+    runtime_binding=binding,
+    created_at="2026-11-27T04:00:03Z",
+    state=@contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  let (command, args) = chat_agent_launch_binding(agent)
+  assert_eq(command, "dsh")
+  assert_eq(args, ["--profile", "acp"])
+  let explicit = {
+    ..agent,
+    runtime_binding: {
+      ..binding,
+      args: ["--profile", "dev"],
+    },
+  }
+  let (explicit_command, explicit_args) = chat_agent_launch_binding(explicit)
+  assert_eq(explicit_command, "dsh")
+  assert_eq(explicit_args, ["--profile", "dev"])
+}
+
+///|
 fn bots_host_chat(title : String) -> @contracts.ChatRecord {
   @contracts.ChatRecord::new(
     id=@contracts.new_chat_id(7_102L),

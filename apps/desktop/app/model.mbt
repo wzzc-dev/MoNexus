@@ -3107,6 +3107,33 @@ fn split_command_args(value : String) -> Array[String] {
 }
 
 ///|
+/// DSH exposes its automation surface through the `acp` profile. Agents whose
+/// software is `dsh` therefore default to `dsh --profile acp` instead of the
+/// Claude adapter; an explicit command or argument list still wins.
+fn agent_launch_defaults(
+  software : String,
+  launch_kind : String,
+  command : String,
+  args : Array[String],
+) -> (String, Array[String]) {
+  if launch_kind != @contracts.RUNTIME_LAUNCH_ACP ||
+    software.trim().to_lower() != "dsh" {
+    return (command, args)
+  }
+  let resolved = if command.trim() == "" {
+    "dsh"
+  } else {
+    command
+  }
+  let executable = resolved.trim().to_lower()
+  if args.is_empty() && (executable == "dsh" || executable.ends_with("/dsh")) {
+    (resolved, ["--profile", "acp"])
+  } else {
+    (resolved, args)
+  }
+}
+
+///|
 fn project_by_id(
   records : Array[@contracts.ProjectRecord],
   id : String,
@@ -5221,7 +5248,6 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       let draft = model.agent_draft
       let bot = bot_by_id(model.bots, model.selected_bot)
       let bot_id = model.selected_bot
-      let args = split_command_args(draft.args)
       if bot is None {
         (
           {
@@ -5288,6 +5314,12 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           Some(record) => record.org_id
           None => ""
         }
+        let (command, args) = agent_launch_defaults(
+          draft.software,
+          draft.launch_kind,
+          draft.command,
+          split_command_args(draft.args),
+        )
         (
           {
             ..model,
@@ -5309,7 +5341,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               draft.software,
               draft.launch_kind,
               args,
-              draft.command,
+              command,
             ),
           ],
         )
