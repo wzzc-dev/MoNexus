@@ -86,7 +86,7 @@ team/<team_id>/plan/<plan_id>/<plan_version>/node/<node_id>/attempt/<n>
 |---|---|---|
 | `wall_ms` | 毫秒 | 执行墙钟时间 |
 | `model_tokens` | token | Agent 模型调用；command Run 可为 0 |
-| `cost_micros` | 微美元 | 统一成本归集；未知时为 0 并标 `unknown` |
+| `cost_micros` | 微美元 | 统一成本归集；未知时标 `cost_unknown`，结算按 reserved 保守记账，不把 0 当真实成本 |
 
 预算层级：Team、Plan、PlanNode、Run。每层都有 cap；`remaining = cap - reserved - spent`。
 
