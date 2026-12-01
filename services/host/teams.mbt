@@ -600,7 +600,7 @@ async fn handle_team_update(
   )
   state.mutex.release()
   match outcome {
-    Ok(@contracts.TeamApplied) =>
+    Ok(@contracts.TeamApplied) => {
       send_machine_result(
         state,
         sink,
@@ -608,6 +608,11 @@ async fn handle_team_update(
         client_request_id,
         @contracts.team_result(updated),
       )
+      // Attaching/replacing the execution workspace is the last missing
+      // precondition for an approved Plan. Wake the scheduler so Tasks move
+      // planned/blocked -> ready without waiting for an unrelated event.
+      dispatch_queued(state)
+    }
     Ok(@contracts.TeamVersionConflict) =>
       team_rpc_error(
         state,
