@@ -510,7 +510,7 @@ Task 新增（全部可空/默认，旧记录不序列化）：
 | `budget_reserved` | `BudgetUsage` | 全 0 | `budget_reserved` | 当前预占聚合 |
 | `budget_spent` | `BudgetUsage` | 全 0 | `budget_spent` | 已结算聚合 |
 
-`attempt` 沿用现有 Task 字段，不新增第二份。`budget` 仍是 cap，不混入 reserved/spent。
+`attempt` 沿用现有 Run 字段，不新增第二份，也不在 Task 上复制；Task 的重试链由该 Task 的 Run `attempt` 投影。`budget` 仍是 cap，不混入 reserved/spent。
 
 Run 新增：
 
@@ -538,7 +538,7 @@ ALTER TABLE runs ADD COLUMN cost_unknown INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN settled_at TEXT NOT NULL DEFAULT '';
 ```
 
-迁移沿用现有 `task_store.mbt` 的幂等模式：baseline 每次打开都重跑，重复列错误按已存在处理；不删除、不改写旧列。
+迁移沿用现有 `task_store.mbt` 的幂等模式：baseline 每次打开都重跑，重复列错误按已存在处理；不删除、不改写旧列。顺序固定为“先建表/加列，全部成功后才写 `meta.schema_version=3`”；任一步失败则本次 `open` 返回错误且不写新版本，重开可重试。S3a 不提供降级迁移；旧版本二进制打开 v3 库必须继续拒绝，S3a 只保证 v2→v3 向前迁移与旧数据保留。
 
 #### 11.4.3 事件 payload
 
@@ -640,6 +640,24 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 - `rebase`：`to_node_id` 必须是新 Plan 的节点，且该节点 `task_id` 为空或等于旧 Task id；Task 身份和 Run 历史保留，`plan_id`/`plan_version`/`plan_node_id` 更新为新节点。
 
 校验规则：v1 的 `replan_from_plan_id`/`replan_from_version` 必须为空/0，`replan_dispositions` 必须为空；v2+ 的 `replan_from_plan_id`/`replan_from_version` 必须等于紧邻的上一版，且上一版必须 `approved`、`rejected`、`superseded` 或 `withdrawn`；上一版所有非终态 Task 必须恰好出现一次；不得出现其他 Task；`to_node_id` 不得被两个处置复用；`keep`/`rebase` 的目标节点不得已有不同 `task_id`，且必须为空或等于旧 Task id。任一失败返回 `invalid_plan`，零 Task/Plan/Event 写入。批准时先应用处置，再物化未承载的新节点，最后 supersede 旧 Plan。
+
+#### 11.4.6 S3a contract test 清单（实现前先写测试）
+
+- `packages/contracts/team_test.mbt`：
+  - `BudgetUsage` / `BudgetReservation` JSON round-trip；`status` 只能是 `reserved`/`settled`/`released`，`release_reason` 只能是空/`expired`/`aborted`；`reserved` 状态要求 `actual` 全 0。
+  - Task 新增字段 round-trip；普通 Task 与普通 Run 的 JSON 不出现任何 S3a 新 key；既有 `Run.budget_reservation_id` 保持 round-trip。
+  - Replan：空处置不改变旧 Plan hash；版本链不匹配、遗漏/重复/无关 Task、`cancel` 带 `to_node_id`、`keep` 字段不一致、`rebase` 目标冲突全部整体拒绝。
+  - `merge_conflict` Decision kind 与 `retry`/`cancel` options 可解析；`team.merge.retry` 的结果/错误形状在 contract 层可构造。
+- `packages/machines/team_store_test.mbt`：
+  - v2→v3 迁移保留旧 Team/Plan/Handoff/Task/Run，创建 `budget_reservations`，schema stamp 为 3；重复打开幂等。
+  - 迁移失败不写 `schema_version=3`；v4 数据库仍被拒绝；不承诺降级迁移。
+  - 同一 `stable_key` 只能有一条 reservation；reserve→settle/release 状态转换与按 run/task/team 查询正确。
+- `services/host/teams_wbtest.mbt`：
+  - `team.run.status` 只读、不 append 事件；省略 `plan_id` 取最近 approved；`plan_id`/`plan_version` 不匹配返回 `invalid`。
+  - `budget.get` 作用域优先级 run > task > plan > team；跨作用域不一致返回 `invalid`。
+  - `team.merge.retry` 只接受已回答的 `merge_conflict` Decision 的 `retry` option 且作用域完全匹配；重复调用返回同一 `merge_id`，不重复入队。
+
+证据必须记录测试名、命令、退出码、迁移前后 schema 版本，以及涉及的 Team/Plan/Task/Run/Reservation/Decision id；只报“测试全绿”不算通过。
 
 ## 12. 安全与 redaction
 

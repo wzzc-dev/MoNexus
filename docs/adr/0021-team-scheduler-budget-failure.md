@@ -265,7 +265,7 @@ Task 增加（存储字段名以 ADR-0020 §11.4 与 S1 实现为准；`node_id`
 - `team_id`、`plan_id`、`plan_version`、`plan_node_id`；
 - `assignee_bot_id`、`depends_on[]`；
 - `acceptance`、`evidence_required`；
-- `failure_kind`、`attempt`、`dead_lettered`；
+- `failure_kind`、`dead_lettered`；`attempt` 只在 Run 上，不复制到 Task；
 - `budget`（cap，沿用现有字段）、`budget_reserved`、`budget_spent`。
 
 Run 增加：
