@@ -2,7 +2,7 @@
 
 - **状态**：manual baseline 已完成，并在当前 S1 构建 `d200527` 上重跑；Team/Plan/Handoff/Review runtime 尚未实现（S1 仅有 contracts/schema/RPC skeleton）
 - **目标**：只用现有 Project/Task/Run/Evidence/Decision/Audit primitives，串一次“复现 → 修复 → 独立验证”的完整证据链
-- **结论**：现有执行与证据底座可用；Team 层、预算、DAG、Handoff、强制 Worktree 隔离仍缺失。Gate 0 未通过，不得据此宣称 Team Lite 已实现
+- **结论**：现有执行与证据底座可用；Team 层、预算、DAG、Handoff、强制 Worktree 隔离仍缺失。G0A 的 baseline 证据成立，但 Gate 0 整体未通过，不得据此宣称 Team Lite 已实现
 
 ## 1. 选定的真实失败
 
@@ -37,7 +37,7 @@ The value identifier exec_raise is unbound.
 | project | `prj_01M8R8QPF65WWPDSYF0000000E` |
 | workspace | `wsp_01M8R8QJAR5WWPDSYF00000008`，root `/tmp/monexus-dogfood-current-20261201`（detached `e610874b`） |
 
-**本轮意义**：这次不是复用旧 binary。host 从当前 S1 分支 `d200527` 重新构建，并重跑了 Repro、Fix、独立 Verify 和负向证据门；因此 Task/Run/Evidence/Decision 的结论与当前 S1 构建一致。S1 runtime 仍未实现，Gate 0 的 Team 运行门槛仍不能打勾。
+**本轮意义**：这次不是复用旧 binary。host 从当前 S1 分支 `d200527` 重新构建，并重跑了 Repro、Fix、独立 Verify 和负向证据门；因此 Task/Run/Evidence/Decision 的结论与当前 S1 构建一致。S1 runtime 仍未实现，G0B 的 Team 运行门槛仍不能打勾。
 
 **环境限制**：fresh worktree 直连下载 55 MB Skia 速度过慢（约 17 KB/s）；本轮 Run 显式设置 `HTTPS_PROXY/HTTP_PROXY/ALL_PROXY=http://127.0.0.1:7890` 后完成。该代理是当前机器环境条件，不是产品能力，报告不把它当成 Team Lite 的验收项。
 
@@ -158,15 +158,16 @@ Owner 选择 `fail`：
 
 这些缺口与 ADR-0020/0021 的假设一致，不需要推翻模型；但必须在 S1–S5 的实现验收中逐项关闭，不能把本次 dogfood 当成 Team 已自动化。
 
-## 6. Gate 0 判定
+## 6. G0A / G0B 判定
 
-**场景 1：当前 S1 构建 `d200527` 已产出真实证据；S1 契约基础已完成；Team Lite runtime 尚未实现。**
+**场景 1（G0A）：当前 S1 构建 `d200527` 已产出真实证据；S1 契约基础已完成；Team Lite runtime 尚未实现。**
 
 - 可以打勾：场景 1 用当前构建重跑了失败复现、修复、独立 verify、负向证据门、Decision 与 audit。
 - 可以打勾：S1 contracts/schema/migration/RPC 已完成（Draft PR #58，CI 双绿）。
 - 可以打勾：S2 Plan compiler/approval 已完成（Draft PR #59，`b0389e7`，768/768 测试、CI 双绿）。
-- 不可以打勾：Team/Plan/Handoff/Review runtime、DAG 调度、预算硬停、强制 Worktree 隔离、跨 Bot 协作。
-- Gate 0 结论：**文档、S1/S2 契约与编译基础、当前构建的 fix-CI 证据已就绪，但 Team 运行门槛尚未满足；S3 还缺 §6 的 S3a 契约增量，且待 owner 明确授权。**
+- 不可以打勾：Team/Plan/Handoff/Review runtime、DAG 调度、预算硬停、强制 Worktree 隔离、跨 Bot 协作（G0B）。
+- G0A 结论：**文档、S1/S2 契约与编译基础、当前构建的 fix-CI 证据已就绪；owner 对 ADR/UI 的逐项审阅、§5.4 决策 8–9 与 S3a 授权仍待确认。**
+- G0B 结论：**Team 运行门槛尚未满足；S3 先补 S3a 契约增量，S3/S4 再产出真实运行证据。**
 
 ## 7. 复跑方式（给下一个 Agent）
 

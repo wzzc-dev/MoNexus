@@ -1,6 +1,6 @@
 # ADR-0021：Team 调度、预算、失败与 Worktree 集成
 
-- 状态：Proposed（Phase 0 冻结候选；Gate 0 通过后 Accepted）
+- 状态：Proposed（Phase 0 冻结候选；G0A 决策确认后冻结，G0B 通过后 Accepted）
 - 日期：2026-12-01
 - 依据：ADR-0004、0006、0012、0014、0017、0020；`packages/contracts/task.mbt`、`trigger.mbt`；`services/host/tasks.mbt`、`recovery.mbt`、`triggers.mbt`
 - 关系：本 ADR 定义 Team Lite 如何在现有 Task/Run、每机器容量、Worktree lease、policy/Decision、A1 远端 runtime 和 A3 Trigger 之上调度。**不新增第二套 scheduler、executor、approval queue 或 event store。**
@@ -315,14 +315,14 @@ Decision 绑定 Plan/Task/Run 作用域和过期时间；不能转移给其他 T
 
 ### 8.3 停止条件
 
-无法证明以下任一项时，Gate 0 不通过、不得进入实现：
+无法证明以下任一项时，G0B 不通过、不得进入 beta：
 
 - 无重复执行；
 - 无静默超支；
 - 无假成功（`unverifiable` 永不 success）；
 - 无 secret 进入事件/日志/Handoff。
 
-## 9. 非目标与 Gate 0 决策
+## 9. 非目标与 G0A 决策
 
 ### 9.1 非目标
 
@@ -335,14 +335,14 @@ Decision 绑定 Plan/Task/Run 作用域和过期时间；不能转移给其他 T
 - 离线远端审批；
 - 多 Bot 群聊。
 
-### 9.2 Gate 0 需 owner 确认
+### 9.2 G0A 需 owner 确认
 
-1. 版本标签：V0.3 Team Lite（或改为 V0.2.1）。
-2. Team 成员只放 Bot，Agent 执行时分配。
-3. Handoff 是一等 `hnd_` 对象。
-4. Review 只是投影，不建持久表。
-5. V0.3 不放开多 Bot Chat。
-6. V0.3 不做自适应自动拆解。
-7. 本地 Team Lite 优先，A1 远端 beta 作为 V0.3 内验证项。
-8. 预算三维度：`wall_ms`、`model_tokens`、`cost_micros`。
-9. 合并冲突停为 `merge_conflict` Decision，不做自动 ours/theirs。
+1. ✅ 版本标签：V0.3 Team Lite（owner 2026-12-01 确认）。
+2. ✅ Team 成员只放 Bot，Agent 执行时分配。
+3. ✅ Handoff 是一等 `hnd_` 对象。
+4. ✅ Review 只是投影，不建持久表。
+5. ✅ V0.3 不放开多 Bot Chat。
+6. ✅ V0.3 不做自适应自动拆解。
+7. ✅ 本地 Team Lite 优先，A1 远端 beta 作为 V0.3 内验证项。
+8. ⬜ 预算三维度：`wall_ms`、`model_tokens`、`cost_micros`（待 owner 确认）。
+9. ⬜ 合并冲突停为 `merge_conflict` Decision，不做自动 ours/theirs（待 owner 确认）。

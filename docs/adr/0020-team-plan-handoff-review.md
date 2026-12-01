@@ -1,6 +1,6 @@
 # ADR-0020：Team / Plan / Handoff / Review 领域模型
 
-- 状态：Proposed（Phase 0 冻结候选；Gate 0 通过后 Accepted）
+- 状态：Proposed（Phase 0 冻结候选；G0A 决策确认后冻结，G0B 通过后 Accepted）
 - 日期：2026-12-01
 - 依据：ADR-0004、0005、0006、0012、0014、0017；`packages/contracts/task.mbt`、`agent.mbt`、`bot_events.mbt`、`bots_rpc.mbt`；`services/host/tasks.mbt`、`agents.mbt`
 - 关系：本 ADR 在现有 Bot/Chat/AgentSession、Task/Run/Decision/Evidence/Worktree 之上增加 Team 协作层。不改变 ADR-0017 的 Bot 身份、Chat 线程和 Agent 执行器边界，不把 Team 做成组织/HR/群聊。
@@ -416,12 +416,14 @@ Review 投影不能直接改 Task/Run/Plan；所有变更必须回到 Decision/E
 
 **V0.3 非目标**：组织架构/HR/绩效/薪酬、复杂审批流、群聊、嵌套 Team、动态“招聘 Bot”、自适应自动拆解、Review 持久对象、第二套事件/调度/审批系统、插件市场、Mobile、完整 IDE。
 
-Gate 0 仍需 owner 明确：
+G0A 决策（owner 2026-12-01 已确认 1–7）：
 
-1. 版本标签（V0.3 或 V0.2.1）；
-2. Team 成员只放 Bot、Agent 执行时分配；
-3. Handoff 作为 `hnd_` 一等对象；
-4. Review 只做投影；
-5. V0.3 不开放多 Bot Chat；
-6. V0.3 不做自适应拆解；
-7. 本地 Team Lite 先于远端 beta。
+1. ✅ 版本标签：V0.3 Team Lite；
+2. ✅ Team 成员只放 Bot、Agent 执行时分配；
+3. ✅ Handoff 作为 `hnd_` 一等对象；
+4. ✅ Review 只做投影；
+5. ✅ V0.3 不开放多 Bot Chat；
+6. ✅ V0.3 不做自适应拆解；
+7. ✅ 本地 Team Lite 先于远端 beta。
+
+仍未决：ADR-0021 §9.2 的 8–9（预算三维度、`merge_conflict` 停机）。
