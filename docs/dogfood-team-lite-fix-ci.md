@@ -137,7 +137,7 @@ Owner 选择 `fail`：
 - 每个 Run 自动创建独立 git worktree；Fix 与 Verify 确实在各自 worktree 中运行。
 - verify 通过才 `succeeded`；verify 失败进入 `waiting_approval` 并创建 Decision，不会静默成功。
 - Evidence 保存 verify 输出、exit code 和 artifact 引用；Task 正确汇总 Run 结果。
-- `idempotency_key` 可用于防重复创建。
+- `idempotency_key` 可用于防重复创建：用同一 key 重放 `run.create` 返回原 Run `run_01M8R3B5TJ5WWPDSYF000000KY`，没有产生第二个 Run。
 
 ## 5. 与 Phase 0 计划的缺口
 
