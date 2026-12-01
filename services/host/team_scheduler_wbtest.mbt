@@ -1017,3 +1017,174 @@ async test "unverifiable Run never auto-retries and waits for the owner" {
   assert_eq(pending.length(), 1)
 }
 
+///|
+/// G0B scenario 3 at scheduler level: an upstream Task that is succeeded with
+/// verified evidence must still keep a cross-Bot downstream Task blocked until
+/// a Handoff is accepted; accepting it must release the Task in the same turn.
+async test "accepted Handoff releases the blocked downstream Task" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-handoff-sched-test",
+    false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(
+    state,
+    auto=true,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_301L) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, reviewer, 9_302L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [
+    teams_host_node("node_a", "Reproduce", builder, [], false),
+    teams_host_node("node_b", "Verify", reviewer, ["node_a"], true),
+  ]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (_plan, decision) = teams_host_propose(
+    state,
+    team.id,
+    nodes,
+    [@contracts.PlanEdge::new(from_node_id="node_a", to_node_id="node_b")],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let task_a = sched_task_by_node(state, team.id, "node_a")
+  let task_b = sched_task_by_node(state, team.id, "node_b")
+  assert_eq(task_a.status, @contracts.TASK_STATUS_READY)
+  assert_eq(task_b.status, @contracts.TASK_STATUS_BLOCKED)
+  match transition_task(
+    state,
+    task_a.id,
+    @contracts.TASK_STATUS_RUNNING,
+    summary="handoff fixture",
+  ) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let run_a = sched_runs(state, task_a.id)[0]
+  for status in [
+    @contracts.RUN_STATUS_RUNNING,
+    @contracts.RUN_STATUS_VERIFYING,
+    @contracts.RUN_STATUS_SUCCEEDED,
+  ] {
+    match transition_run(
+      state,
+      run_a.id,
+      status,
+      stop_reason=if status == @contracts.RUN_STATUS_SUCCEEDED {
+        "verified"
+      } else {
+        ""
+      },
+    ) {
+      Ok(_) => ()
+      Err(message) => fail(message)
+    }
+  }
+  let now = "2026-12-01T00:50:00Z"
+  let evidence = {
+    ..@contracts.EvidenceRecord::new(
+      id="evd_01TEST000000000000000000H1",
+      run_id=run_a.id,
+      name="command output",
+      kind="command",
+      command="moon test",
+      started_at=now,
+    ),
+    exit_code: 0,
+    passed: true,
+    finished_at: now,
+  }
+  state.mutex.acquire()
+  let recorded = state.append_evidence_event(
+    @contracts.EVENT_RUN_EVIDENCE,
+    evidence.id,
+    evidence.to_json(),
+    evidence,
+    match state.store.get_run(run_a.id) {
+      Ok(Some(value)) => value
+      _ => run_a
+    },
+  )
+  state.mutex.release()
+  match recorded {
+    Ok(_) => ()
+    Err(message) => fail("cannot record evidence: " + message)
+  }
+  update_task_rollup_for_run(state, run_a.id)
+  assert_eq(
+    sched_task_by_node(state, team.id, "node_a").status,
+    @contracts.TASK_STATUS_SUCCEEDED,
+  )
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let blocked_after_upstream = sched_task_by_node(state, team.id, "node_b")
+  assert_eq(blocked_after_upstream.status, @contracts.TASK_STATUS_BLOCKED)
+  let blocked_events = teams_host_events(
+    state,
+    @contracts.EVENT_TEAM_SCHEDULE_BLOCKED,
+  )
+  assert_true(blocked_events.length() > 0)
+  let latest_blocked = blocked_events[blocked_events.length() - 1]
+  assert_true(latest_blocked.payload.stringify().contains("handoff_missing"))
+  let handoff = teams_host_handoff_submit(
+    state,
+    task_a.id,
+    blocked_after_upstream.id,
+    @contracts.HandoffVerification::new(
+      status=@contracts.HANDOFF_VERIFICATION_VERIFIED,
+      evidence_ids=[evidence.id],
+      commands=["moon test"],
+    ),
+    "cid_handoff_sched",
+    "req_handoff_sched",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let accepted = teams_host_handoff_accept(
+    state,
+    handoff.id,
+    handoff.hash,
+    "cid_accept_sched",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  ignore(accepted)
+  let task_b_after = sched_task_by_node(state, team.id, "node_b")
+  assert_eq(task_b_after.status, @contracts.TASK_STATUS_READY)
+  assert_eq(sched_runs(state, task_b_after.id).length(), 1)
+  let ready_events = teams_host_events(
+    state,
+    @contracts.EVENT_TEAM_SCHEDULE_READY,
+  )
+  assert_true(ready_events.length() >= 2)
+  state.store.close()
+}
+
