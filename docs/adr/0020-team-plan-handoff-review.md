@@ -95,8 +95,8 @@ V0.1/V0.2 已经有可执行的工作台：Bot 是长期身份，Chat 是用户�
 | `title` / `goal` | string | 工作目标；title ≤200，goal ≤4000 |
 | `assignee_bot_id` | string | 必须是 Team 成员；Agent 执行时分配 |
 | `depends_on` | array | 前置 node id，最多 8 个 |
-| `acceptance` | array | 至少 1 条可执行验收条件 |
-| `evidence_required` | array | 至少 1 条 verify/证据要求 |
+| `acceptance` | array | 至少 1 条非空白、可执行验收条件；空白项整体拒绝 |
+| `evidence_required` | array | 至少 1 条非空白 verify/证据要求；空白项整体拒绝 |
 | `risk` | enum | `low` / `medium` / `high` |
 | `budget` | object | 本 Task/Run 的上限，见 ADR-0021 |
 | `handoff_required` | bool | 跨 Bot 依赖时为 true；编译器会强制 |
@@ -221,7 +221,7 @@ Plan 只能缩小授权，不能扩大授权。Lead 不能：
 ### 6.1 校验（全部通过才接受）
 
 1. Team 存在且 `active`；Project 存在；Lead/成员都是 active Bot。
-2. 节点数 1..20；node id 唯一；每个节点都有 title、assignee、至少一条 acceptance、至少一条 evidence。
+2. 节点数 1..20；node id 唯一；每个节点都有 title、assignee、至少一条非空白 acceptance、至少一条非空白 evidence。
 3. 依赖只引用存在的节点；无自环、无环；只允许 finish-to-start。
 4. 跨 Bot 依赖有 `handoff_required=true`；不能靠聊天代替。
 5. 每个节点预算非负且不超过 Team 预算；所有节点预算之和不超过 Team 预算。
@@ -368,6 +368,8 @@ Review 投影不能直接改 Task/Run/Plan；所有变更必须回到 Decision/E
 | `handoff.reject` | `handoff_id, reason` | 下游 assignee/owner；reason 必填 |
 | `review.get` | `team_id, plan_id?, cursor?` | 只读投影；无持久化副作用 |
 | `review.request` | `team_id, plan_id` | 幂等创建 `review` Decision；仅当所有证据满足/或 owner 调用 |
+
+**本地信任边界（S2）**：`monexus-host` 只绑定 `127.0.0.1`，当前 RPC 调用者即 owner 本机进程，因此 handler 内不另行解析调用者身份；`team.update`、`plan.withdraw`、`handoff.accept/reject` 的 owner-only/assignee 约束由本地调用面保证，`accepted_by`/`rejected_by` 等字段是审计标签，不是认证凭据。A1 远端、A3 Trigger/Webhook 或任何非本地调用面不得直接复用这些 owner-only RPC；若未来暴露，必须先有认证/授权层、调用者身份绑定和负向测试。
 
 **Decision RPC**：沿用 `decision.list` / `decision.respond`。新增 Decision kinds：
 
