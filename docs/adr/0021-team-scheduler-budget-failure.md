@@ -276,9 +276,10 @@ Run 增加：
 
 ### 7.3 Decision kinds
 
-- `plan_approval`：options `approve` / `reject` / `withdraw`；
+- `plan_approval`：options `approve` / `request_changes` / `reject`；撤回是独立 `plan.withdraw` RPC，不是 Decision option；
 - `review`：options `approve` / `request_changes` / `reject`；
-- `budget`：options `top_up` / `cancel`。
+- `budget`：options `top_up` / `cancel`；
+- `merge_conflict`：options `retry` / `cancel`；`retry` 只能由 `team.merge.retry` 消费。
 
 Decision 绑定 Plan/Task/Run 作用域和过期时间；不能转移给其他 Team。
 

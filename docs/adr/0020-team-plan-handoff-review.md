@@ -344,7 +344,10 @@ Review 投影不能直接改 Task/Run/Plan；所有变更必须回到 Decision/E
 | `task.plan.materialized` | Plan 批准后物化 Task DAG |
 | `handoff.submitted` / `handoff.accepted` / `handoff.rejected` / `handoff.superseded` | Handoff 生命周期 |
 | `review.requested` / `review.decided` | Review Decision 的创建/回答 |
-| `budget.reserved` / `budget.reconciled` / `budget.exceeded` | ADR-0021 预算 |
+| `budget.reserved` / `budget.reconciled` / `budget.released` / `budget.warning` / `budget.exceeded` | ADR-0021 预算 |
+| `team.schedule.ready` / `team.schedule.blocked` | DAG ready/blocked |
+| `team.merge.completed` / `team.merge.conflict` | 宿主合并队列完成/冲突 |
+| `task.dead_lettered` | 重试耗尽后的只读投影 |
 
 事件 payload 必须包含 `team_id`、`plan_id`（适用时）、对象 id、actor、hash/版本、Decision id（适用时）和不含 secret 的摘要。Task/Run/Evidence 使用现有 `task.*`/`run.*`/`artifact.*` 事件，不重复写新事件。
 
@@ -370,9 +373,10 @@ Review 投影不能直接改 Task/Run/Plan；所有变更必须回到 Decision/E
 
 **Decision RPC**：沿用 `decision.list` / `decision.respond`。新增 Decision kinds：
 
-- `plan_approval`：options `approve` / `request_changes` / `reject`；
+- `plan_approval`：options `approve` / `request_changes` / `reject`；撤回是独立 `plan.withdraw` RPC，不是 Decision option；
 - `review`：options `approve` / `request_changes` / `reject`；
-- `budget`：options `top_up` / `terminate` / `fail`（由 ADR-0021 细化）。
+- `budget`：options `top_up` / `cancel`；
+- `merge_conflict`：options `retry` / `cancel`；`retry` 只能由 `team.merge.retry` 消费。
 
 **不新增** `review.create/update/delete`、`dispatch.create`、`team.message`。`review.get` 只读；Review 动作只走 `decision.respond`。
 
@@ -403,6 +407,233 @@ Review 投影不能直接改 Task/Run/Plan；所有变更必须回到 Decision/E
 3. `agent.mbt` 新增 Decision kind/options；不得复用互不兼容的旧 kind。
 4. `bots_rpc.mbt` 不新增 Team RPC；Team RPC 单独注册，避免 Bot 身份被 Team 权限污染。
 5. 每个新增 RPC 注册 contract test、handler test、错误码和幂等测试。
+
+### 11.4 S3a 精确契约增量（v3 候选，待决策 8–9 确认）
+
+S3a 只做 additive schema v3、纯契约/存储/RPC 和重规划校验，不实现 scheduler/budget。以下字段名、JSON key、DDL 与 RPC 形状是实现契约，不是示意；若 owner 对计划 §5.4 决策 8–9 的答案不同，先改本节再写代码。
+
+#### 11.4.1 新表 `budget_reservations`
+
+```sql
+CREATE TABLE IF NOT EXISTS budget_reservations (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  plan_version INTEGER NOT NULL,
+  plan_node_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  stable_key TEXT NOT NULL,
+  status TEXT NOT NULL,
+  cost_unknown INTEGER NOT NULL DEFAULT 0,
+  settled_at TEXT NOT NULL DEFAULT '',
+  record_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(stable_key)
+);
+CREATE INDEX IF NOT EXISTS budget_reservations_team_status_idx
+  ON budget_reservations(team_id,status);
+CREATE INDEX IF NOT EXISTS budget_reservations_run_idx
+  ON budget_reservations(run_id);
+CREATE INDEX IF NOT EXISTS budget_reservations_task_idx
+  ON budget_reservations(task_id);
+```
+
+`id` 使用 `brs_<ULID>`。`stable_key` 是 ADR-0021 §2.3 的稳定执行键；同一键只能有一条 reservation。`status` 只能是 `reserved`、`settled`、`released`；`release_reason` 只存在于 JSON，值为空、`expired` 或 `aborted`。
+
+`record_json` 的 canonical 形状：
+
+```json
+{
+  "id": "brs_...",
+  "team_id": "tm_...",
+  "plan_id": "pln_...",
+  "plan_version": 1,
+  "plan_node_id": "node_...",
+  "task_id": "tsk_...",
+  "run_id": "run_...",
+  "stable_key": "team/tm_.../plan/pln_.../1/node/node_.../attempt/1",
+  "reserved": {"wall_ms": 60000, "model_tokens": 10000, "cost_micros": 0},
+  "actual": {"wall_ms": 0, "model_tokens": 0, "cost_micros": 0},
+  "cost_unknown": false,
+  "status": "reserved",
+  "release_reason": "",
+  "settled_at": "",
+  "created_at": "RFC3339",
+  "updated_at": "RFC3339"
+}
+```
+
+`reserved`/`actual` 使用新的 `BudgetUsage`（三个 `Int64`，不含 `warning_percent`）；`reserved` 状态 `actual` 全为 0。结算时已知维度写实际值，未知维度写 reserved 的保守值并置 `cost_unknown=true`。
+
+MoonBit 契约：
+
+```moonbit
+pub(all) struct BudgetUsage {
+  wall_ms : Int64
+  model_tokens : Int64
+  cost_micros : Int64
+}
+
+pub(all) struct BudgetReservation {
+  id : String
+  team_id : String
+  plan_id : String
+  plan_version : Int
+  plan_node_id : String
+  task_id : String
+  run_id : String
+  stable_key : String
+  reserved : BudgetUsage
+  actual : BudgetUsage
+  cost_unknown : Bool
+  status : String
+  release_reason : String
+  settled_at : String
+  created_at : String
+  updated_at : String
+}
+```
+
+#### 11.4.2 Task/Run additive 字段
+
+Task 新增（全部可空/默认，旧记录不序列化）：
+
+| 字段 | 类型 | 默认 | JSON key | 说明 |
+|---|---|---|---|---|
+| `plan_version` | `Int` | `0` | `plan_version` | 0 表示非 Team Task |
+| `failure_kind` | `String` | `""` | `failure_kind` | ADR-0021 §4 枚举 |
+| `dead_lettered` | `Bool` | `false` | `dead_lettered` | 重试耗尽的只读投影 |
+| `budget_reserved` | `BudgetUsage` | 全 0 | `budget_reserved` | 当前预占聚合 |
+| `budget_spent` | `BudgetUsage` | 全 0 | `budget_spent` | 已结算聚合 |
+
+`attempt` 沿用现有 Task 字段，不新增第二份。`budget` 仍是 cap，不混入 reserved/spent。
+
+Run 新增：
+
+| 字段 | 类型 | 默认 | JSON key | 说明 |
+|---|---|---|---|---|
+| `plan_version` | `Int` | `0` | `plan_version` | 与 Task 一致 |
+| `fencing_token` | `String` | `""` | `fencing_token` | queue→running 时生成 |
+| `cost_unknown` | `Bool` | `false` | `cost_unknown` | 结算时未知成本 |
+| `settled_at` | `String` | `""` | `settled_at` | 结算时间 |
+
+序列化规则：只有 `team_id != ""`（Task）或 `team_id != "" || budget_reservation_id != ""`（Run）时才进入 Team 字段块；块内新字段只在非默认值时写出。旧 Task/Run 不出现任何新 key，JSON 字节保持兼容。
+
+DDL 增量：
+
+```sql
+ALTER TABLE tasks ADD COLUMN plan_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN failure_kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN dead_lettered INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN budget_reserved_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE tasks ADD COLUMN budget_spent_json TEXT NOT NULL DEFAULT '{}';
+
+ALTER TABLE runs ADD COLUMN plan_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN fencing_token TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN cost_unknown INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN settled_at TEXT NOT NULL DEFAULT '';
+```
+
+迁移沿用现有 `task_store.mbt` 的幂等模式：baseline 每次打开都重跑，重复列错误按已存在处理；不删除、不改写旧列。
+
+#### 11.4.3 事件 payload
+
+新增/补齐以下事件；所有 payload 必须含 `team_id`、`plan_id`、`plan_version`、`node_id`、`task_id`（适用时）和 RFC3339 时间，且不含 secret：
+
+| 事件 | 必填 payload |
+|---|---|
+| `team.schedule.ready` | `run_id`、`ready_at`、`reason=dependencies_satisfied` |
+| `team.schedule.blocked` | `reason`（`dependency_unmet`/`evidence_missing`/`handoff_missing`/`budget_unavailable`/`capacity_unavailable`/`decision_pending`）、`blocked_at` |
+| `team.merge.completed` | `from_commit`、`integration_commit`、`merge_id`、`merged_at` |
+| `team.merge.conflict` | `from_commit`、`integration_commit`、`conflict_files[]`、`decision_id`、`detected_at` |
+| `budget.reserved` | `reservation_id`、`reserved`、`expires_at` |
+| `budget.reconciled` | `reservation_id`、`actual`、`cost_unknown`、`released`、`settled_at` |
+| `budget.released` | `reservation_id`、`reason`、`released`、`released_at` |
+| `budget.warning` | `threshold_percent`、`cap`、`reserved`、`spent`、`remaining` |
+| `budget.exceeded` | `cap`、`reserved`、`spent`、`actual`、`decision_id` |
+| `task.dead_lettered` | `failure_kind`、`attempt` |
+
+`team.schedule.ready` 与 `team.merge.completed` 目前未注册，S3a 在 `packages/contracts/team_events.mbt` 补齐；其余事件已在 S1 注册。
+
+#### 11.4.4 RPC 形状
+
+三个 RPC 均沿用现有 `{ok,result}` / 错误模型。读 RPC 不得 append 事件，不得改投影。
+
+`team.run.status`：
+
+```json
+// params
+{"team_id":"tm_...","plan_id":"pln_...","plan_version":1}
+// result
+{
+  "team_id":"tm_...",
+  "plan":{"plan_id":"pln_...","plan_version":1,"status":"approved","hash":"sha256:..."},
+  "dag":{"nodes":[{"node_id":"node_...","task_id":"tsk_...","status":"ready","assignee_bot_id":"bot_...","blocked_reason":""}],"edges":[{"from_node_id":"node_a","to_node_id":"node_b"}]},
+  "ready":["tsk_..."],
+  "running":["tsk_..."],
+  "blocked":[{"task_id":"tsk_...","reason":"handoff_missing"}],
+  "budget":{"cap":{"wall_ms":0,"model_tokens":0,"cost_micros":0},"reserved":{"wall_ms":0,"model_tokens":0,"cost_micros":0},"spent":{"wall_ms":0,"model_tokens":0,"cost_micros":0},"remaining":{"wall_ms":0,"model_tokens":0,"cost_micros":0},"warning_percent":80},
+  "generated_at":"RFC3339"
+}
+```
+
+`plan_id` 省略时取该 Team 最近 `approved` 版本；找不到返回 `not_found`。`plan_version` 与 `plan_id` 同时出现时必须匹配，否则 `invalid`。
+
+`budget.get`：
+
+```json
+// params: team_id/plan_id/task_id/run_id 至少一个；作用域优先级 run > task > plan > team
+{"team_id":"tm_...","run_id":"run_..."}
+// result
+{
+  "scope":"run|task|plan|team",
+  "scope_id":"run_...",
+  "cap":{"wall_ms":0,"model_tokens":0,"cost_micros":0},
+  "reserved":{"wall_ms":0,"model_tokens":0,"cost_micros":0},
+  "spent":{"wall_ms":0,"model_tokens":0,"cost_micros":0},
+  "remaining":{"wall_ms":0,"model_tokens":0,"cost_micros":0},
+  "warning_percent":80,
+  "reservations":[{"id":"brs_...","status":"reserved","reserved":{"wall_ms":60000,"model_tokens":10000,"cost_micros":0},"actual":{"wall_ms":0,"model_tokens":0,"cost_micros":0},"cost_unknown":false}]
+}
+```
+
+`team.merge.retry`：
+
+```json
+// params
+{"team_id":"tm_...","plan_id":"pln_...","plan_version":1,"node_id":"node_...","decision_id":"dec_..."}
+// result
+{"task_id":"tsk_...","merge_id":"mrg_...","state":"queued"}
+```
+
+要求：`decision_id` 必须是已回答的 `merge_conflict` Decision，option 为 `retry`，作用域 Team/Plan/版本/node 完全匹配；否则 `invalid` 或 `conflict`。幂等键为 `merge-retry/<team_id>/<plan_id>/<plan_version>/<node_id>/<decision_id>`；重复调用返回同一 `merge_id`，不重复入队。
+
+#### 11.4.5 重规划承载字段
+
+`PlanRecord` 新增（仅在非空时序列化并进入 Plan hash）：
+
+```moonbit
+pub(all) struct ReplanDisposition {
+  task_id : String
+  action : String   // cancel | keep | rebase
+  to_node_id : String
+}
+
+// PlanRecord additions
+replan_from_plan_id : String
+replan_from_version : Int
+replan_dispositions : Array[ReplanDisposition]
+```
+
+JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`replan_dispositions`（数组元素为 `{task_id, action, to_node_id}`）；三者都为空/0/空数组时不写出。
+
+- `cancel`：`to_node_id` 必须为空；批准时原子取消旧 Task 及其 active Run，不创建新 Task。
+- `keep`：`to_node_id` 必须等于旧 `plan_node_id`；新节点的 assignee/acceptance/evidence/budget/depends_on 必须与旧节点一致；Task 身份和 Run 历史保留，只把 `plan_id`/`plan_version` 更新为新 Plan。
+- `rebase`：`to_node_id` 必须是新 Plan 的节点，且该节点 `task_id` 为空或等于旧 Task id；Task 身份和 Run 历史保留，`plan_id`/`plan_version`/`plan_node_id` 更新为新节点。
+
+校验规则：v1 的 `replan_from_plan_id`/`replan_from_version` 必须为空/0，`replan_dispositions` 必须为空；v2+ 的 `replan_from_plan_id`/`replan_from_version` 必须等于紧邻的上一版，且上一版必须 `approved`、`rejected`、`superseded` 或 `withdrawn`；上一版所有非终态 Task 必须恰好出现一次；不得出现其他 Task；`to_node_id` 不得被两个处置复用；`keep`/`rebase` 的目标节点不得已有不同 `task_id`，且必须为空或等于旧 Task id。任一失败返回 `invalid_plan`，零 Task/Plan/Event 写入。批准时先应用处置，再物化未承载的新节点，最后 supersede 旧 Plan。
 
 ## 12. 安全与 redaction
 
