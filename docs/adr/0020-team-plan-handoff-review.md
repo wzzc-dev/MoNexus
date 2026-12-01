@@ -523,6 +523,15 @@ Run 新增：
 
 序列化规则：只有 `team_id != ""`（Task）或 `team_id != "" || budget_reservation_id != ""`（Run）时才进入 Team 字段块；块内新字段只在非默认值时写出。旧 Task/Run 不出现任何新 key，JSON 字节保持兼容。
 
+`DecisionRecord` 同步新增两个 Team 作用域字段，避免节点级 Decision 只能绑定到 Team/Plan 而无法绑定精确版本或节点：
+
+| 字段 | 类型 | 默认 | JSON key | 说明 |
+|---|---|---|---|---|
+| `plan_version` | `Int` | `0` | `plan_version` | 0 表示未绑定 Plan 版本；`merge_conflict` 等节点级 Decision 必须非 0 |
+| `plan_node_id` | `String` | `""` | `plan_node_id` | 节点级 Decision 必须绑定 Plan node |
+
+两字段只在 `team_id != ""` 的 Team 字段块内、且仅在非默认值时写出；旧 Decision 不出现新 key。`team.merge.retry` 要求 Decision 的 Team/Plan/版本/node 与请求完全一致。
+
 DDL 增量：
 
 ```sql
@@ -646,6 +655,7 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 - `packages/contracts/team_test.mbt`：
   - `BudgetUsage` / `BudgetReservation` JSON round-trip；`status` 只能是 `reserved`/`settled`/`released`，`release_reason` 只能是空/`expired`/`aborted`；`reserved` 状态要求 `actual` 全 0。
   - Task 新增字段 round-trip；`failure_kind` 接受 ADR-0021 §4.1 的 11 个可落库值且拒绝 `invalid_plan`；普通 Task 与普通 Run 的 JSON 不出现任何 S3a 新 key；既有 `Run.budget_reservation_id` 保持 round-trip。
+  - `DecisionRecord.plan_version`/`plan_node_id` round-trip，且旧 Decision JSON 不出现新 key。
   - Replan：空处置不改变旧 Plan hash；版本链不匹配、遗漏/重复/无关 Task、`cancel` 带 `to_node_id`、`keep` 字段不一致、`rebase` 目标冲突全部整体拒绝。
   - `merge_conflict` Decision kind 与 `retry`/`cancel` options 可解析；`team.merge.retry` 的结果/错误形状在 contract 层可构造。
 - `packages/machines/team_store_test.mbt`：
