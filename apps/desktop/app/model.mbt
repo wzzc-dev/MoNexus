@@ -4684,11 +4684,13 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             chat_messages_chat: chat_id,
             // Keep the page cursor, not the last merged message: a late
             // history page must not make the cursor jump over the pages
-            // between it and an optimistically appended send.
+            // between it and an optimistically appended send. An empty page
+            // is an ordinary poll with nothing new, so it keeps the current
+            // cursor instead of rewinding to the oldest page.
             chat_messages_after: if page_last != "" {
               page_last
             } else {
-              after
+              model.chat_messages_after
             },
             chat_messages_loaded: true,
             // The projected assistant message owns the answer now; dropping

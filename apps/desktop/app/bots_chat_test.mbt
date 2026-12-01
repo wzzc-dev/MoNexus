@@ -496,6 +496,59 @@ test "a late first history page merges before the optimistic send" {
 }
 
 ///|
+test "an empty transcript poll keeps the page cursor" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let detail = p1_chat_detail(
+    "chat_a",
+    "bot_a",
+    "Plan the release",
+    "",
+    "agent_1",
+    @contracts.AGENT_SESSION_STATE_ACTIVE,
+  )
+  let model = update(
+    update(Model::new(), BotsLoaded([bot])),
+    ChatsLoaded([detail]),
+  )
+  let (opened, _) = update_full(model, ChatOpened(detail))
+  let history = p1_message(
+    "msg_history",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    "the previous reply",
+  )
+  let (loaded, _) = update_full(
+    opened,
+    ChatMessagesLoaded("chat_a", [history], "msg_history", false),
+  )
+  assert_eq(loaded.chat_messages_after, "msg_history")
+  // Most 100ms polls have nothing new to commit while a reply streams. An
+  // empty page must keep the cursor: rewinding it to "" made the next poll
+  // reload the history from its oldest page, so "Loading more messages..."
+  // flashed once per poll cycle while the answer was still being written.
+  let (idle, idle_commands) = update_full(
+    loaded,
+    ChatMessagesLoaded("chat_a", [], "", false),
+  )
+  assert_eq(idle.chat_messages_after, "msg_history")
+  assert_false(idle.chat_messages_in_flight)
+  assert_false(idle.chat_loading_older)
+  assert_eq(idle_commands.length(), 0)
+  // A page with new messages still advances the cursor.
+  let reply = p1_message(
+    "msg_reply",
+    "chat_a",
+    @contracts.CHAT_MESSAGE_ROLE_ASSISTANT,
+    "world",
+  )
+  let (advanced, _) = update_full(
+    idle,
+    ChatMessagesLoaded("chat_a", [reply], "msg_reply", false),
+  )
+  assert_eq(advanced.chat_messages_after, "msg_reply")
+}
+
+///|
 test "streaming output follows the bottom until the reader scrolls away" {
   let bot = p1_bot("bot_a", "Ada", ["claude-code"])
   let detail = p1_chat_detail(
