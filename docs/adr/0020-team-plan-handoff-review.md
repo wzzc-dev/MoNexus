@@ -140,10 +140,8 @@ V0.1/V0.2 已经有可执行的工作台：Bot 是长期身份，Chat 是用户�
 
 ```text
 proposed -> approved -> superseded
-    |           |
-    |           +-> withdrawn (仅提案人/owner，未物化)
     +-> rejected
-    +-> withdrawn
+    +-> withdrawn (仅提案人/owner，未物化)
 ```
 
 - `proposed` 可以由 Lead 提出；owner 通过 `plan_approval` Decision 批准或拒绝。
@@ -228,7 +226,7 @@ Plan 只能缩小授权，不能扩大授权。Lead 不能：
 4. 跨 Bot 依赖有 `handoff_required=true`；不能靠聊天代替。
 5. 每个节点预算非负且不超过 Team 预算；所有节点预算之和不超过 Team 预算。
 6. 风险级别合法；高风险节点必须标记，不能由 Plan 自动批准。
-7. Plan 版本合法：前一版必须 `approved` 或 `rejected/superseded`；修订次数不超过 `max_plan_revisions`。
+7. Plan 版本合法：前一版必须 `approved`、`rejected`、`superseded` 或 `withdrawn`；修订次数不超过 `max_plan_revisions`。
 8. canonical JSON 可重算 `hash`；Plan 的 `created_by_bot_id` 是 Lead。
 
 任一失败返回 `invalid_plan`，错误列表包含 `node_id`、字段和原因；不写任何 Task、Event 或投影。
@@ -340,7 +338,7 @@ Review 投影不能直接改 Task/Run/Plan；所有变更必须回到 Decision/E
 | `team.created` / `team.updated` / `team.archived` | Team 生命周期 |
 | `team.member.added` / `team.member.removed` | Bot 成员关系 |
 | `plan.proposed` | Lead 提出 Plan + Decision |
-| `plan.approved` / `plan.rejected` / `plan.superseded` | owner Decision / 新版本 |
+| `plan.approved` / `plan.rejected` / `plan.superseded` / `plan.withdrawn` | owner Decision / 新版本 / 提案人撤回 |
 | `task.plan.materialized` | Plan 批准后物化 Task DAG |
 | `handoff.submitted` / `handoff.accepted` / `handoff.rejected` / `handoff.superseded` | Handoff 生命周期 |
 | `review.requested` / `review.decided` | Review Decision 的创建/回答 |
