@@ -1,6 +1,6 @@
 # Team Lite 场景 1 执行记录：修 CI（2026-12-01）
 
-- **状态**：manual baseline 已完成；Team/Plan/Handoff/Review runtime 尚未实现（S1 仅有 contracts/schema/RPC skeleton）
+- **状态**：manual baseline 已完成，并在当前 S1 构建 `d200527` 上重跑；Team/Plan/Handoff/Review runtime 尚未实现（S1 仅有 contracts/schema/RPC skeleton）
 - **目标**：只用现有 Project/Task/Run/Evidence/Decision/Audit primitives，串一次“复现 → 修复 → 独立验证”的完整证据链
 - **结论**：现有执行与证据底座可用；Team 层、预算、DAG、Handoff、强制 Worktree 隔离仍缺失。Gate 0 未通过，不得据此宣称 Team Lite 已实现
 
@@ -28,21 +28,23 @@ The value identifier exec_raise is unbound.
 
 | 项 | 值 |
 |---|---|
-| host binary | `float-note-wysiwyg/_build/.../host.exe`，构建于 `91202f3`（2026-11-28） |
-| 当前 docs baseline | `origin/main` `4313a0c` |
-| state dir | `/tmp/monexus-team-phase0-dogfood3` |
-| host endpoint | `ws://127.0.0.1:50389/ws` |
-| host version | `0.1.0`，`event_seq=1110`（证据采集时） |
-| machine | `mch_01M8R2R5T95WWPDSYF00000004` |
-| project | `prj_01M8R3ANKP5WWPDSYF000000K7` |
-| workspace | `wsp_01M8R3ABGR5WWPDSYF000000JV`（`/tmp/monexus-dogfood-repo2`） |
+| host binary | `team-s1-contracts/_build/native/release/build/monexus/host/host.exe`，构建于当前 S1 基线 `d200527`（2026-12-01） |
+| 当前 docs baseline | `4313a0c`（`docs/team-lite-phase0` 基于此主线文档） |
+| state dir | `/tmp/monexus-team-phase0-current-20261201` |
+| host endpoint | `ws://127.0.0.1:45173/ws` |
+| host version | `0.1.0`，`event_seq=885`（证据采集时） |
+| machine | `mch_01M8R8QG2X5WWPDSYF00000004` |
+| project | `prj_01M8R8QPF65WWPDSYF0000000E` |
+| workspace | `wsp_01M8R8QJAR5WWPDSYF00000008`，root `/tmp/monexus-dogfood-current-20261201`（detached `e610874b`） |
 
-**重要限制**：host binary 早于当前 docs baseline 约 50 个 commit。Task/Run/Evidence 路径与文档一致，但本记录不能证明 `4313a0c` 的完整 RPC 面；Gate 0 的实现验收必须用当前基线重建的 host 重跑。
+**本轮意义**：这次不是复用旧 binary。host 从当前 S1 分支 `d200527` 重新构建，并重跑了 Repro、Fix、独立 Verify 和负向证据门；因此 Task/Run/Evidence/Decision 的结论与当前 S1 构建一致。S1 runtime 仍未实现，Gate 0 的 Team 运行门槛仍不能打勾。
+
+**环境限制**：fresh worktree 直连下载 55 MB Skia 速度过慢（约 17 KB/s）；本轮 Run 显式设置 `HTTPS_PROXY/HTTP_PROXY/ALL_PROXY=http://127.0.0.1:7890` 后完成。该代理是当前机器环境条件，不是产品能力，报告不把它当成 Team Lite 的验收项。
 
 `scripts/monexus.sh start --headless` 在本环境会留下 `pid:0` 并退出，RPC 随即 connection refused。本次改用前台 TTY：
 
 ```sh
-host.exe serve --state-dir /tmp/monexus-team-phase0-dogfood3
+host.exe serve --state-dir /tmp/monexus-team-phase0-current-20261201
 ```
 
 这是宿主生命周期缺口，不是 dogfood 的预期行为，已列入 §6。
@@ -53,45 +55,47 @@ host.exe serve --state-dir /tmp/monexus-team-phase0-dogfood3
 
 ```json
 {
-  "title": "Reproduce red CI at e610874b",
-  "project_id": "prj_01M8R3ANKP5WWPDSYF000000K7",
-  "workspace_id": "wsp_01M8R3ABGR5WWPDSYF000000JV",
+  "title": "Reproduce red CI at e610874b (current build, final)",
+  "project_id": "prj_01M8R8QPF65WWPDSYF0000000E",
+  "workspace_id": "wsp_01M8R8QJAR5WWPDSYF00000008",
   "status": "ready",
   "verify": [
-    "sh -c \"cd /tmp/monexus-dogfood-repo2 && grep -q \\\"SqliteError has no method to_string\\\" ci.log && grep -q \\\"exec_raise is unbound\\\" ci.log\""
+    "sh -c \"grep -q \\\"exec_raise is unbound\\\" ci.log && grep -q \\\"SqliteError has no method to_string\\\" ci.log\""
   ]
 }
 ```
 
-Run command 重跑失败测试并把原始输出写入 `ci.log`，然后断言失败特征存在；verify 通过才证明“失败被成功复现”。
+Run command 在 detached `e610874b` 的 fresh Run worktree 中重跑 `packages/machines`，把失败的原始输出写入 `ci.log`，再断言两个编译错误都存在；verify 通过才证明“失败被成功复现”。命令显式使用本机 `127.0.0.1:7890` 代理，绕过 fresh worktree 的 Skia 下载慢问题。
 
 | 字段 | 值 |
 |---|---|
-| task | `tsk_01M8R3AXTK5WWPDSYF000000KJ` |
-| run | `run_01M8R3B5TJ5WWPDSYF000000KY` |
-| worktree | `wt_01M8R3B5XA5WWPDSYF000000M2` |
+| task | `tsk_01M8R92BT35WWPDSYF000000D5` |
+| run | `run_01M8R92E2Q5WWPDSYF000000DB` |
+| worktree | `wt_01M8R92E5D5WWPDSYF000000DF` |
 | status | `succeeded` / `verified` |
-| evidence | `evd_01M8R3B6W25WWPDSYF000000MB`（exit 0） |
-| artifact | `art_01M8R3B6W85WWPDSYF000000MC` |
+| evidence | `evd_01M8R94A8W5WWPDSYF000000FN`（exit 0） |
+| artifact | `art_01M8R94A925WWPDSYF000000FP` |
 | task rollup | `1/1 runs succeeded` |
 
 ### 3.2 Task 2：修复
 
-在 scratch worktree 中做最小修复：
+在 Run worktree 中做最小修复：
 
 1. 用 `bots_test_sqlite_text(error : Error)` 包一层，避免对 `SqliteError` 直接调用 `to_string`；
 2. 用 `conn.prepare(...) / stmt.step() / stmt.finalize()` 替换不存在的 `exec_raise`。
 
-scratch commit：`a0402f6 fix(machines): repair bots store test reset helper`。
+fix commit：`3030168e0cc1023efb5dbcb3c7ab99596483e6dc`（`fix(machines): repair bots store test reset helper`）。
+
+当前 Run 通过 `git apply /tmp/team-lite-fix.patch` 读取 Run worktree 外的补丁文件；这也暴露了 Worktree confinement 尚未强制（见 §5 #4）。
 
 | 字段 | 值 |
 |---|---|
-| task | `tsk_01M8R3DH6S5WWPDSYF000000PX` |
-| run | `run_01M8R3DH7G5WWPDSYF000000Q1` |
-| worktree | `wt_01M8R3DHA35WWPDSYF000000Q5` |
+| task | `tsk_01M8R94Q4A5WWPDSYF000000G8` |
+| run | `run_01M8R94SFD5WWPDSYF000000GE` |
+| worktree | `wt_01M8R94SJ45WWPDSYF000000GJ` |
 | status | `succeeded` / `verified` |
-| evidence | `evd_01M8R3JFDT5WWPDSYF000000WF`（exit 0） |
-| artifact | `art_01M8R3JGSK5WWPDSYF000000WH` |
+| evidence | `evd_01M8R96SN25WWPDSYF000000JW`（exit 0） |
+| artifact | `art_01M8R96V095WWPDSYF000000JY` |
 | excerpt | `Total tests: 48, passed: 48, failed: 0.` |
 | task rollup | `1/1 runs succeeded` |
 
@@ -101,12 +105,12 @@ scratch commit：`a0402f6 fix(machines): repair bots store test reset helper`。
 
 | 字段 | 值 |
 |---|---|
-| task | `tsk_01M8R3JVA45WWPDSYF000000X1` |
-| run | `run_01M8R3JVAS5WWPDSYF000000X5` |
-| worktree | `wt_01M8R3JVDA5WWPDSYF000000XH` |
+| task | `tsk_01M8R9790S5WWPDSYF000000KM` |
+| run | `run_01M8R97CV15WWPDSYF000000KV` |
+| worktree | `wt_01M8R97CXY5WWPDSYF000000M0` |
 | status | `succeeded` / `verified` |
-| evidence | `evd_01M8R3JVFE5WWPDSYF000000XY`（exit 0） |
-| artifact | `art_01M8R3Q8525WWPDSYF0000012V` |
+| evidence | `evd_01M8R99D0M5WWPDSYF000000P9`（exit 0） |
+| artifact | `art_01M8R99EBG5WWPDSYF000000PB` |
 | excerpt | `Total tests: 48, passed: 48, failed: 0.` |
 | task rollup | `1/1 runs succeeded` |
 
@@ -116,20 +120,20 @@ scratch commit：`a0402f6 fix(machines): repair bots store test reset helper`。
 
 | 字段 | 值 |
 |---|---|
-| task | `tsk_01M8R3JVBD5WWPDSYF000000X9` |
-| run | `run_01M8R3JVBZ5WWPDSYF000000XD` |
-| worktree | `wt_01M8R3JVEK5WWPDSYF000000XP` |
+| task | `tsk_01M8R9DV5W5WWPDSYF000000V0` |
+| run | `run_01M8R9DX5N5WWPDSYF000000V6` |
+| worktree | `wt_01M8R9DX8A5WWPDSYF000000VB` |
 | run 状态 | `waiting_approval` / `verify_failed` |
-| evidence | `evd_01M8R3JVG55WWPDSYF000000Y2`（exit 1, passed=false） |
-| Decision | `dec_01M8R3JVG85WWPDSYF000000Y7`，kind=`verify` |
+| evidence | `evd_01M8R9DX9V5WWPDSYF000000VK`（exit 1, passed=false） |
+| Decision | `dec_01M8R9DX9Y5WWPDSYF000000VR`，kind=`verify` |
 
 Owner 选择 `fail`：
 
 ```json
-{"decision_id":"dec_01M8R3JVG85WWPDSYF000000Y7","option_id":"fail","text":"negative check must not pass; fail the run"}
+{"decision_id":"dec_01M8R9DX9Y5WWPDSYF000000VR","option_id":"fail","text":"negative check must not pass; fail the run"}
 ```
 
-结果：Run `failed` / `verify_failed`，Task `failed`，rollup `0/1 runs succeeded, 1 failed`；audit 记录 `decision.respond` 与 `policy.verdict`。证据门、Decision 与审计链路成立。
+结果：Run `failed` / `verify_failed`，Task `failed`，rollup `0/1 runs succeeded, 1 failed`；失败证据仍为 `passed=false`、`waived=false`，没有被静默改成 done。证据门、Decision 与审计链路在当前构建上成立。
 
 ## 4. 已验证可用
 
@@ -137,18 +141,18 @@ Owner 选择 `fail`：
 - 每个 Run 自动创建独立 git worktree；Fix 与 Verify 确实在各自 worktree 中运行。
 - verify 通过才 `succeeded`；verify 失败进入 `waiting_approval` 并创建 Decision，不会静默成功。
 - Evidence 保存 verify 输出、exit code 和 artifact 引用；Task 正确汇总 Run 结果。
-- `idempotency_key` 可用于防重复创建：用同一 key 重放 `run.create` 返回原 Run `run_01M8R3B5TJ5WWPDSYF000000KY`，没有产生第二个 Run。
+- `idempotency_key` 可用于防重复创建：用同一 key `current-dogfood/repro/3` 重放 `run.create` 返回原 Run `run_01M8R92E2Q5WWPDSYF000000DB`，没有产生第二个 Run。
 
 ## 5. 与 Phase 0 计划的缺口
 
 | # | 缺口 | 本次证据 | Phase 0 对应 |
 |---|---|---|---|
-| 1 | Team/Plan/Handoff/Review RPC 不存在 | 本次执行时 `team.list` 返回 `method not found`；S1 已补 contracts/schema/RPC skeleton，runtime 仍未实现 | ADR-0020 |
+| 1 | Team/Plan/Handoff/Review runtime 不存在 | S1 已补 contracts/schema/RPC skeleton；本轮没有可执行的 Plan 批准、Handoff 接受或 Review 投影 runtime | ADR-0020 |
 | 2 | 没有预算字段、预占、80% 警告、100% 硬停 | `run.create` 无 `wall_ms`/token/cost 参数 | ADR-0021 §4 |
 | 3 | 没有 DAG、depends_on、assignee、Worker 并发上限 | 四个 Task 由人工按顺序编排 | ADR-0021 §2 |
-| 4 | Worktree 隔离未强制 | Repro Run 用 `cd /tmp/monexus-dogfood-repo2` 绕出了自己的 worktree | ADR-0021 §6 |
-| 5 | 新 Run 的 worktree 没有共享依赖缓存 | Fresh worktree 需重新下载 55 MB Skia，单次约 2.5 分钟 | ADR-0021 §2 容量/启动成本 |
-| 6 | `run.exit_code` 对 durable Run 不可信 | 三个 `verified` Run 的 `exit_code` 都是 `-1`，run.log 可能为空 | ADR-0021 §3/§5 |
+| 4 | Worktree 隔离未强制 | Fix Run 通过 `git apply /tmp/team-lite-fix.patch` 读取 Run worktree 外的文件；host 未阻止 | ADR-0021 §6 |
+| 5 | 新 Run 的 worktree 没有共享依赖缓存 | Fresh worktree 直连下载 55 MB Skia 速度约 17 KB/s，本轮用本机代理才完成 | ADR-0021 §2 容量/启动成本 |
+| 6 | `run.exit_code` 对 durable Run 不可信 | Repro/Fix/Verify/负向 Run 的 `exit_code` 都是 `-1`，即使 Run `verified` 或其 evidence `exit_code=1` | ADR-0021 §3/§5 |
 | 7 | headless 启动不保活 | `pid:0`，RPC 立即失败，只能前台 `serve` | 运维/宿主生命周期 |
 | 8 | 没有跨 Bot Handoff | Repair 步骤由同一人/Agent 手工完成，未产生 `hnd_` | ADR-0020 |
 
@@ -156,16 +160,16 @@ Owner 选择 `fail`：
 
 ## 6. Gate 0 判定
 
-**场景 1：manual baseline 已产出真实证据；S1 契约基础已完成；Team Lite runtime 尚未实现。**
+**场景 1：当前 S1 构建 `d200527` 已产出真实证据；S1 契约基础已完成；Team Lite runtime 尚未实现。**
 
-- 可以打勾：场景 1 有失败复现、修复 diff、独立 verify、负向证据门、Decision 与 audit。
+- 可以打勾：场景 1 用当前构建重跑了失败复现、修复、独立 verify、负向证据门、Decision 与 audit。
 - 可以打勾：S1 contracts/schema/migration/RPC 已完成（Draft PR #58，CI 双绿）。
 - 不可以打勾：Team/Plan/Handoff/Review runtime、DAG 调度、预算硬停、强制 Worktree 隔离、跨 Bot 协作。
-- Gate 0 结论：**文档与 S1 契约基础已就绪，但 §5.4 决策 2–7 与运行门槛尚未满足；S2 待 owner 明确授权，且现有 dogfood 仍需用当前构建重跑。**
+- Gate 0 结论：**文档、S1 契约基础与当前构建的 fix-CI 证据已就绪，但 §5.4 决策 2–7 与 Team 运行门槛尚未满足；S2 待 owner 明确授权。**
 
 ## 7. 复跑方式（给下一个 Agent）
 
-1. 用当前 baseline 构建 host，不要复用 `91202f3` 的 binary：
+1. 用当前 S1 baseline `d200527` 构建 host，不要复用旧 binary：
 
    ```sh
    export PATH="$HOME/.moon/bin:$HOME/.nvm/versions/node/v26.13.0/bin:$PATH"
@@ -175,8 +179,8 @@ Owner 选择 `fail`：
 2. 前台启动 host，并添加本地 machine：
 
    ```sh
-   host.exe serve --state-dir /tmp/monexus-dogfood
-   host.exe machine add --state-dir /tmp/monexus-dogfood --name dogfood --target localhost
+   host.exe serve --state-dir /tmp/monexus-team-phase0-current-20261201
+   host.exe machine add --state-dir /tmp/monexus-team-phase0-current-20261201 --name dogfood --target localhost
    ```
 
 3. 在坏 commit 上建 detached worktree，复现失败：
