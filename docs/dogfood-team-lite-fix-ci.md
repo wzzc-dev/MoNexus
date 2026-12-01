@@ -1,6 +1,6 @@
 # Team Lite 场景 1 执行记录：修 CI（2026-12-01）
 
-- **状态**：manual baseline 已完成；Team/Plan/Handoff/Review 尚未实现
+- **状态**：manual baseline 已完成；Team/Plan/Handoff/Review runtime 尚未实现（S1 仅有 contracts/schema/RPC skeleton）
 - **目标**：只用现有 Project/Task/Run/Evidence/Decision/Audit primitives，串一次“复现 → 修复 → 独立验证”的完整证据链
 - **结论**：现有执行与证据底座可用；Team 层、预算、DAG、Handoff、强制 Worktree 隔离仍缺失。Gate 0 未通过，不得据此宣称 Team Lite 已实现
 
@@ -143,7 +143,7 @@ Owner 选择 `fail`：
 
 | # | 缺口 | 本次证据 | Phase 0 对应 |
 |---|---|---|---|
-| 1 | Team/Plan/Handoff/Review RPC 不存在 | `team.list` 返回 `method not found` | ADR-0020 |
+| 1 | Team/Plan/Handoff/Review RPC 不存在 | 本次执行时 `team.list` 返回 `method not found`；S1 已补 contracts/schema/RPC skeleton，runtime 仍未实现 | ADR-0020 |
 | 2 | 没有预算字段、预占、80% 警告、100% 硬停 | `run.create` 无 `wall_ms`/token/cost 参数 | ADR-0021 §4 |
 | 3 | 没有 DAG、depends_on、assignee、Worker 并发上限 | 四个 Task 由人工按顺序编排 | ADR-0021 §2 |
 | 4 | Worktree 隔离未强制 | Repro Run 用 `cd /tmp/monexus-dogfood-repo2` 绕出了自己的 worktree | ADR-0021 §6 |
@@ -156,11 +156,12 @@ Owner 选择 `fail`：
 
 ## 6. Gate 0 判定
 
-**场景 1：manual baseline 已产出真实证据；Team Lite 本身未实现。**
+**场景 1：manual baseline 已产出真实证据；S1 契约基础已完成；Team Lite runtime 尚未实现。**
 
 - 可以打勾：场景 1 有失败复现、修复 diff、独立 verify、负向证据门、Decision 与 audit。
-- 不可以打勾：Team/Plan/Handoff/Review、DAG 调度、预算硬停、强制 Worktree 隔离、跨 Bot 协作。
-- Gate 0 结论：**文档门槛基本齐备，运行门槛未满足；等待 owner 对 §5.4 的 1–7 项做明确确认后，才进入 S1。**
+- 可以打勾：S1 contracts/schema/migration/RPC 已完成（Draft PR #58，CI 双绿）。
+- 不可以打勾：Team/Plan/Handoff/Review runtime、DAG 调度、预算硬停、强制 Worktree 隔离、跨 Bot 协作。
+- Gate 0 结论：**文档与 S1 契约基础已就绪，但 §5.4 决策 2–7 与运行门槛尚未满足；S2 待 owner 明确授权，且现有 dogfood 仍需用当前构建重跑。**
 
 ## 7. 复跑方式（给下一个 Agent）
 
