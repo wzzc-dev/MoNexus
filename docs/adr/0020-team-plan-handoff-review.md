@@ -97,6 +97,7 @@ V0.1/V0.2 已经有可执行的工作台：Bot 是长期身份，Chat 是用户�
 | `depends_on` | array | 前置 node id，最多 8 个 |
 | `acceptance` | array | 至少 1 条非空白、可执行验收条件；空白项整体拒绝 |
 | `evidence_required` | array | 至少 1 条非空白 verify/证据要求；空白项整体拒绝 |
+| `verify` | array | 可选，0..8 条非空白 verify 命令；空/缺省表示继承 `project.verify`。S4a 新增，见 §11.4.7 |
 | `risk` | enum | `low` / `medium` / `high` |
 | `budget` | object | 本 Task/Run 的上限，见 ADR-0021 |
 | `handoff_required` | bool | 跨 Bot 依赖时为 true；编译器会强制 |
@@ -668,6 +669,40 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
   - `team.merge.retry` 只接受已回答的 `merge_conflict` Decision 的 `retry` option 且作用域完全匹配；重复调用返回同一 `merge_id`，不重复入队。
 
 证据必须记录测试名、命令、退出码、迁移前后 schema 版本，以及涉及的 Team/Plan/Task/Run/Reservation/Decision id；只报“测试全绿”不算通过。
+
+#### 11.4.7 S4a：PlanNode per-node verify（候选，待 owner 批准 S4）
+
+**问题**：S3 物化 Team Task 时一律使用 `project.verify`。场景 1 的“复现失败 → 修复通过”要求复现节点断言“失败已复现”（该断言应通过），修复节点再跑全套 CI；同一个 `project.verify` 无法同时满足两个阶段，会把复现阶段误送进 `waiting_approval`。这不是测试缺口，是 Plan 契约缺字段。
+
+**字段**：`PlanNode.verify: string[]`
+
+- 可选；缺省或空数组表示继承 `project.verify`。
+- 最多 8 条；每条非空白、≤1000 字符；出现空白项或超过 8 条时整个 Plan 拒绝，错误码 `invalid_plan`，零落库。
+- 只允许 verify 命令，不新增 node 级 `command`/shell 入口；执行仍走现有 Run verify 管道与 S3 bwrap confinement。
+- `PlanNode::to_json` 仅在 `verify` 非空时输出该 key，保证旧 Plan JSON 字节不变。
+- `plan_node_hash_payload` 仅在 `verify` 非空时加入该 key，保证旧 Plan 的存储 hash 仍可校验；非空 `verify` 参与 canonical hash。
+- `plan_node_carry_is_unchanged` 增加 verify 相等判断：`keep` 不能悄悄换掉 verify。
+
+**物化解析顺序**：
+
+1. `node.verify` 非空 → `task.verify = node.verify`；
+2. 否则 `project.verify` 非空 → `task.verify = project.verify`；
+3. 两者都空 → 保持 S3 行为：写合成 `kind="manual"`、`passed=false` Evidence，Run 进入 `waiting_approval`/`verify_missing`，只能 owner `waive`/`fail`，不得静默 done。
+
+**schema**：不升 schema 版本。Plan/PlanNode 以 `record_json` 存储，`Task.verify` 已存在；这是 additive JSON 字段。旧 Plan 解析为 `verify=[]`，旧物化路径不变。
+
+**场景 1 映射**：
+
+- `n1 reproduce`：`verify=["sh -c 'grep -q \"exec_raise is unbound\" ci.log && grep -q \"SqliteError has no method to_string\" ci.log'"]`；复现成功即通过。
+- `n2 fix`：`verify=["moon test --target native packages/machines"]`；修复后必须 48/48 通过。
+- `n3 verify`：同一 CI 命令，由 Reviewer Bot 在独立 Worktree 重跑；缺 Handoff 时保持 blocked，accept 后 ready。
+
+**S4a contract/machine/host test 清单**：
+
+- `packages/contracts/team_test.mbt`：verify round-trip；缺省解析为 `[]`；空白项、超 8 条、非字符串整体拒绝；verify 非空改变 canonical hash；verify 空不影响旧 Plan hash；`keep` 遇到 verify 变化整体拒绝。
+- `packages/machines/team_store_test.mbt`：旧 Plan JSON（无 verify key）加载后 `verify=[]`，存储 hash 仍匹配；新 Plan 带 verify 原样 round-trip。
+- `services/host/teams_wbtest.mbt`：批准后 `task.verify` 取 node verify；node verify 为空时回退 `project.verify`；两者都空时生成 manual Evidence 与 `verify_missing` Decision；非法 verify 提案零 Plan/Task/Decision 落库。
+- `services/host/team_scheduler_wbtest.mbt`：per-node verify 的 Task 在 verify 失败时进入 `waiting_approval`，不会被下游当作 verified evidence。
 
 ## 12. 安全与 redaction
 
