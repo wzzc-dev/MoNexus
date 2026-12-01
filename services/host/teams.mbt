@@ -1819,7 +1819,7 @@ async fn handle_handoff_accept(
   )
   state.mutex.release()
   match appended {
-    Ok(_) =>
+    Ok(_) => {
       send_machine_result(
         state,
         sink,
@@ -1827,6 +1827,11 @@ async fn handle_handoff_accept(
         client_request_id,
         @contracts.handoff_result(accepted),
       )
+      // T6: an accepted Handoff is the last missing dependency edge for the
+      // downstream Task. Wake the scheduler here; otherwise the Task stays
+      // blocked until an unrelated Run or Task event triggers a pass.
+      dispatch_queued(state)
+    }
     Err(message) =>
       team_rpc_error(
         state,
