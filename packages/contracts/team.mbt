@@ -1118,6 +1118,43 @@ pub fn plan_validate_ok(plan : PlanRecord, team : TeamRecord) -> Bool {
 }
 
 ///|
+/// Check the version chain against the immediately preceding Plan. A new
+/// version may only follow a terminal Plan (approved, rejected, superseded or
+/// withdrawn); a still-proposed predecessor must be withdrawn or decided
+/// first. `supersedes` must point at that predecessor.
+pub fn plan_validate_version_chain(
+  plan : PlanRecord,
+  previous : PlanRecord?,
+) -> Array[String] {
+  let issues : Array[String] = []
+  match previous {
+    None => {
+      if plan.version != 1 {
+        issues.push("version must start at 1")
+      }
+      if plan.supersedes != "" {
+        issues.push("supersedes must be empty for the first version")
+      }
+    }
+    Some(prior) => {
+      if prior.team_id != plan.team_id {
+        issues.push("previous Plan belongs to another Team")
+      }
+      if prior.version + 1 != plan.version {
+        issues.push("version must be the next integer after the previous Plan")
+      }
+      if prior.status == PLAN_STATUS_PROPOSED {
+        issues.push("previous Plan is still proposed")
+      }
+      if plan.supersedes != prior.id {
+        issues.push("supersedes must reference the previous Plan")
+      }
+    }
+  }
+  issues
+}
+
+///|
 pub fn plan_result(record : PlanRecord) -> @json.Json {
   json_object([("plan", record.to_json())])
 }

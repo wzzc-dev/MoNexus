@@ -471,3 +471,42 @@ test "handoff verification requires evidence or an owner waiver" {
   let waived = { ..waived, hash: handoff_compute_hash(waived) }
   assert_true(!handoff_validate_ok(waived))
 }
+
+///|
+test "plan version chain requires the immediate terminal predecessor" {
+  let v1 = team_test_plan()
+  assert_true(plan_validate_version_chain(v1, None).is_empty())
+
+  let v2 = {
+    ..v1,
+    id: "pln_01TEST00000000000000000002",
+    version: 2,
+    supersedes: v1.id,
+  }
+  let approved_v1 = { ..v1, status: PLAN_STATUS_APPROVED }
+  assert_true(plan_validate_version_chain(v2, Some(approved_v1)).is_empty())
+
+  let previous_still_proposed = plan_validate_version_chain(
+    v2,
+    Some({ ..v1, status: PLAN_STATUS_PROPOSED }),
+  )
+  assert_true(previous_still_proposed.length() > 0)
+
+  let missing_supersedes = plan_validate_version_chain(
+    { ..v2, supersedes: "" },
+    Some(approved_v1),
+  )
+  assert_true(missing_supersedes.length() > 0)
+
+  let skipped_version = plan_validate_version_chain(
+    { ..v2, version: 3 },
+    Some(approved_v1),
+  )
+  assert_true(skipped_version.length() > 0)
+
+  let first_version_with_predecessor = plan_validate_version_chain(
+    { ..v1, supersedes: "pln_01TEST00000000000000000009" },
+    None,
+  )
+  assert_true(first_version_with_predecessor.length() > 0)
+}

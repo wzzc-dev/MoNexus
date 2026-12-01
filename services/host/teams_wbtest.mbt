@@ -230,12 +230,28 @@ async fn teams_host_propose(
   nodes : Array[@contracts.PlanNode],
   edges : Array[@contracts.PlanEdge],
 ) -> (@contracts.PlanRecord, @contracts.DecisionRecord) raise {
+  teams_host_propose_cid(
+    state,
+    "cid_plan_propose",
+    team_id,
+    nodes,
+    edges,
+  )
+}
+
+async fn teams_host_propose_cid(
+  state : HostState,
+  cid : String,
+  team_id : String,
+  nodes : Array[@contracts.PlanNode],
+  edges : Array[@contracts.PlanEdge],
+) -> (@contracts.PlanRecord, @contracts.DecisionRecord) raise {
   let text = teams_host_call(
     state,
     @contracts.RpcRequest::new(
-      "req_plan_propose",
+      "req_" + cid,
       @contracts.METHOD_PLAN_PROPOSE,
-      teams_host_plan_params("cid_plan_propose", team_id, nodes, edges),
+      teams_host_plan_params(cid, team_id, nodes, edges),
     ),
   ) catch {
     error => fail(error.to_string())
@@ -259,22 +275,72 @@ async fn teams_host_respond(
   decision_id : String,
   option_id : String,
 ) -> @json.Json raise {
+  let text = teams_host_respond_cid(
+    state,
+    "cid_respond_" + decision_id,
+    decision_id,
+    option_id,
+    "owner",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  teams_host_result(text)
+}
+
+async fn teams_host_respond_cid(
+  state : HostState,
+  cid : String,
+  decision_id : String,
+  option_id : String,
+  answered_by : String,
+) -> String raise {
   let params : Map[String, @json.Json] = Map([])
-  params.set("client_request_id", @contracts.json_string("cid_respond_" + decision_id))
+  params.set("client_request_id", @contracts.json_string(cid))
   params.set("decision_id", @contracts.json_string(decision_id))
   params.set("option_id", @contracts.json_string(option_id))
   params.set("text", @contracts.json_string("owner " + option_id))
+  params.set("answered_by", @contracts.json_string(answered_by))
   let text = teams_host_call(
     state,
     @contracts.RpcRequest::new(
-      "req_respond_" + decision_id,
+      "req_" + cid,
       @contracts.METHOD_DECISION_RESPOND,
       params,
     ),
   ) catch {
     error => fail(error.to_string())
   }
-  teams_host_result(text)
+  text
+}
+
+async fn teams_host_respond_as(
+  state : HostState,
+  cid : String,
+  decision_id : String,
+  option_id : String,
+  answered_by : String,
+) -> String raise {
+  teams_host_respond_cid(state, cid, decision_id, option_id, answered_by)
+}
+
+async fn teams_host_archive_bot(
+  state : HostState,
+  bot_id : String,
+) -> @contracts.BotRecord raise {
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_archive_" + bot_id,
+      @contracts.METHOD_BOT_ARCHIVE,
+      @contracts.bot_archive_params("cid_archive_" + bot_id, bot_id, "test"),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match @contracts.bot_from_result(teams_host_result(text)) {
+    Ok(value) => value
+    Err(message) => fail("bot.archive result: " + message)
+  }
 }
 
 fn teams_host_task_for_node(
@@ -761,5 +827,365 @@ async test "Review is a read-only projection and review.request is idempotent" {
   )
   assert_eq(created_second, false)
   assert_eq(teams_host_events(state, @contracts.EVENT_REVIEW_REQUESTED).length(), 1)
+  state.store.close()
+}
+
+///|
+async test "Plan approval rechecks member Bot state before materializing" {
+  let state = host_test_state("/tmp/monexus-host-team-approval-recheck-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let (_plan, decision) = teams_host_propose(
+    state,
+    team.id,
+    [first, second],
+    [@contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_archive_bot(state, builder) catch {
+    error => fail(error.to_string())
+  }
+  let text = teams_host_respond_as(
+    state,
+    "cid_approve_inactive_member",
+    decision.id,
+    "approve",
+    "owner",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let error = teams_host_error(text)
+  assert_true(error.message.contains("not active"))
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks.length(), 0)
+  let plans = match state.store.list_plans(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(plans.length(), 1)
+  assert_eq(plans[0].status, @contracts.PLAN_STATUS_PROPOSED)
+  match state.store.get_decision(decision.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.DECISION_STATUS_PENDING)
+    _ => fail("failed approval changed the Decision")
+  }
+  state.store.close()
+}
+
+///|
+async test "Lead Bot cannot approve its own Plan" {
+  let state = host_test_state("/tmp/monexus-host-team-lead-self-approval-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let (plan, decision) = teams_host_propose(
+    state,
+    team.id,
+    [first, second],
+    [@contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let lead_text = teams_host_respond_as(
+    state,
+    "cid_lead_self_approval",
+    decision.id,
+    "approve",
+    lead,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let lead_error = teams_host_error(lead_text)
+  assert_true(lead_error.message.contains("Lead Bot"))
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks.length(), 0)
+  match state.store.get_plan(plan.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.PLAN_STATUS_PROPOSED)
+    _ => fail("self-approval changed the Plan")
+  }
+  match state.store.get_decision(decision.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.DECISION_STATUS_PENDING)
+    _ => fail("self-approval changed the Decision")
+  }
+  let owner_text = teams_host_respond_as(
+    state,
+    "cid_owner_approval",
+    decision.id,
+    "approve",
+    "owner",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let approved = match
+    @contracts.plan_from_json(
+      teams_host_field(teams_host_result(owner_text), "plan"),
+    ) {
+    Some(value) => value
+    None => fail("malformed approved plan")
+  }
+  assert_eq(approved.status, @contracts.PLAN_STATUS_APPROVED)
+  let after = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(after.length(), 2)
+  state.store.close()
+}
+
+///|
+async test "new Plan versions supersede the previous approved Plan" {
+  let state = host_test_state("/tmp/monexus-host-team-plan-version-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (v1, decision_v1) = teams_host_propose_cid(
+    state, "cid_plan_v1", team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond_cid(
+    state, "cid_approve_v1", decision_v1.id, "approve", "owner",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (v2, decision_v2) = teams_host_propose_cid(
+    state, "cid_plan_v2", team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_eq(v2.version, 2)
+  assert_eq(v2.supersedes, v1.id)
+  let rejected_text = teams_host_respond_cid(
+    state, "cid_changes_v2", decision_v2.id, "request_changes", "owner",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let rejected = match
+    @contracts.plan_from_json(
+      teams_host_field(teams_host_result(rejected_text), "plan"),
+    ) {
+    Some(value) => value
+    None => fail("malformed rejected plan")
+  }
+  assert_eq(rejected.status, @contracts.PLAN_STATUS_REJECTED)
+  match state.store.get_plan(v1.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.PLAN_STATUS_APPROVED)
+    _ => fail("rejection of v2 changed the approved v1")
+  }
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks.length(), 2)
+  assert_eq(
+    teams_host_events(state, @contracts.EVENT_PLAN_SUPERSEDED).length(),
+    0,
+  )
+
+  let (v3, decision_v3) = teams_host_propose_cid(
+    state, "cid_plan_v3", team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_eq(v3.version, 3)
+  assert_eq(v3.supersedes, v2.id)
+  let _ = teams_host_respond_cid(
+    state, "cid_approve_v3", decision_v3.id, "approve", "owner",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match state.store.get_plan(v1.id) {
+    Ok(Some(value)) => {
+      assert_eq(value.status, @contracts.PLAN_STATUS_SUPERSEDED)
+      assert_eq(value.superseded_by, v3.id)
+    }
+    _ => fail("approving v3 did not supersede the latest approved Plan")
+  }
+  let tasks_after_approval = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks_after_approval.length(), 4)
+  assert_eq(
+    teams_host_events(state, @contracts.EVENT_PLAN_SUPERSEDED).length(),
+    1,
+  )
+  assert_eq(teams_host_events(state, @contracts.EVENT_PLAN_APPROVED).length(), 2)
+
+  let over_revision_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_plan_v4",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params("cid_plan_v4", team.id, [first, second], [edge]),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let over_revision = teams_host_error(over_revision_text)
+  assert_true(over_revision.message.contains("max_plan_revisions"))
+  let plans = match state.store.list_plans(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(plans.length(), 3)
+  state.store.close()
+}
+
+///|
+async test "invalid Plan proposals persist nothing" {
+  let state = host_test_state("/tmp/monexus-host-team-invalid-plan-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let outsider = teams_host_node("n1", "One", "bot_outsider", [], false)
+  let outsider_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_invalid_assignee",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params("cid_invalid_assignee", team.id, [outsider], []),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_true(teams_host_error(outsider_text).message.contains("not a Team member"))
+
+  let no_evidence = @contracts.PlanNode::new(
+    node_id="n1",
+    title="One",
+    goal="Do the work.",
+    assignee_bot_id=builder,
+    depends_on=[],
+    acceptance=["done"],
+    evidence_required=[],
+    budget=@contracts.BudgetPolicy::new(
+      wall_ms=0L,
+      model_tokens=0L,
+      cost_micros=0L,
+    ),
+  )
+  let no_evidence_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_no_evidence",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params("cid_no_evidence", team.id, [no_evidence], []),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_true(
+    teams_host_error(no_evidence_text).message.contains("evidence_required"),
+  )
+
+  let over_budget = teams_host_node("n1", "One", builder, [], false)
+  let over_budget = {
+    ..over_budget,
+    budget: @contracts.BudgetPolicy::new(
+      wall_ms=2_000_000L,
+      model_tokens=0L,
+      cost_micros=0L,
+    ),
+  }
+  let over_budget_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_over_budget",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params("cid_over_budget", team.id, [over_budget], []),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_true(teams_host_error(over_budget_text).message.contains("budget"))
+  let plans = match state.store.list_plans(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(plans.length(), 0)
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks.length(), 0)
+  state.store.close()
+}
+
+///|
+async test "Plan proposal rechecks Bot state before persisting" {
+  let state = host_test_state("/tmp/monexus-host-team-proposal-recheck-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_archive_bot(state, builder) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_proposal_inactive",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params("cid_proposal_inactive", team.id, [first], []),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_true(teams_host_error(text).message.contains("not active"))
+  let plans = match state.store.list_plans(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(plans.length(), 0)
   state.store.close()
 }

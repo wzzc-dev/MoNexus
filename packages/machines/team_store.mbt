@@ -334,22 +334,38 @@ pub fn MachineStore::record_plan_proposal(
 
 ///|
 /// Persist an approved/rejected Plan, its materialized Tasks (approval only)
-/// and the answering Decision in one transaction. A partial Task DAG is never
-/// visible. Task events and records are index-aligned.
+/// and the answering Decision in one transaction. Approval may also supersede
+/// the previously approved Plan in the same transaction. A partial Task DAG or
+/// half-superseded chain is never visible. Event and record arrays are
+/// index-aligned.
 pub fn MachineStore::record_plan_decision(
   self : MachineStore,
   plan_event : @contracts.EventEnvelope,
   plan : @contracts.PlanRecord,
   task_events : Array[@contracts.EventEnvelope],
   tasks : Array[@contracts.TaskRecord],
+  superseded_events : Array[@contracts.EventEnvelope],
+  superseded_plans : Array[@contracts.PlanRecord],
   decision_event : @contracts.EventEnvelope,
   decision : @contracts.DecisionRecord,
 ) -> Result[Unit, String] {
   if task_events.length() != tasks.length() {
     return Err("task events and Task records must be index-aligned")
   }
+  if superseded_events.length() != superseded_plans.length() {
+    return Err("superseded events and Plan records must be index-aligned")
+  }
   try {
     exec_raise(self.conn, "BEGIN IMMEDIATE")
+    let mut superseded_index = 0
+    while superseded_index < superseded_plans.length() {
+      let superseded_event = superseded_events[superseded_index]
+      let superseded_plan = superseded_plans[superseded_index]
+      bump_last_seq_raw(self.conn, superseded_event.seq)
+      insert_event_raw(self.conn, superseded_event)
+      plan_put_raw(self.conn, superseded_plan)
+      superseded_index = superseded_index + 1
+    }
     bump_last_seq_raw(self.conn, plan_event.seq)
     insert_event_raw(self.conn, plan_event)
     plan_put_raw(self.conn, plan)
@@ -535,6 +551,60 @@ pub fn MachineStore::get_plan(
     return Ok(None)
   }
   Ok(plan_parse_record(rows[0]))
+}
+
+pub fn MachineStore::get_plan_version(
+  self : MachineStore,
+  team_id : String,
+  version : Int,
+) -> Result[@contracts.PlanRecord?, String] {
+  try {
+    let stmt = self.conn.prepare(
+      "SELECT record_json FROM team_plans WHERE team_id=?1 AND version=?2",
+    )
+    stmt.bind(index=1, team_id)
+    stmt.bind(index=2, version.to_int64())
+    let mut text = ""
+    let mut found = false
+    if stmt.step() {
+      text = stmt.column(index=0)
+      found = true
+    }
+    stmt.finalize()
+    if !found {
+      return Ok(None)
+    }
+    Ok(plan_parse_record(text))
+  } catch {
+    error => Err(sqlite_text(error))
+  }
+}
+
+pub fn MachineStore::get_latest_approved_plan(
+  self : MachineStore,
+  team_id : String,
+) -> Result[@contracts.PlanRecord?, String] {
+  try {
+    let stmt = self.conn.prepare(
+      "SELECT record_json FROM team_plans WHERE team_id=?1 AND status=?2 " +
+      "ORDER BY version DESC LIMIT 1",
+    )
+    stmt.bind(index=1, team_id)
+    stmt.bind(index=2, @contracts.PLAN_STATUS_APPROVED)
+    let mut text = ""
+    let mut found = false
+    if stmt.step() {
+      text = stmt.column(index=0)
+      found = true
+    }
+    stmt.finalize()
+    if !found {
+      return Ok(None)
+    }
+    Ok(plan_parse_record(text))
+  } catch {
+    error => Err(sqlite_text(error))
+  }
 }
 
 pub fn MachineStore::list_plans(
