@@ -164,7 +164,7 @@ Owner 选择 `fail`：
 
 - 可以打勾：场景 1 用当前构建重跑了失败复现、修复、独立 verify、负向证据门、Decision 与 audit。
 - 可以打勾：S1 contracts/schema/migration/RPC 已完成（Draft PR #58，CI 双绿）。
-- 可以打勾：S2 Plan compiler/approval 已完成（Draft PR #59，767/767 测试、CI 双绿）。
+- 可以打勾：S2 Plan compiler/approval 已完成（Draft PR #59，`b0389e7`，768/768 测试、CI 双绿）。
 - 不可以打勾：Team/Plan/Handoff/Review runtime、DAG 调度、预算硬停、强制 Worktree 隔离、跨 Bot 协作。
 - Gate 0 结论：**文档、S1/S2 契约与编译基础、当前构建的 fix-CI 证据已就绪，但 Team 运行门槛尚未满足；S3 待 owner 明确授权。**
 
