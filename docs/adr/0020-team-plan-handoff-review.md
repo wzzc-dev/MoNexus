@@ -369,7 +369,7 @@ Review 投影不能直接改 Task/Run/Plan；所有变更必须回到 Decision/E
 | `review.get` | `team_id, plan_id?, cursor?` | 只读投影；无持久化副作用 |
 | `review.request` | `team_id, plan_id` | 幂等创建 `review` Decision；仅当所有证据满足/或 owner 调用 |
 
-**本地信任边界（S2）**：`monexus-host` 只绑定 `127.0.0.1`，当前 RPC 调用者即 owner 本机进程，因此 handler 内不另行解析调用者身份；`team.update`、`plan.withdraw`、`handoff.accept/reject` 的 owner-only/assignee 约束由本地调用面保证，`accepted_by`/`rejected_by` 等字段是审计标签，不是认证凭据。A1 远端、A3 Trigger/Webhook 或任何非本地调用面不得直接复用这些 owner-only RPC；若未来暴露，必须先有认证/授权层、调用者身份绑定和负向测试。
+**本地信任边界（S2）**：`monexus-host` 只绑定 `127.0.0.1`，当前 RPC 调用者即 owner 本机进程，因此 handler 内不另行解析调用者身份；`team.update`、`plan.withdraw`、`handoff.accept/reject` 的 owner-only/assignee 约束由本地调用面保证，`accepted_by`/`rejected_by` 等字段是审计标签，不是认证凭据。A1 远端、A3 Trigger/Webhook 或任何非本地调用面不得直接复用这些 Team RPC（包括只读的 `team.run.status`/`budget.get`/`review.get`）；若未来暴露，必须先有认证/授权层、调用者身份绑定和负向测试。
 
 **Decision RPC**：沿用 `decision.list` / `decision.respond`。新增 Decision kinds：
 
