@@ -280,6 +280,34 @@ test "plan rejects missing acceptance, evidence and oversize budgets" {
 }
 
 ///|
+test "plan rejects blank acceptance and evidence entries" {
+  let team = team_test_team()
+  let plan = team_test_plan()
+  let nodes = plan.nodes.map(fn(node) {
+    if node.node_id == "n1" {
+      { ..node, acceptance: ["  "], evidence_required: [""] }
+    } else {
+      node
+    }
+  })
+  let unhashed = { ..plan, nodes, hash: "" }
+  let blank = { ..unhashed, hash: plan_compute_hash(unhashed) }
+  let issues = plan_validate(blank, team)
+  let mut acceptance_seen = false
+  let mut evidence_seen = false
+  for issue in issues {
+    if issue.contains("acceptance contains an empty entry") {
+      acceptance_seen = true
+    }
+    if issue.contains("evidence_required contains an empty entry") {
+      evidence_seen = true
+    }
+  }
+  assert_true(acceptance_seen)
+  assert_true(evidence_seen)
+}
+
+///|
 test "handoff gates blocking questions, secrets and verification" {
   let verified = team_test_handoff(HANDOFF_STATUS_SUBMITTED)
   assert_true(handoff_validate_ok(verified))

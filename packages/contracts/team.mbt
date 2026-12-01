@@ -1037,9 +1037,27 @@ pub fn plan_validate(
     }
     if node.acceptance.is_empty() {
       issues.push("node " + node.node_id + ": acceptance is required")
+    } else {
+      for item in node.acceptance {
+        if item.trim() == "" {
+          issues.push(
+            "node " + node.node_id + ": acceptance contains an empty entry",
+          )
+        }
+      }
     }
     if node.evidence_required.is_empty() {
       issues.push("node " + node.node_id + ": evidence_required is required")
+    } else {
+      for item in node.evidence_required {
+        if item.trim() == "" {
+          issues.push(
+            "node " +
+            node.node_id +
+            ": evidence_required contains an empty entry",
+          )
+        }
+      }
     }
     if !node.budget.is_non_negative() {
       issues.push("node " + node.node_id + ": budget is negative")
