@@ -2684,6 +2684,14 @@ async fn handle_decision_respond(
     )
     return
   }
+  if record.kind == @contracts.DECISION_KIND_PLAN_APPROVAL {
+    state.mutex.release()
+    handle_plan_approval_respond(
+      state, sink, request, client_request_id, record, option_id, answer_text,
+      answered_by,
+    )
+    return
+  }
   if record.kind == @contracts.DECISION_KIND_PERMISSION && option_id == "" {
     state.mutex.release()
     agent_io_error(

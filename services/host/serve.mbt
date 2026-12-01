@@ -207,6 +207,24 @@ pub async fn serve(options : HostOptions) -> Result[Unit, String] {
       return Err("cannot rebuild task projection: " + message)
     }
   }
+  // Team/Plan/Handoff projections replay from the same append-only log.
+  match store.reconcile_team_projection() {
+    Ok((teams, plans, handoffs)) =>
+      println(
+        "monexus-host: team projection rebuilt from events (teams=" +
+        teams.to_string() +
+        " plans=" +
+        plans.to_string() +
+        " handoffs=" +
+        handoffs.to_string() +
+        ")",
+      )
+    Err(message) => {
+      store.close()
+      lock.close()
+      return Err("cannot rebuild team projection: " + message)
+    }
+  }
   // Environment / recipe projections replay from the same append-only log.
   // Trust keys are owner configuration loaded from the trust file, never from
   // events; they are mirrored into `recipe_trust` for inspection.
