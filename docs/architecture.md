@@ -7,7 +7,7 @@
 
 ## 0. 摘要
 
-1. **交付形态**：MoUI 0.10.2 原生桌面应用（独立仓库）+ 本地守护进程 `monexus-host` + Provider 适配层。三者分开演进，UI 不直接碰 ssh / 文件系统 / 上游 API。
+1. **交付形态**：MoUI 0.10.5 原生桌面应用（独立仓库）+ 本地守护进程 `monexus-host` + Provider 适配层。三者分开演进，UI 不直接碰 ssh / 文件系统 / 上游 API。
 2. **V0.1 验收**：一条垂直切片——主控机上管理本地 + 一台远程 Ubuntu x86_64（RISC-V 延后），在各自 Workspace 执行命令、实时看输出、关窗不中断、重开能恢复。
 3. **状态权威**：V0.1 的组织、成员、任务、审批、机器注册与命令策略全部由 MoNexus host 持有；不引入外部控制面，也不预留第二套状态机。
 4. **不自研基础设施**：SSH 复用系统 `ssh`（模式来自 MoSpace `services/remote`），终端复用 MoUI `pty_host`，Agent 会话复用 ACP（模式来自 `mo_workbench`）；组织/任务/审批与机器注册只做薄层。
@@ -48,7 +48,7 @@
 
 ```text
 ┌──────────────────────────── 主控机 ────────────────────────────┐
-│  MoNexus Desktop（MoUI 0.10.2 / MoonBit）                      │
+│  MoNexus Desktop（MoUI 0.10.5 / MoonBit）                      │
 │  UI · 只读投影 · 用户意图 · 审批交互                            │
 │              │  JSON-RPC over WebSocket（127.0.0.1 + token）    │
 │  monexus-host（MoonBit 可执行）                                 │
@@ -78,11 +78,11 @@
 |---|---|---|---|
 | Presentation | `apps/desktop`（MoUI） | 渲染投影、收集意图、审批 UI | 不执行 ssh、不读写业务数据库、不调上游 API |
 | Application | `monexus-host` | 任务生命周期、调度、策略、事件、存储 | 不渲染 UI |
-| Domain | `packages/domain` | 对象、状态机、不变量 | 不含 IO |
+| Domain | `packages/bots` + `packages/contracts` | 对象、状态机、不变量 | 不含 IO |
 | Contracts | `packages/contracts` | RPC 方法、事件 schema、错误码 | 不含业务规则 |
 | Providers | `packages/providers/*` | 机器/工作空间/Agent 适配 | 不跨 Provider 调用 |
 | Storage | SQLite（本地） | 事件、投影、设置、引用 | 不存远端代码副本 |
-| Transport | 本地 WS + 远程 SSH | 连接与传输 | 不做自研广域协议 |
+| Transport | 本地 WS、远程 SSH、A1 配对 TLS | 连接与传输 | 不做跨组织的通用协议 |
 
 ### 2.3 五条架构原则
 
@@ -151,7 +151,7 @@ Workspace 1─* Worktree 1─* Run
 
 规则：
 
-- **R1**：组织、任务、审批/决策、工作树、机器注册的模型由 `packages/domain` 定义并版本化；任何后续外部接入只能以 `external_id` 关联，不得改写本地状态机。
+- **R1**：组织、任务、审批/决策、工作树、机器注册的模型由 `packages/contracts` 定义、`packages/bots` 承载状态机与不变量，并按 schema 版本化；任何后续外部接入只能以 `external_id` 关联，不得改写本地状态机。
 - **R2**：MoNexus 是 V0.1 所有业务状态的唯一可写权威；不保留第二份可写副本。
 - **R3**：事件与投影不一致时，以事件重放修正投影；标记 `stale` 并触发 reconcile。
 - **R4**：删除用 tombstone 事件，不做物理级联删除。
@@ -276,7 +276,7 @@ trait AgentRuntimeProvider {
 
 ### 6.4 组织与任务（内建）
 
-组织、成员、任务与审批由 host 直接管理（SQLite），不经过外部 Provider；`packages/domain` 定义字段与状态机，`services/host` 提供服务。V0.1 只有一个可写权威，不为不存在的集成预留复杂度。
+组织、成员、任务与审批由 host 直接管理（SQLite），不经过外部 Provider；`packages/contracts` 定义字段与事件，`packages/bots` 定义状态机与不变量，`services/host` 提供服务。V0.1 只有一个可写权威，不为不存在的集成预留复杂度。
 
 ### 6.5 调度与策略
 
@@ -376,7 +376,7 @@ MoSpace `services/remote` 已验证的模式（Apache-2.0，可复用并注明�
 
 ## 10. UI 架构
 
-- **依赖**：默认只消费发布版 `wzzc-dev/moui@0.10.2` 及子包（`moui_skia_renderer` 等）；独立仓库、`moui new` 结构。**MoUI 缺能力时按官方 vendor 流程**：`git clone` 到 `vendor/MoUI`（gitignored），在 `moon.work` 加入实际用到的模块做本地覆盖，在 MoNexus 中验证后向 `wzzc-dev/MoUI` 提 PR；上游发布后 bump 版本并移除覆盖（见 §15）。
+- **依赖**：默认只消费发布版 `wzzc-dev/moui@0.10.5` 及子包（`moui_skia_renderer` 等）；独立仓库、`moui new` 结构。**MoUI 缺能力时按官方 vendor 流程**：`git clone` 到 `vendor/MoUI`（gitignored），在 `moon.work` 加入实际用到的模块做本地覆盖，在 MoNexus 中验证后向 `wzzc-dev/MoUI` 提 PR；上游发布后 bump 版本并移除覆盖（见 §15）。
 - **结构**：`app/` 持有 `Model/Msg/update/view`；平台入口 `linux_skia/`、`macos_skia/`、`web_wasm/` 只做薄接线；`scenes/` 供截图与状态快照。
 - **Model 划分**：`HostProjection`（只读缓存）+ `UiState`（选中、面板、输入）；RPC 调用作为 `Effect`，事件订阅作为 `Subscription`。
 - **页面（V0.1）**：Home（组织概览 + 收件箱 + 全局任务输入）、Machines、Projects/Workspaces/Worktrees、Agents/Sessions、Tasks（看板）、Activity、Search、Settings。
@@ -431,7 +431,7 @@ MoSpace `services/remote` 已验证的模式（Apache-2.0，可复用并注明�
 
 | 数据 | 位置 | 说明 |
 |---|---|---|
-| 事件、投影、设置、机器注册、工作树、决策 | `~/.monexus/monexus.db`（SQLite） | WAL；迁移脚本版本化 |
+| 事件、投影、设置、机器注册、工作树、决策 | `~/.monexus/monexus.db`（SQLite） | WAL；`meta.schema_version` 记录版本：旧库自动补齐幂等迁移，比当前构建更新的库拒绝启动 |
 | 会话检索 | `monexus.db` 的 FTS5 虚表 | 索引 `agent.session.output` 与最终答复，V0.1 即启用 |
 | 运行日志 | `~/.monexus/logs/<run_id>.log` | 远端日志在目标机 `~/.monexus/logs` |
 | 产物 | 原机器路径或对象存储 | host 只存 URI + 哈希 + 大小 |
@@ -486,30 +486,39 @@ D7 的 `ops` 角色不计入上表：它复用 M4 的会话与 M6 的审批通�
 
 ```text
 MoNexus/
-├── apps/desktop/            # MoUI 应用（app/ + 平台入口 + scenes/）
+├── apps/desktop/            # MoUI 应用（app/ + 平台入口）
 ├── packages/
-│   ├── domain/              # 对象、状态机、不变量
-│   ├── contracts/           # RPC、事件、错误
-│   └── providers/
-│       ├── machine-local/
-│       ├── machine-ssh/
-│       ├── workspace-local/
-│       ├── workspace-ssh/
-│       └── agent-acp/
-├── services/host/           # monexus-host
+│   ├── contracts/           # RPC、事件、对象 schema、错误
+│   ├── bots/                # Bot/Chat/AgentSession 状态机与不变量
+│   ├── machines/            # SQLite 事件日志、投影与各域 store
+│   ├── providers/           # machine/workspace/agent/environment/docker
+│   ├── credentials/         # 托管凭据与本地代理
+│   ├── recipes/             # 环境配方与签名校验
+│   ├── skills/              # 技能包
+│   └── host-client/         # host.json discovery + RPC client
+├── services/
+│   ├── host/                # monexus-host
+│   ├── runtime/             # 可移植执行核心（exec/fs/pty/git）
+│   ├── runtime-transport/   # 配对 TLS 传输
+│   ├── runtime-node/        # 远端 runtime 节点
+│   ├── pty-runtime/         # 持久 PTY 会话
+│   ├── git-runtime/         # rooted git 原语
+│   ├── policy/              # 策略快照与一次性授权
+│   └── smoke-harness/       # 原生冒烟断言
+├── spikes/                  # M0 与 A1 设计验证（保留证据）
 ├── docs/
 │   ├── architecture.md
 │   └── adr/
-└── deployment/
+└── scripts/                 # 启动、打包、验收、smoke
 ```
 
 约束：
 
 1. 桌面端默认只依赖发布版 `wzzc-dev/*`。**MoUI 缺能力时走 vendor 流程**（MoUI `docs/vendor-workflow.md`）：clone `wzzc-dev/MoUI` 到 `vendor/MoUI`（gitignored，不进提交）、在 `moon.work` 加实际用到的模块做本地覆盖、在 MoNexus 中验证并跑 MoUI 对应 gate，然后向 MoUI 提 PR；上游发布后 bump 版本并移除覆盖。禁止提交 `vendor/`，禁止没有上游 PR 的孤儿补丁。
-2. `domain` 与 `contracts` 不依赖 MoUI、HTTP、SQLite。
+2. `bots` 与 `contracts` 不依赖 MoUI、HTTP、SQLite。
 3. Provider 之间不直接调用；跨域编排只在 host。
 4. 每个重大依赖/边界变化先写 ADR：0001 总体架构、0002 host 与 RPC、0003 Machine Provider、0004 数据模型与事件、0005 Agent Runtime、0006 权限模型、0007 UI 与 MoUI 边界、0008 SSH 接入。
-5. CI：Linux + macOS 构建，只用注册表版本（不启用 vendor 覆盖）；RISC-V 的远程 smoke 在后续版本加入。桌面 UI 测试用 `moon test` + scene 快照。
+5. CI：Linux + macOS 构建，只用注册表版本（不启用 vendor 覆盖）；RISC-V 的远程 smoke 在后续版本加入。桌面 UI 测试用 `moon test` + WidgetHarness；截图是评审产物，不入库（见 `docs/design-ui.md`）。
 
 ## 16. 决策记录（2026-11-25 定稿）
 
@@ -534,7 +543,7 @@ MoNexus/
 | 风险 | 影响 | 对策 |
 |---|---|---|
 | 自研控制面范围膨胀 | 组织/任务层铺得过大、延期 | 固定 V0.2 最小集；事件模型先行；Skill/Resource Center 不进 V0.1 |
-| MoUI 版本漂移 | 构建/行为变化 | 锁 0.10.2；升级单独里程碑；不 fork |
+| MoUI 版本漂移 | 构建/行为变化 | 锁 0.10.5；升级单独里程碑；不 fork |
 | vendor 覆盖失同步 | 升级困难、孤儿补丁 | 按 `docs/vendor-workflow.md`：每个依赖改动必须有上游 PR；`vendor/` 不入库；CI 用注册表版本 |
 | 依赖系统 ssh | Windows/受限环境不可用 | 首版仅 macOS/Linux；Windows 走 OpenSSH 或 V0.3 自研常驻节点 |
 | 只支持 POSIX shell | 设备差异 | MachineProfile 探测；非 POSIX 明确不支持 |

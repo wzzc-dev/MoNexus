@@ -20,6 +20,17 @@ pub struct MachineStore {
 }
 
 ///|
+/// Current on-disk schema version, recorded in `meta.schema_version`.
+///
+/// The existing migrations are idempotent `CREATE TABLE IF NOT EXISTS` /
+/// additive `ALTER` steps, so an older database is upgraded by re-running the
+/// baseline. The stored version is what makes that safe going forward: a host
+/// refuses to open a database written by a newer build instead of silently
+/// operating on a shape it does not understand. Bump this value when a
+/// migration changes table shape.
+pub const SCHEMA_VERSION : Int = 1
+
+///|
 fn sqlite_text(error : Error) -> String {
   error.to_string()
 }
@@ -104,6 +115,19 @@ pub fn MachineStore::open(path : String) -> Result[MachineStore, String] {
   try {
     machine_store_pragmas(conn)
     machine_store_migrate(conn)
+    match read_schema_version(conn) {
+      Some(version) =>
+        if version > SCHEMA_VERSION {
+          conn.close() catch { _ => () }
+          return Err(
+            "database schema version " +
+            version.to_string() +
+            " is newer than supported " +
+            SCHEMA_VERSION.to_string(),
+          )
+        }
+      None => ()
+    }
     workspace_store_migrate(conn)
     agent_store_migrate(conn)
     bots_store_migrate(conn)
@@ -112,6 +136,7 @@ pub fn MachineStore::open(path : String) -> Result[MachineStore, String] {
     environment_store_migrate(conn)
     skill_store_migrate(conn)
     credential_store_migrate(conn)
+    write_schema_version(conn, SCHEMA_VERSION)
   } catch {
     error => {
       conn.close() catch { _ => () }
@@ -247,6 +272,34 @@ fn read_meta_raw(
 }
 
 ///|
+/// Read the stored schema version. `None` means the database predates the
+/// version stamp (or the stamp is unreadable), so it is treated as the
+/// baseline and re-stamped after the idempotent migrations run.
+fn read_schema_version(conn : @sqlite3.Connection) -> Int? raise @sqlite3.SqliteError {
+  match read_meta_raw(conn, "schema_version") {
+    Some(value) => {
+      let parsed = @string.parse_int(value) catch { _ => return None }
+      Some(parsed)
+    }
+    None => None
+  }
+}
+
+///|
+fn write_schema_version(
+  conn : @sqlite3.Connection,
+  version : Int,
+) -> Unit raise @sqlite3.SqliteError {
+  let stmt = conn.prepare(
+    "INSERT INTO meta(key,value) VALUES('schema_version',?1) " +
+    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+  )
+  stmt.bind(index=1, version.to_string())
+  let _ = stmt.step()
+  stmt.finalize()
+}
+
+///|
 /// Append one event. Returns `false` when the idempotency key was already
 /// present (duplicate delivery is dropped, architecture §5.1).
 pub fn MachineStore::append_event(
@@ -369,6 +422,16 @@ pub fn MachineStore::max_event_seq(self : MachineStore) -> Result[Int64, String]
   } catch {
     error => Err(sqlite_text(error))
   }
+}
+
+///|
+/// Read the persisted schema version. `None` means a legacy database that
+/// predates the stamp; `MachineStore::open` stamps it on the next open.
+pub fn MachineStore::schema_version(self : MachineStore) -> Result[Int?, String] {
+  let version = read_schema_version(self.conn) catch {
+    error => return Err(sqlite_text(error))
+  }
+  Ok(version)
 }
 
 ///|

@@ -6,7 +6,7 @@ preferred_target = "native"
 
 license = "Apache-2.0"
 
-description = "MoNexus desktop shell (MoUI 0.10.3, M1 minimal vertical slice)"
+description = "MoNexus desktop shell (MoUI 0.10.5, M1 minimal vertical slice)"
 
 import {
   "monexus/contracts@0.1.0",

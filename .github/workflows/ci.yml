@@ -43,6 +43,11 @@ jobs:
           moon version --all
           node --version
 
+      # Static guard: a METHOD_* constant added to contracts but never handled
+      # by a server package is invisible to unit tests; fail fast here.
+      - name: RPC contract coverage
+        run: bash scripts/check_rpc_coverage.sh
+
       # The setup action installs the toolchain but no registry index; without
       # this, moon build cannot resolve mooncakes dependencies.
       - name: Update MoonBit registry

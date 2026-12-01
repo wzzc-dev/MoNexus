@@ -183,3 +183,55 @@ test "prune drops heartbeats but keeps machine events" {
   assert_eq(seq, 2L)
   store.close()
 }
+
+///|
+fn store_test_sqlite_text(error : Error) -> String {
+  error.to_string()
+}
+
+///|
+/// The stamp is written on first open, survives reopen, and a database
+/// written by a newer build is refused instead of being silently operated on.
+test "schema version is stamped and a newer database is refused" {
+  let path = "/tmp/monexus-schema-version-" + @contracts.new_id("test", 0L) + ".db"
+  let store = match @machines.MachineStore::open(path) {
+    Ok(value) => value
+    Err(message) => fail("cannot open file store: " + message)
+  }
+  match store.schema_version() {
+    Ok(Some(value)) => assert_eq(value, @machines.SCHEMA_VERSION)
+    Ok(None) => fail("schema version was not stamped")
+    Err(message) => fail("schema_version failed: " + message)
+  }
+  store.close()
+  let reopened = match @machines.MachineStore::open(path) {
+    Ok(value) => value
+    Err(message) => fail("cannot reopen file store: " + message)
+  }
+  match reopened.schema_version() {
+    Ok(Some(value)) => assert_eq(value, @machines.SCHEMA_VERSION)
+    Ok(None) => fail("schema version disappeared after reopen")
+    Err(message) => fail("schema_version failed after reopen: " + message)
+  }
+  reopened.close()
+  // Simulate a database written by a newer build: bump the stamp by one.
+  let conn = @sqlite3.Connection::open(path) catch {
+    error => fail("cannot reopen test database: " + store_test_sqlite_text(error))
+  }
+  try {
+    let stmt = conn.prepare(
+      "INSERT INTO meta(key,value) VALUES('schema_version',?1) " +
+      "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    )
+    stmt.bind(index=1, (@machines.SCHEMA_VERSION + 1).to_string())
+    let _ = stmt.step()
+    stmt.finalize()
+  } catch {
+    error => fail("cannot bump schema version: " + store_test_sqlite_text(error))
+  }
+  conn.close()
+  match @machines.MachineStore::open(path) {
+    Ok(_) => fail("a newer schema version was accepted")
+    Err(message) => assert_true(message.contains("newer than supported"))
+  }
+}
