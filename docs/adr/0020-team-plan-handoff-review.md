@@ -386,16 +386,18 @@ Review 投影不能直接改 Task/Run/Plan；所有变更必须回到 Decision/E
 
 - `teams`：Team 记录；`status=archived` 不删除。
 - `team_members`：`(team_id, bot_id, state, added_at, removed_at)`；唯一 active 关系。
-- `team_plans`：Plan 记录，`nodes_json`/`edges_json` 存 canonical DAG；`hash` 唯一（team_id, version）。
-- `handoffs`：Handoff 记录；`UNIQUE(from_task_id,to_task_id,version)`，`status` 可索引。
+- `team_plans`：`id/team_id/version/status/hash` 为投影列，`record_json` 存含 nodes/edges 的 canonical Plan；`UNIQUE(team_id,version)`。
+- `handoffs`：`id/team_id/plan_id/from_task_id/to_task_id/status/version` 为投影列，`record_json` 存完整 Handoff；`UNIQUE(from_task_id,to_task_id,version)`，`status` 可索引。
 - 扩展 `tasks`：`team_id`、`plan_id`、`plan_node_id`、`assignee_bot_id`、`depends_on_json`、`acceptance_json`、`evidence_required_json`、`handoff_required`、`risk`、`budget_json`。
 - 扩展 `runs`：`team_id`、`plan_id`、`plan_node_id`、`budget_reservation_id`（可选，便于预算回收）。
 
 不新增 `reviews`、`team_messages`、`dispatch` 表。旧 Task/Run 记录在字段为空时 JSON 字节保持兼容。
 
+S3a 新增的 `budget_reservations` 表见 §11.4.1；它同样只存一份 `record_json` 权威记录，其余列是查询投影。
+
 ### 11.2 版本/迁移
 
-- `packages/machines/store.mbt::SCHEMA_VERSION` 升至 2（如果实现时当前值仍为 1）。
+- `packages/machines/store.mbt::SCHEMA_VERSION` 按切片推进：S1 已把 Team/Plan/Handoff 主体从 1 升到 2；S3a 再升到 3（见 §11.4）。不能跳过中间版本，也不能让两个切片各自定义不同版本号。
 - 迁移只加表和 nullable 列；旧库按 `meta.schema_version` 幂等升级；比当前构建更新的库拒绝启动。
 - 回滚测试：删除新表/字段后旧投影可读；不破坏已有 Task/Run/Decision/Evidence/Artifact。
 - 事件重放测试：只靠 `events` 能重建 Team/Plan/Handoff/Task 投影，重复事件不产生重复对象。
