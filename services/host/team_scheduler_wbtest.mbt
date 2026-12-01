@@ -1,0 +1,1019 @@
+///|
+/// S3 whitebox tests: deterministic DAG scheduling, budget reservation/hard
+/// stop, retry attempts and settlement. Runs created here stay queued because
+/// the tests call the scheduler directly instead of the executor.
+
+const SCHED_TEST_WORKSPACE : String = "wsp_01TEST00000000000000000000"
+
+///|
+async fn sched_seed_workspace(
+  state : HostState,
+  machine_id : String,
+) -> @contracts.WorkspaceRecord raise {
+  let now = "2026-12-01T00:00:00Z"
+  let record : @contracts.WorkspaceRecord = {
+    id: SCHED_TEST_WORKSPACE,
+    machine_id,
+    kind: if machine_id == "" {
+      @contracts.WORKSPACE_KIND_LOCAL
+    } else {
+      @contracts.WORKSPACE_KIND_SSH
+    },
+    root: "/var/tmp/monexus-sched-workspace",
+    name: "sched-test",
+    git_root: "",
+    is_git: false,
+    state: @contracts.WORKSPACE_STATE_AVAILABLE,
+    created_at: now,
+    updated_at: now,
+  }
+  state.mutex.acquire()
+  let appended = state.append_workspace_event(
+    @contracts.EVENT_WORKSPACE_OPENED,
+    "workspace/" + record.id,
+    @contracts.workspace_event_payload(record),
+    Some(record),
+    None,
+  )
+  state.mutex.release()
+  match appended {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed workspace: " + message)
+  }
+  record
+}
+
+///|
+async fn sched_seed_agent(
+  state : HostState,
+  bot_id : String,
+  seed : Int64,
+) -> @contracts.AgentRecord raise {
+  let now = "2026-12-01T00:00:00Z"
+  let agent = @contracts.AgentRecord::new(
+    id=@contracts.new_agent_id(seed),
+    org_id=@contracts.ORG_LOCAL,
+    bot_id~,
+    name="Scheduler Worker " + seed.to_string(),
+    runtime_binding=@contracts.RuntimeBinding::new(
+      software_id="mock-acp",
+      adapter_id="acp",
+      launch_kind=@contracts.RUNTIME_LAUNCH_ACP,
+      command="node",
+      args=["tests/agent/mock_acp_agent.mjs"],
+      model_profile="test",
+      hash="sha256:sched-binding-" + seed.to_string(),
+    ),
+    created_at=now,
+    permission_scope=[],
+    state=@contracts.AGENT_LIFECYCLE_ACTIVE,
+  )
+  state.mutex.acquire()
+  let created = state.store.create_agent(agent, "", "owner", "test", now)
+  state.mutex.release()
+  match created {
+    Ok(value) => value
+    Err(message) => fail("cannot seed agent: " + message)
+  }
+}
+
+///|
+async fn sched_attach_workspace(
+  state : HostState,
+  team : @contracts.TeamRecord,
+  workspace_id : String,
+) -> @contracts.TeamRecord raise {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string("cid_sched_workspace"))
+  params.set("team_id", @contracts.json_string(team.id))
+  params.set("expected_version", @contracts.json_int(team.version))
+  params.set("workspace_id", @contracts.json_string(workspace_id))
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_sched_workspace",
+      @contracts.METHOD_TEAM_UPDATE,
+      params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match @contracts.team_from_json(teams_host_field(teams_host_result(text), "team")) {
+    Some(value) => value
+    None => fail("malformed team.update result")
+  }
+}
+
+///|
+fn sched_tasks(state : HostState, team_id : String) -> Array[@contracts.TaskRecord] raise {
+  match state.store.list_team_tasks(team_id) {
+    Ok(value) => value
+    Err(message) => fail("cannot list tasks: " + message)
+  }
+}
+
+///|
+fn sched_task_by_node(
+  state : HostState,
+  team_id : String,
+  node_id : String,
+) -> @contracts.TaskRecord raise {
+  for task in sched_tasks(state, team_id) {
+    if task.plan_node_id == node_id {
+      return task
+    }
+  }
+  fail("task not found for node " + node_id)
+}
+
+///|
+fn sched_runs(state : HostState, task_id : String) -> Array[@contracts.RunRecord] raise {
+  match state.store.list_runs(task_id, "") {
+    Ok(value) => value
+    Err(message) => fail("cannot list runs: " + message)
+  }
+}
+
+///|
+fn sched_reservations(
+  state : HostState,
+  team_id : String,
+) -> Array[@contracts.BudgetReservation] raise {
+  match state.store.list_team_budget_reservations(team_id) {
+    Ok(value) => value
+    Err(message) => fail("cannot list reservations: " + message)
+  }
+}
+
+///|
+fn sched_pending_decisions(
+  state : HostState,
+  kind : String,
+) -> Array[@contracts.DecisionRecord] raise {
+  let decisions = match state.store.list_decisions("pending", "") {
+    Ok(value) => value
+    Err(message) => fail("cannot list decisions: " + message)
+  }
+  decisions.filter(fn(decision) { decision.kind == kind })
+}
+
+///|
+async test "scheduler orders the DAG, blocks on dependencies and is idempotent" {
+  let state = host_test_state("/tmp/monexus-host-team-sched-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let node_a = teams_host_node("node_a", "Reproduce", "", [], false)
+  let node_b = teams_host_node("node_b", "Verify", "", ["node_a"], true)
+  // Rebuild with assignees after the tuple split so each Bot is explicit.
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state, auto=true) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_001L) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, reviewer, 9_002L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [
+    { ..node_a, assignee_bot_id: builder },
+    { ..node_b, assignee_bot_id: reviewer },
+  ]
+  let edges = [
+    @contracts.PlanEdge::new(from_node_id="node_a", to_node_id="node_b"),
+  ]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (plan, decision) = teams_host_propose(state, team.id, nodes, edges) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  let scheduled = match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  ignore(scheduled)
+  let task_a = sched_task_by_node(state, team.id, "node_a")
+  let task_b = sched_task_by_node(state, team.id, "node_b")
+  assert_eq(task_a.status, @contracts.TASK_STATUS_READY)
+  assert_eq(task_b.status, @contracts.TASK_STATUS_BLOCKED)
+  let runs_a = sched_runs(state, task_a.id)
+  assert_eq(runs_a.length(), 1)
+  assert_eq(runs_a[0].status, @contracts.RUN_STATUS_QUEUED)
+  assert_eq(runs_a[0].plan_id, plan.id)
+  assert_eq(runs_a[0].plan_version, plan.version)
+  assert_eq(runs_a[0].attempt, 1)
+  assert_eq(runs_a[0].worktree_id, "")
+  let reservations = sched_reservations(state, team.id)
+  assert_eq(reservations.length(), 1)
+  assert_eq(reservations[0].status, @contracts.BUDGET_RESERVATION_STATUS_RESERVED)
+  assert_true(reservations[0].stable_key.contains("/attempt/1"))
+  let ready_events = teams_host_events(state, @contracts.EVENT_TEAM_SCHEDULE_READY)
+  let blocked_events = teams_host_events(state, @contracts.EVENT_TEAM_SCHEDULE_BLOCKED)
+  assert_eq(ready_events.length(), 1)
+  assert_eq(blocked_events.length(), 1)
+  assert_true(
+    blocked_events[0].payload.stringify().contains("dependency_not_ready"),
+  )
+  // A second pass must not create a second Run or reservation.
+  let scheduled_again = match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  ignore(scheduled_again)
+  assert_eq(sched_runs(state, task_a.id).length(), 1)
+  assert_eq(sched_reservations(state, team.id).length(), 1)
+  assert_eq(teams_host_events(state, @contracts.EVENT_TEAM_SCHEDULE_READY).length(), 1)
+}
+
+///|
+async test "one Bot runs one Task and blocked candidates recover after capacity frees" {
+  let state = host_test_state("/tmp/monexus-host-team-sched-capacity-test", false)
+    catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state, auto=true) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_101L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [
+    teams_host_node("node_a", "Task A", builder, [], false),
+    teams_host_node("node_b", "Task B", builder, [], false),
+  ]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (_plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let task_a = sched_task_by_node(state, team.id, "node_a")
+  let task_b = sched_task_by_node(state, team.id, "node_b")
+  let ready_count = if task_a.status == @contracts.TASK_STATUS_READY &&
+    task_b.status == @contracts.TASK_STATUS_READY {
+    2
+  } else if task_a.status == @contracts.TASK_STATUS_READY ||
+    task_b.status == @contracts.TASK_STATUS_READY {
+    1
+  } else {
+    0
+  }
+  assert_eq(ready_count, 1)
+  let blocked = if task_a.status == @contracts.TASK_STATUS_BLOCKED {
+    task_a
+  } else {
+    task_b
+  }
+  assert_eq(blocked.status, @contracts.TASK_STATUS_BLOCKED)
+  let ready = if task_a.status == @contracts.TASK_STATUS_READY {
+    task_a
+  } else {
+    task_b
+  }
+  let run = sched_runs(state, ready.id)[0]
+  match cancel_run_internal(state, run.id, "test frees capacity") {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  update_task_rollup_for_run(state, run.id)
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let retried_blocked = sched_task_by_node(state, team.id, blocked.plan_node_id)
+  assert_eq(retried_blocked.status, @contracts.TASK_STATUS_READY)
+  assert_eq(sched_runs(state, blocked.id).length(), 1)
+}
+
+///|
+async test "budget warns once, hard stops at 100%, and top_up resumes scheduling" {
+  let state = host_test_state("/tmp/monexus-host-team-sched-budget-test", false)
+    catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state, auto=true) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, lead, 9_201L) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_202L) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, reviewer, 9_203L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [
+    teams_host_node("node_a", "Task A", lead, [], false),
+    teams_host_node("node_b", "Task B", builder, [], false),
+    teams_host_node("node_c", "Task C", reviewer, [], false),
+  ]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  // Tight wall budget so every reserve is a visible step.
+  let budget_params : Map[String, @json.Json] = Map([])
+  budget_params.set("client_request_id", @contracts.json_string("cid_sched_budget"))
+  budget_params.set("team_id", @contracts.json_string(team.id))
+  budget_params.set("expected_version", @contracts.json_int(team.version))
+  budget_params.set(
+    "budget",
+    @contracts.BudgetPolicy::new(
+      wall_ms=1_000_000L,
+      model_tokens=0L,
+      cost_micros=0L,
+    ).to_json(),
+  )
+  let budget_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_sched_budget",
+      @contracts.METHOD_TEAM_UPDATE,
+      budget_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let team = match
+    @contracts.team_from_json(teams_host_field(teams_host_result(budget_text), "team")) {
+    Some(value) => value
+    None => fail("malformed budget team")
+  }
+  let (plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  // A pre-existing hold consumes 30% before the scheduler starts.
+  let seeded = @contracts.BudgetReservation::new(
+    id="brs_01TEST00000000000000000001",
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_version=plan.version,
+    plan_node_id="preload",
+    task_id="tsk_preload",
+    run_id="run_preload",
+    stable_key="preload/" + team.id,
+    reserved=@contracts.BudgetUsage::new(wall_ms=300_000L),
+    created_at="2026-12-01T00:00:00Z",
+  )
+  state.mutex.acquire()
+  let seed_event = state.next_envelope(
+    @contracts.EVENT_BUDGET_RESERVED,
+    "budget/" + seeded.id,
+    seeded.to_json(),
+  )
+  let seeded_ok = state.store.record_budget_reservation_event(seed_event, seeded)
+  state.mutex.release()
+  match seeded_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed reservation: " + message)
+  }
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let task_a = sched_task_by_node(state, team.id, "node_a")
+  let task_b = sched_task_by_node(state, team.id, "node_b")
+  let task_c = sched_task_by_node(state, team.id, "node_c")
+  assert_eq(task_a.status, @contracts.TASK_STATUS_READY)
+  assert_eq(task_b.status, @contracts.TASK_STATUS_READY)
+  assert_eq(task_c.status, @contracts.TASK_STATUS_BLOCKED)
+  assert_eq(teams_host_events(state, @contracts.EVENT_BUDGET_WARNING).length(), 1)
+  assert_eq(teams_host_events(state, @contracts.EVENT_BUDGET_EXCEEDED).length(), 1)
+  let pending_budget = sched_pending_decisions(
+    state,
+    @contracts.DECISION_KIND_BUDGET,
+  )
+  assert_eq(pending_budget.length(), 1)
+  assert_eq(pending_budget[0].plan_node_id, "node_c")
+  // Re-running the scheduler must not duplicate the warning or the Decision.
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  assert_eq(teams_host_events(state, @contracts.EVENT_BUDGET_WARNING).length(), 1)
+  assert_eq(teams_host_events(state, @contracts.EVENT_BUDGET_EXCEEDED).length(), 1)
+  assert_eq(
+    sched_pending_decisions(state, @contracts.DECISION_KIND_BUDGET).length(),
+    1,
+  )
+  // Owner top-up clears the halt and lets node_c reserve.
+  let top_up_params : Map[String, @json.Json] = Map([])
+  top_up_params.set("client_request_id", @contracts.json_string("cid_sched_top_up"))
+  top_up_params.set("decision_id", @contracts.json_string(pending_budget[0].id))
+  top_up_params.set(
+    "option_id",
+    @contracts.json_string(@contracts.DECISION_OPTION_TOP_UP),
+  )
+  top_up_params.set(
+    "text",
+    @contracts.json_string(
+      "{\"wall_ms\":2000000,\"model_tokens\":0,\"cost_micros\":0}",
+    ),
+  )
+  top_up_params.set("answered_by", @contracts.json_string("owner"))
+  let top_up_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_sched_top_up",
+      @contracts.METHOD_DECISION_RESPOND,
+      top_up_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_result(top_up_text)
+  let task_c_after = sched_task_by_node(state, team.id, "node_c")
+  assert_eq(task_c_after.status, @contracts.TASK_STATUS_READY)
+  assert_eq(sched_runs(state, task_c_after.id).length(), 1)
+  // The pre-existing hold plus the three scheduled nodes.
+  assert_eq(sched_reservations(state, team.id).length(), 4)
+}
+
+///|
+async test "settlement is idempotent and an over-reserved actual halts the Team" {
+  let state = host_test_state("/tmp/monexus-host-team-settle-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state, auto=true) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_301L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [teams_host_node("node_a", "Task A", builder, [], false)]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (_plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let task = sched_task_by_node(state, team.id, "node_a")
+  let run = sched_runs(state, task.id)[0]
+  // Pretend the Run started long ago so the actual wall time exceeds the hold.
+  let aged = {
+    ..run,
+    started_at: "2026-11-30T00:00:00Z",
+  }
+  state.mutex.acquire()
+  let age_event = state.next_envelope(
+    @contracts.EVENT_RUN_QUEUED,
+    "run/" + run.id,
+    aged.to_json(),
+  )
+  let aged_ok = state.store.record_run_event(age_event, aged)
+  state.mutex.release()
+  match aged_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot age run: " + message)
+  }
+  let running = match transition_run(state, run.id, @contracts.RUN_STATUS_RUNNING) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(running.started_at, "2026-11-30T00:00:00Z")
+  match transition_run(state, run.id, @contracts.RUN_STATUS_VERIFYING) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let settled_run = match transition_run(
+    state,
+    run.id,
+    @contracts.RUN_STATUS_SUCCEEDED,
+    stop_reason="verified",
+  ) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let reservations = sched_reservations(state, team.id)
+  assert_eq(reservations.length(), 1)
+  assert_eq(reservations[0].status, @contracts.BUDGET_RESERVATION_STATUS_SETTLED)
+  let task_after = sched_task_by_node(state, team.id, "node_a")
+  assert_true(task_after.budget_spent.wall_ms > reservations[0].reserved.wall_ms)
+  assert_eq(state.budget_halted.get(team.id), Some(true))
+  assert_eq(teams_host_events(state, @contracts.EVENT_BUDGET_EXCEEDED).length(), 1)
+  assert_eq(
+    sched_pending_decisions(state, @contracts.DECISION_KIND_BUDGET).length(),
+    1,
+  )
+  // A second settlement is a no-op, including the Task's budget_spent.
+  settle_team_run_budget(state, settled_run)
+  let task_again = sched_task_by_node(state, team.id, "node_a")
+  assert_eq(task_again.budget_spent.wall_ms, task_after.budget_spent.wall_ms)
+  assert_eq(
+    sched_reservations(state, team.id)[0].status,
+    @contracts.BUDGET_RESERVATION_STATUS_SETTLED,
+  )
+}
+
+///|
+async test "late settlement with a stale fence audits but does not reconcile" {
+  let state = host_test_state("/tmp/monexus-host-team-fence-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state, auto=true) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [teams_host_node("node_a", "Task A", builder, [], false)]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let task = sched_task_by_node(state, team.id, "node_a")
+  let now = "2026-12-01T00:10:00Z"
+  let reservation = @contracts.BudgetReservation::new(
+    id="brs_01TEST00000000000000000002",
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_version=plan.version,
+    plan_node_id="node_a",
+    task_id=task.id,
+    run_id="run_01TEST000000000000000000F0",
+    stable_key="fence/" + team.id,
+    reserved=@contracts.BudgetUsage::new(wall_ms=60_000L),
+    created_at=now,
+  )
+  let run = @contracts.RunRecord::new(
+    id=reservation.run_id,
+    task_id=task.id,
+    agent_id="agt_fence",
+    machine_id="",
+    workspace_id=SCHED_TEST_WORKSPACE,
+    worktree_id="wt_fence",
+    environment_id="",
+    mode=@contracts.RUN_MODE_AGENT,
+    command="",
+    prompt="test",
+    agent_command="node",
+    agent_args=[],
+    agent_env=Map([]),
+    idempotency_key="fence/" + team.id,
+    created_at=now,
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_node_id="node_a",
+    budget_reservation_id=reservation.id,
+    plan_version=plan.version,
+  )
+  let terminal : @contracts.RunRecord = {
+    ..run,
+    status: @contracts.RUN_STATUS_FAILED,
+    fencing_token: "fence_live",
+    started_at: now,
+    finished_at: now,
+  }
+  state.mutex.acquire()
+  let reservation_event = state.next_envelope(
+    @contracts.EVENT_BUDGET_RESERVED,
+    "budget/" + reservation.id,
+    reservation.to_json(),
+  )
+  let reservation_ok = state.store.record_budget_reservation_event(
+    reservation_event,
+    reservation,
+  )
+  let run_event = state.next_envelope(
+    @contracts.EVENT_RUN_FAILED,
+    "run/" + terminal.id,
+    terminal.to_json(),
+  )
+  let run_ok = state.store.record_run_event(run_event, terminal)
+  state.mutex.release()
+  match (reservation_ok, run_ok) {
+    (Ok(_), Ok(_)) => ()
+    _ => fail("cannot seed fence records")
+  }
+  let stale = { ..terminal, fencing_token: "fence_stale" }
+  settle_team_run_budget(state, stale)
+  let after = sched_reservations(state, team.id)
+  assert_eq(after.length(), 1)
+  assert_eq(after[0].status, @contracts.BUDGET_RESERVATION_STATUS_RESERVED)
+  assert_eq(sched_task_by_node(state, team.id, "node_a").budget_spent.wall_ms, 0L)
+  assert_true(
+    teams_host_events(state, @contracts.EVENT_RUN_RECOVERED)[0].payload.stringify().contains(
+      "run.settle.stale_fence",
+    ),
+  )
+}
+
+///|
+async test "stale queued Team Run is cancelled and its hold released" {
+  let state = host_test_state("/tmp/monexus-host-team-stale-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state, auto=true) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [teams_host_node("node_a", "Task A", builder, [], false)]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let task = sched_task_by_node(state, team.id, "node_a")
+  match transition_task(state, task.id, @contracts.TASK_STATUS_RUNNING) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let now = "2026-12-01T00:20:00Z"
+  let reservation = @contracts.BudgetReservation::new(
+    id="brs_01TEST00000000000000000003",
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_version=plan.version,
+    plan_node_id="node_a",
+    task_id=task.id,
+    run_id="run_01TEST000000000000000000F1",
+    stable_key="stale/" + team.id,
+    reserved=@contracts.BudgetUsage::new(wall_ms=60_000L),
+    created_at=now,
+  )
+  let run = @contracts.RunRecord::new(
+    id=reservation.run_id,
+    task_id=task.id,
+    agent_id="agt_stale",
+    machine_id="",
+    workspace_id=SCHED_TEST_WORKSPACE,
+    worktree_id="",
+    environment_id="",
+    mode=@contracts.RUN_MODE_AGENT,
+    command="",
+    prompt="stale",
+    agent_command="node",
+    agent_args=[],
+    agent_env=Map([]),
+    idempotency_key="stale/" + team.id,
+    created_at=now,
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_node_id="node_a",
+    budget_reservation_id=reservation.id,
+    plan_version=plan.version + 1, // no longer the approved version
+  )
+  state.mutex.acquire()
+  let reservation_ok = state.store.record_budget_reservation_event(
+    state.next_envelope(
+      @contracts.EVENT_BUDGET_RESERVED,
+      "budget/" + reservation.id,
+      reservation.to_json(),
+    ),
+    reservation,
+  )
+  let run_ok = state.store.record_run_event(
+    state.next_envelope(
+      @contracts.EVENT_RUN_QUEUED,
+      "run/" + run.id,
+      run.to_json(),
+    ),
+    run,
+  )
+  state.mutex.release()
+  match (reservation_ok, run_ok) {
+    (Ok(_), Ok(_)) => ()
+    _ => fail("cannot seed stale run")
+  }
+  let stale = match team_queued_run_is_stale(state, run) {
+    Ok(value) => value
+    Err(_) => false
+  }
+  assert_true(stale)
+  dispatch_queued(state)
+  let stored = match state.store.get_run(run.id) {
+    Ok(Some(value)) => value
+    _ => fail("stale run disappeared")
+  }
+  assert_eq(stored.status, @contracts.RUN_STATUS_CANCELLED)
+  assert_eq(
+    sched_reservations(state, team.id)[0].status,
+    @contracts.BUDGET_RESERVATION_STATUS_RELEASED,
+  )
+}
+
+///|
+async test "Team retry uses a new attempt, new Worktree and its own reservation" {
+  let state = host_test_state("/tmp/monexus-host-team-retry-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state, auto=true) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_401L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [teams_host_node("node_a", "Task A", builder, [], false)]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  // max_retries = 1 => attempts 1 and 2 only.
+  let policy_params : Map[String, @json.Json] = Map([])
+  policy_params.set("client_request_id", @contracts.json_string("cid_sched_policy"))
+  policy_params.set("team_id", @contracts.json_string(team.id))
+  policy_params.set("expected_version", @contracts.json_int(team.version))
+  policy_params.set(
+    "policy",
+    @contracts.TeamPolicy::new(max_retries=1).to_json(),
+  )
+  let policy_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_sched_policy",
+      @contracts.METHOD_TEAM_UPDATE,
+      policy_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let team = match
+    @contracts.team_from_json(teams_host_field(teams_host_result(policy_text), "team")) {
+    Some(value) => value
+    None => fail("malformed policy team")
+  }
+  let (plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  let task = sched_task_by_node(state, team.id, "node_a")
+  match transition_task(
+    state,
+    task.id,
+    @contracts.TASK_STATUS_RUNNING,
+    summary="retry fixture",
+  ) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let now = "2026-12-01T00:30:00Z"
+  let original = @contracts.RunRecord::new(
+    id="run_01TEST000000000000000000F2",
+    task_id=task.id,
+    agent_id="agt_retry",
+    machine_id="",
+    workspace_id=SCHED_TEST_WORKSPACE,
+    worktree_id="wt_old",
+    environment_id="",
+    mode=@contracts.RUN_MODE_COMMAND,
+    command="moon test",
+    prompt="",
+    idempotency_key="retry/" + team.id + "/1",
+    created_at=now,
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_node_id="node_a",
+    budget_reservation_id="",
+    plan_version=plan.version,
+  )
+  let failed : @contracts.RunRecord = {
+    ..original,
+    status: @contracts.RUN_STATUS_FAILED,
+    attempt: 1,
+    stop_reason: @contracts.STOP_REASON_EXITED,
+    started_at: now,
+    finished_at: now,
+    updated_at: now,
+  }
+  state.mutex.acquire()
+  let ok = state.store.record_run_event(
+    state.next_envelope(
+      @contracts.EVENT_RUN_FAILED,
+      "run/" + failed.id,
+      failed.to_json(),
+    ),
+    failed,
+  )
+  state.mutex.release()
+  match ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed failed run: " + message)
+  }
+  let retry = match create_retry_run(state, failed, "owner", true) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(retry.attempt, 2)
+  assert_eq(retry.worktree_id, "")
+  assert_true(retry.budget_reservation_id != "")
+  assert_true(retry.budget_reservation_id != failed.budget_reservation_id)
+  assert_true(retry.idempotency_key.contains("/attempt/2"))
+  let reservations = sched_reservations(state, team.id)
+  assert_eq(reservations.length(), 1)
+  assert_eq(reservations[0].run_id, retry.id)
+  assert_eq(reservations[0].status, @contracts.BUDGET_RESERVATION_STATUS_RESERVED)
+  // A duplicate owner answer returns the same Run.
+  let duplicate = match create_retry_run(state, failed, "owner", true) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(duplicate.id, retry.id)
+  assert_eq(sched_reservations(state, team.id).length(), 1)
+  // attempt 3 is over max_retries=1.
+  let beyond = match create_retry_run(state, retry, "owner", true) {
+    Ok(_) => ""
+    Err(message) => message
+  }
+  assert_true(beyond.contains("retry limit"))
+  // Latest attempt wins: the old failed attempt must not keep the Task failed.
+  match transition_run(state, retry.id, @contracts.RUN_STATUS_RUNNING) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  match transition_run(state, retry.id, @contracts.RUN_STATUS_VERIFYING) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  match transition_run(
+    state,
+    retry.id,
+    @contracts.RUN_STATUS_SUCCEEDED,
+    stop_reason="verified",
+  ) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  update_task_rollup_for_run(state, retry.id)
+  let task_after = sched_task_by_node(state, team.id, "node_a")
+  assert_eq(task_after.status, @contracts.TASK_STATUS_SUCCEEDED)
+  assert_eq(task_after.failure_kind, "")
+  assert_eq(task_after.dead_lettered, false)
+}
+
+///|
+async test "unverifiable Run never auto-retries and waits for the owner" {
+  let state = host_test_state("/tmp/monexus-host-team-unverifiable-test", false)
+    catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state, auto=true) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [teams_host_node("node_a", "Task A", builder, [], false)]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let task = sched_task_by_node(state, team.id, "node_a")
+  match transition_task(state, task.id, @contracts.TASK_STATUS_RUNNING) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let now = "2026-12-01T00:40:00Z"
+  let lost = @contracts.RunRecord::new(
+    id="run_01TEST000000000000000000F3",
+    task_id=task.id,
+    agent_id="agt_lost",
+    machine_id="",
+    workspace_id=SCHED_TEST_WORKSPACE,
+    worktree_id="wt_lost",
+    environment_id="",
+    mode=@contracts.RUN_MODE_COMMAND,
+    command="moon test",
+    prompt="",
+    idempotency_key="lost/" + team.id,
+    created_at=now,
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_node_id="node_a",
+    plan_version=plan.version,
+  )
+  let terminal : @contracts.RunRecord = {
+    ..lost,
+    status: @contracts.RUN_STATUS_LOST,
+    attempt: 1,
+    stop_reason: @contracts.STOP_REASON_UNVERIFIABLE,
+    started_at: now,
+    finished_at: now,
+    updated_at: now,
+  }
+  state.mutex.acquire()
+  let ok = state.store.record_run_event(
+    state.next_envelope(
+      @contracts.EVENT_RUN_LOST,
+      "run/" + terminal.id,
+      terminal.to_json(),
+    ),
+    terminal,
+  )
+  state.mutex.release()
+  match ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed lost run: " + message)
+  }
+  apply_stop_policy(state, terminal.id, @contracts.STOP_REASON_UNVERIFIABLE, "cannot observe") catch {
+    error => fail(error.to_string())
+  }
+  assert_eq(sched_runs(state, task.id).length(), 1)
+  let task_after = sched_task_by_node(state, team.id, "node_a")
+  assert_eq(task_after.status, @contracts.TASK_STATUS_WAITING_OWNER)
+  assert_eq(task_after.failure_kind, @contracts.FAILURE_KIND_UNVERIFIABLE)
+  assert_eq(task_after.dead_lettered, false)
+  let pending = sched_pending_decisions(
+    state,
+    @contracts.DECISION_KIND_RECOVERY,
+  )
+  assert_eq(pending.length(), 1)
+}
+

@@ -176,6 +176,15 @@ pub struct HostState {
   runtime_wait_ms : Int64
   runtime_approval_ttl_ms : Int64
   dispatching : Ref[Bool]
+  team_scheduling : Ref[Bool]
+  /// Last blocked reason emitted per Task, so a scheduler pass does not flood
+  /// the event log with the same `team.schedule.blocked`.
+  schedule_blocked : Map[String, String]
+  /// Team/plan thresholds that already emitted a single 80% warning.
+  budget_warned : Map[String, Bool]
+  /// Team ids whose budget hit 100% or whose actual spend exceeded its hold.
+  /// Cleared only by an owner `top_up` Decision.
+  budget_halted : Map[String, Bool]
   trigger_enabled : Bool
   trigger_buckets : Map[String, @contracts.TriggerRateBucket]
   // A5: credential manager. The platform store owns secrets; SQLite (via
@@ -379,6 +388,10 @@ fn HostState::new(
     runtime_wait_ms: options.runtime_wait_ms,
     runtime_approval_ttl_ms: options.runtime_approval_ttl_ms,
     dispatching: Ref(false),
+    team_scheduling: Ref(false),
+    schedule_blocked: Map([]),
+    budget_warned: Map([]),
+    budget_halted: Map([]),
     trigger_enabled: options.trigger_enabled,
     trigger_buckets: Map([]),
     credential_enabled: options.credential_enabled,

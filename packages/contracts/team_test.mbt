@@ -1107,3 +1107,32 @@ test "empty replan fields leave the Plan hash unchanged" {
     None => fail("replan Plan did not round-trip")
   }
 }
+
+///|
+test "team without a workspace keeps the pre-S3 JSON shape" {
+  let team = team_test_team()
+  let object = match @contracts.as_object(team.to_json()) {
+    Some(value) => value
+    None => fail("Team JSON is not an object")
+  }
+  assert_true(object.get("workspace_id") == None)
+  match @contracts.team_from_json(team.to_json()) {
+    Some(value) => assert_eq(value.workspace_id, "")
+    None => fail("Team without workspace did not round-trip")
+  }
+}
+
+///|
+test "team workspace round-trips without changing other fields" {
+  let team = {
+    ..team_test_team(),
+    workspace_id: "wsp_01TEST00000000000000000000",
+  }
+  let parsed = match @contracts.team_from_json(team.to_json()) {
+    Some(value) => value
+    None => fail("Team with workspace did not round-trip")
+  }
+  assert_eq(parsed.workspace_id, team.workspace_id)
+  assert_eq(parsed.project_id, team.project_id)
+  assert_eq(parsed.budget.wall_ms, team.budget.wall_ms)
+}

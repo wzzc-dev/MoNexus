@@ -566,6 +566,10 @@ pub(all) struct TeamRecord {
   id : String
   org_id : String
   project_id : String
+  /// Optional execution workspace for every Task this Team schedules. Empty
+  /// keeps the pre-S3 Team JSON byte-identical; a non-empty value must name an
+  /// existing Workspace at create/update time.
+  workspace_id : String
   name : String
   goal : String
   lead_bot_id : String
@@ -590,6 +594,7 @@ pub fn TeamRecord::new(
   budget~ : BudgetPolicy,
   policy~ : TeamPolicy,
   created_at~ : String,
+  workspace_id~ : String = "",
   status~ : String = TEAM_STATUS_ACTIVE,
   version~ : Int = 1,
 ) -> TeamRecord {
@@ -597,6 +602,7 @@ pub fn TeamRecord::new(
     id,
     org_id,
     project_id,
+    workspace_id,
     name,
     goal,
     lead_bot_id,
@@ -612,7 +618,7 @@ pub fn TeamRecord::new(
 
 ///|
 pub fn TeamRecord::to_json(self : TeamRecord) -> @json.Json {
-  json_object([
+  let entries : Array[(String, @json.Json)] = [
     ("id", json_string(self.id)),
     ("org_id", json_string(self.org_id)),
     ("project_id", json_string(self.project_id)),
@@ -626,7 +632,11 @@ pub fn TeamRecord::to_json(self : TeamRecord) -> @json.Json {
     ("version", json_int(self.version)),
     ("created_at", json_string(self.created_at)),
     ("updated_at", json_string(self.updated_at)),
-  ])
+  ]
+  if self.workspace_id != "" {
+    entries.push(("workspace_id", json_string(self.workspace_id)))
+  }
+  json_object(entries)
 }
 
 ///|
@@ -664,6 +674,7 @@ pub fn team_from_json(json : @json.Json) -> TeamRecord? {
     id,
     org_id: string_field_or(object, "org_id", ORG_LOCAL),
     project_id: string_field_or(object, "project_id", ""),
+    workspace_id: string_field_or(object, "workspace_id", ""),
     name: string_field_or(object, "name", ""),
     goal: string_field_or(object, "goal", ""),
     lead_bot_id: string_field_or(object, "lead_bot_id", ""),
