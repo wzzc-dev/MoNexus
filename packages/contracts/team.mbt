@@ -160,6 +160,306 @@ pub fn BudgetPolicy::is_zero(self : BudgetPolicy) -> Bool {
 }
 
 ///|
+/// A measured/aggregated amount in the same three ADR-0021 dimensions.
+/// Unlike `BudgetPolicy`, a usage carries no warning threshold.
+pub(all) struct BudgetUsage {
+  wall_ms : Int64
+  model_tokens : Int64
+  cost_micros : Int64
+}
+
+///|
+pub fn BudgetUsage::new(
+  wall_ms~ : Int64 = 0L,
+  model_tokens~ : Int64 = 0L,
+  cost_micros~ : Int64 = 0L,
+) -> BudgetUsage {
+  { wall_ms, model_tokens, cost_micros }
+}
+
+///|
+pub fn BudgetUsage::to_json(self : BudgetUsage) -> @json.Json {
+  json_object([
+    ("wall_ms", json_int64(self.wall_ms)),
+    ("model_tokens", json_int64(self.model_tokens)),
+    ("cost_micros", json_int64(self.cost_micros)),
+  ])
+}
+
+///|
+pub fn budget_usage_from_json(json : @json.Json) -> BudgetUsage? {
+  let object = match as_object(json) {
+    Some(value) => value
+    None => return None
+  }
+  Some({
+    wall_ms: int64_field_or(object, "wall_ms", 0L),
+    model_tokens: int64_field_or(object, "model_tokens", 0L),
+    cost_micros: int64_field_or(object, "cost_micros", 0L),
+  })
+}
+
+///|
+pub fn BudgetUsage::is_non_negative(self : BudgetUsage) -> Bool {
+  self.wall_ms >= 0L &&
+  self.model_tokens >= 0L &&
+  self.cost_micros >= 0L
+}
+
+///|
+pub fn BudgetUsage::is_zero(self : BudgetUsage) -> Bool {
+  self.wall_ms == 0L &&
+  self.model_tokens == 0L &&
+  self.cost_micros == 0L
+}
+
+///|
+pub fn BudgetUsage::add(
+  self : BudgetUsage,
+  other : BudgetUsage,
+) -> BudgetUsage {
+  {
+    wall_ms: self.wall_ms + other.wall_ms,
+    model_tokens: self.model_tokens + other.model_tokens,
+    cost_micros: self.cost_micros + other.cost_micros,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Budget reservations
+// ---------------------------------------------------------------------------
+
+pub const BUDGET_RESERVATION_STATUS_RESERVED : String = "reserved"
+
+pub const BUDGET_RESERVATION_STATUS_SETTLED : String = "settled"
+
+pub const BUDGET_RESERVATION_STATUS_RELEASED : String = "released"
+
+pub const BUDGET_RELEASE_REASON_EXPIRED : String = "expired"
+
+pub const BUDGET_RELEASE_REASON_ABORTED : String = "aborted"
+
+///|
+/// One stable-key budget hold. `reserved` is the conservative cap written
+/// before a Run starts; `actual` is the reconciled amount. A `reserved`
+/// reservation must not carry actual usage.
+pub(all) struct BudgetReservation {
+  id : String
+  team_id : String
+  plan_id : String
+  plan_version : Int
+  plan_node_id : String
+  task_id : String
+  run_id : String
+  stable_key : String
+  reserved : BudgetUsage
+  actual : BudgetUsage
+  cost_unknown : Bool
+  status : String
+  release_reason : String
+  settled_at : String
+  created_at : String
+  updated_at : String
+}
+
+///|
+pub fn BudgetReservation::new(
+  id~ : String,
+  team_id~ : String,
+  plan_id~ : String,
+  plan_version~ : Int,
+  plan_node_id~ : String,
+  task_id~ : String,
+  run_id~ : String,
+  stable_key~ : String,
+  reserved~ : BudgetUsage,
+  created_at~ : String,
+  actual~ : BudgetUsage = BudgetUsage::new(),
+  cost_unknown~ : Bool = false,
+  status~ : String = BUDGET_RESERVATION_STATUS_RESERVED,
+  release_reason~ : String = "",
+  settled_at~ : String = "",
+  updated_at~ : String = "",
+) -> BudgetReservation {
+  {
+    id,
+    team_id,
+    plan_id,
+    plan_version,
+    plan_node_id,
+    task_id,
+    run_id,
+    stable_key,
+    reserved,
+    actual,
+    cost_unknown,
+    status,
+    release_reason,
+    settled_at,
+    created_at,
+    updated_at: if updated_at == "" { created_at } else { updated_at },
+  }
+}
+
+///|
+pub fn BudgetReservation::to_json(self : BudgetReservation) -> @json.Json {
+  json_object([
+    ("id", json_string(self.id)),
+    ("team_id", json_string(self.team_id)),
+    ("plan_id", json_string(self.plan_id)),
+    ("plan_version", json_int(self.plan_version)),
+    ("plan_node_id", json_string(self.plan_node_id)),
+    ("task_id", json_string(self.task_id)),
+    ("run_id", json_string(self.run_id)),
+    ("stable_key", json_string(self.stable_key)),
+    ("reserved", self.reserved.to_json()),
+    ("actual", self.actual.to_json()),
+    ("cost_unknown", json_bool(self.cost_unknown)),
+    ("status", json_string(self.status)),
+    ("release_reason", json_string(self.release_reason)),
+    ("settled_at", json_string(self.settled_at)),
+    ("created_at", json_string(self.created_at)),
+    ("updated_at", json_string(self.updated_at)),
+  ])
+}
+
+///|
+pub fn budget_reservation_from_json(
+  json : @json.Json,
+) -> BudgetReservation? {
+  let object = match as_object(json) {
+    Some(value) => value
+    None => return None
+  }
+  let id = match string_field(object, "id") {
+    Some(value) => value
+    None => return None
+  }
+  let reserved = match object.get("reserved") {
+    Some(value) =>
+      match budget_usage_from_json(value) {
+        Some(parsed) => parsed
+        None => return None
+      }
+    None => return None
+  }
+  let actual = match object.get("actual") {
+    Some(value) =>
+      match budget_usage_from_json(value) {
+        Some(parsed) => parsed
+        None => return None
+      }
+    None => BudgetUsage::new()
+  }
+  Some({
+    id,
+    team_id: string_field_or(object, "team_id", ""),
+    plan_id: string_field_or(object, "plan_id", ""),
+    plan_version: int_field_or(object, "plan_version", 0),
+    plan_node_id: string_field_or(object, "plan_node_id", ""),
+    task_id: string_field_or(object, "task_id", ""),
+    run_id: string_field_or(object, "run_id", ""),
+    stable_key: string_field_or(object, "stable_key", ""),
+    reserved,
+    actual,
+    cost_unknown: bool_field_or(object, "cost_unknown", false),
+    status: string_field_or(
+      object,
+      "status",
+      BUDGET_RESERVATION_STATUS_RESERVED,
+    ),
+    release_reason: string_field_or(object, "release_reason", ""),
+    settled_at: string_field_or(object, "settled_at", ""),
+    created_at: string_field_or(object, "created_at", ""),
+    updated_at: string_field_or(object, "updated_at", ""),
+  })
+}
+
+///|
+pub fn budget_reservation_status_is_known(status : String) -> Bool {
+  status == BUDGET_RESERVATION_STATUS_RESERVED ||
+  status == BUDGET_RESERVATION_STATUS_SETTLED ||
+  status == BUDGET_RESERVATION_STATUS_RELEASED
+}
+
+///|
+pub fn budget_release_reason_is_known(reason : String) -> Bool {
+  reason == "" ||
+  reason == BUDGET_RELEASE_REASON_EXPIRED ||
+  reason == BUDGET_RELEASE_REASON_ABORTED
+}
+
+///|
+pub fn budget_reservation_validate(
+  record : BudgetReservation,
+) -> Array[String] {
+  let issues : Array[String] = []
+  if record.id.trim() == "" || !record.id.has_prefix("brs_") {
+    issues.push("id must be a brs_ id")
+  }
+  if record.team_id.trim() == "" || !record.team_id.has_prefix("tm_") {
+    issues.push("team_id must be a tm_ id")
+  }
+  if record.plan_id.trim() == "" || !record.plan_id.has_prefix("pln_") {
+    issues.push("plan_id must be a pln_ id")
+  }
+  if record.plan_version < 1 {
+    issues.push("plan_version must be at least 1")
+  }
+  if record.plan_node_id.trim() == "" {
+    issues.push("plan_node_id is required")
+  }
+  if record.task_id.trim() == "" || !record.task_id.has_prefix("tsk_") {
+    issues.push("task_id must be a tsk_ id")
+  }
+  if record.run_id.trim() == "" || !record.run_id.has_prefix("run_") {
+    issues.push("run_id must be a run_ id")
+  }
+  if record.stable_key.trim() == "" {
+    issues.push("stable_key is required")
+  }
+  if !record.reserved.is_non_negative() {
+    issues.push("reserved usage must be non-negative")
+  }
+  if !record.actual.is_non_negative() {
+    issues.push("actual usage must be non-negative")
+  }
+  if !budget_reservation_status_is_known(record.status) {
+    issues.push("status must be reserved, settled or released")
+  }
+  if !budget_release_reason_is_known(record.release_reason) {
+    issues.push("release_reason must be empty, expired or aborted")
+  }
+  if record.status == BUDGET_RESERVATION_STATUS_RESERVED {
+    if !record.actual.is_zero() {
+      issues.push("a reserved reservation must have zero actual usage")
+    }
+    if record.release_reason != "" || record.settled_at != "" {
+      issues.push("a reserved reservation has no release reason or settled_at")
+    }
+  }
+  if record.status == BUDGET_RESERVATION_STATUS_SETTLED &&
+    record.settled_at.trim() == "" {
+    issues.push("a settled reservation requires settled_at")
+  }
+  if record.status == BUDGET_RESERVATION_STATUS_RELEASED &&
+    record.release_reason == "" {
+    issues.push("a released reservation requires release_reason")
+  }
+  if record.created_at.trim() == "" || record.updated_at.trim() == "" {
+    issues.push("created_at and updated_at are required")
+  }
+  issues
+}
+
+///|
+pub fn budget_reservation_validate_ok(
+  record : BudgetReservation,
+) -> Bool {
+  budget_reservation_validate(record).is_empty()
+}
+
+///|
 /// True when every non-zero cap in `self` fits under the matching cap in
 /// `outer`. A zero outer cap means unbounded.
 pub fn BudgetPolicy::fits_within(
@@ -641,6 +941,68 @@ pub fn plan_edge_from_json(json : @json.Json) -> PlanEdge? {
   Some({ from_node_id, to_node_id })
 }
 
+pub const REPLAN_ACTION_CANCEL : String = "cancel"
+
+pub const REPLAN_ACTION_KEEP : String = "keep"
+
+pub const REPLAN_ACTION_REBASE : String = "rebase"
+
+///|
+/// How one non-terminal Task from the previous Plan version is carried into
+/// the next one. `cancel` has no target node; `keep` targets the same node;
+/// `rebase` targets another node in the new Plan.
+pub(all) struct ReplanDisposition {
+  task_id : String
+  action : String
+  to_node_id : String
+}
+
+///|
+pub fn ReplanDisposition::new(
+  task_id~ : String,
+  action~ : String,
+  to_node_id~ : String,
+) -> ReplanDisposition {
+  { task_id, action, to_node_id }
+}
+
+///|
+pub fn ReplanDisposition::to_json(
+  self : ReplanDisposition,
+) -> @json.Json {
+  json_object([
+    ("task_id", json_string(self.task_id)),
+    ("action", json_string(self.action)),
+    ("to_node_id", json_string(self.to_node_id)),
+  ])
+}
+
+///|
+pub fn replan_disposition_from_json(
+  json : @json.Json,
+) -> ReplanDisposition? {
+  let object = match as_object(json) {
+    Some(value) => value
+    None => return None
+  }
+  let task_id = match string_field(object, "task_id") {
+    Some(value) => value
+    None => return None
+  }
+  Some({
+    task_id,
+    action: string_field_or(object, "action", REPLAN_ACTION_KEEP),
+    to_node_id: string_field_or(object, "to_node_id", ""),
+  })
+}
+
+///|
+pub fn replan_action_is_known(action : String) -> Bool {
+  action == REPLAN_ACTION_CANCEL ||
+  action == REPLAN_ACTION_KEEP ||
+  action == REPLAN_ACTION_REBASE
+}
+
 pub(all) struct PlanRecord {
   id : String
   team_id : String
@@ -660,6 +1022,12 @@ pub(all) struct PlanRecord {
   created_at : String
   updated_at : String
   approved_at : String
+  /// S3a replan linkage. All three are empty/zero on v1 and on every Plan
+  /// that does not carry a replan; they only enter JSON and the Plan hash
+  /// when non-default.
+  replan_from_plan_id : String
+  replan_from_version : Int
+  replan_dispositions : Array[ReplanDisposition]
 }
 
 ///|
@@ -682,6 +1050,9 @@ pub fn PlanRecord::new(
   superseded_by~ : String = "",
   approved_at~ : String = "",
   updated_at~ : String = "",
+  replan_from_plan_id~ : String = "",
+  replan_from_version~ : Int = 0,
+  replan_dispositions~ : Array[ReplanDisposition] = [],
 ) -> PlanRecord {
   {
     id,
@@ -702,12 +1073,15 @@ pub fn PlanRecord::new(
     created_at,
     updated_at: if updated_at == "" { created_at } else { updated_at },
     approved_at,
+    replan_from_plan_id,
+    replan_from_version,
+    replan_dispositions,
   }
 }
 
 ///|
 pub fn PlanRecord::to_json(self : PlanRecord) -> @json.Json {
-  json_object([
+  let entries : Array[(String, @json.Json)] = [
     ("id", json_string(self.id)),
     ("team_id", json_string(self.team_id)),
     ("version", json_int(self.version)),
@@ -726,7 +1100,24 @@ pub fn PlanRecord::to_json(self : PlanRecord) -> @json.Json {
     ("created_at", json_string(self.created_at)),
     ("updated_at", json_string(self.updated_at)),
     ("approved_at", json_string(self.approved_at)),
-  ])
+  ]
+  if self.replan_from_plan_id != "" ||
+    self.replan_from_version != 0 ||
+    self.replan_dispositions.length() > 0 {
+    entries.push(
+      ("replan_from_plan_id", json_string(self.replan_from_plan_id)),
+    )
+    entries.push(("replan_from_version", json_int(self.replan_from_version)))
+    entries.push(
+      (
+        "replan_dispositions",
+        json_array(
+          self.replan_dispositions.map(fn(item) { item.to_json() }),
+        ),
+      ),
+    )
+  }
+  json_object(entries)
 }
 
 ///|
@@ -772,6 +1163,18 @@ pub fn plan_from_json(json : @json.Json) -> PlanRecord? {
       BudgetPolicy::new(wall_ms=0L, model_tokens=0L, cost_micros=0L)
   }
   let created_at = string_field_or(object, "created_at", "")
+  let replan_dispositions : Array[ReplanDisposition] = []
+  match object.get("replan_dispositions") {
+    Some(@json.Json::Array(items)) =>
+      for item in items {
+        match replan_disposition_from_json(item) {
+          Some(disposition) => replan_dispositions.push(disposition)
+          None => return None
+        }
+      }
+    Some(_) => return None
+    None => ()
+  }
   Some({
     id,
     team_id: string_field_or(object, "team_id", ""),
@@ -791,6 +1194,13 @@ pub fn plan_from_json(json : @json.Json) -> PlanRecord? {
     created_at,
     updated_at: string_field_or(object, "updated_at", created_at),
     approved_at: string_field_or(object, "approved_at", ""),
+    replan_from_plan_id: string_field_or(
+      object,
+      "replan_from_plan_id",
+      "",
+    ),
+    replan_from_version: int_field_or(object, "replan_from_version", 0),
+    replan_dispositions,
   })
 }
 
@@ -929,7 +1339,7 @@ fn plan_node_hash_payload(node : PlanNode) -> @json.Json {
 /// Canonical Plan hash. `task_id` is materialization metadata, not proposal
 /// content: approving a Plan must not change the hash the owner signed.
 pub fn plan_hash_payload(plan : PlanRecord) -> @json.Json {
-  json_object([
+  let entries : Array[(String, @json.Json)] = [
     ("team_id", json_string(plan.team_id)),
     ("version", json_int(plan.version)),
     ("goal", json_string(plan.goal)),
@@ -941,7 +1351,24 @@ pub fn plan_hash_payload(plan : PlanRecord) -> @json.Json {
     ("budget", plan.budget.to_json()),
     ("risk", json_string(plan.risk)),
     ("created_by_bot_id", json_string(plan.created_by_bot_id)),
-  ])
+  ]
+  if plan.replan_from_plan_id != "" ||
+    plan.replan_from_version != 0 ||
+    plan.replan_dispositions.length() > 0 {
+    entries.push(
+      ("replan_from_plan_id", json_string(plan.replan_from_plan_id)),
+    )
+    entries.push(("replan_from_version", json_int(plan.replan_from_version)))
+    entries.push(
+      (
+        "replan_dispositions",
+        json_array(
+          plan.replan_dispositions.map(fn(item) { item.to_json() }),
+        ),
+      ),
+    )
+  }
+  json_object(entries)
 }
 
 ///|
@@ -963,6 +1390,21 @@ pub fn plan_validate(
   }
   if plan.version < 1 || plan.version > team.policy.max_plan_revisions + 1 {
     issues.push("version exceeds max_plan_revisions")
+  }
+  if plan.version == 1 {
+    if plan.replan_from_plan_id != "" ||
+      plan.replan_from_version != 0 ||
+      !plan.replan_dispositions.is_empty() {
+      issues.push("version 1 cannot declare a replan")
+    }
+  } else if plan.replan_from_plan_id == "" ||
+    plan.replan_from_version != plan.version - 1 {
+    issues.push("replan must reference the immediately previous version")
+  }
+  for disposition in plan.replan_dispositions {
+    if !replan_action_is_known(disposition.action) {
+      issues.push("unknown replan action: " + disposition.action)
+    }
   }
   if !plan_status_is_known(plan.status) {
     issues.push("status is not a known Plan status")
@@ -1166,6 +1608,211 @@ pub fn plan_validate_version_chain(
       }
       if plan.supersedes != prior.id {
         issues.push("supersedes must reference the previous Plan")
+      }
+    }
+  }
+  issues
+}
+
+///|
+fn team_string_arrays_equal(
+  left : Array[String],
+  right : Array[String],
+) -> Bool {
+  if left.length() != right.length() {
+    return false
+  }
+  let mut index = 0
+  while index < left.length() {
+    if left[index] != right[index] {
+      return false
+    }
+    index = index + 1
+  }
+  true
+}
+
+///|
+fn team_budgets_equal(left : BudgetPolicy, right : BudgetPolicy) -> Bool {
+  left.wall_ms == right.wall_ms &&
+  left.model_tokens == right.model_tokens &&
+  left.cost_micros == right.cost_micros &&
+  left.warning_percent == right.warning_percent
+}
+
+///|
+/// `keep` may only retain a Task if the new node still expresses the same
+/// assignment and acceptance contract as the old node.
+fn plan_node_carry_is_unchanged(old : PlanNode, next : PlanNode) -> Bool {
+  old.assignee_bot_id == next.assignee_bot_id &&
+  team_string_arrays_equal(old.acceptance, next.acceptance) &&
+  team_string_arrays_equal(old.evidence_required, next.evidence_required) &&
+  team_budgets_equal(old.budget, next.budget) &&
+  team_string_arrays_equal(old.depends_on, next.depends_on)
+}
+
+///|
+/// Validate the explicit replan disposition set against the immediately
+/// previous Plan version and its materialized Task records. Any issue rejects
+/// the whole Plan; the host must not partially apply dispositions.
+pub fn plan_validate_replan(
+  plan : PlanRecord,
+  previous : PlanRecord?,
+  previous_tasks : Array[TaskRecord],
+) -> Array[String] {
+  let issues : Array[String] = []
+  match previous {
+    None => {
+      if plan.replan_from_plan_id != "" ||
+        plan.replan_from_version != 0 ||
+        !plan.replan_dispositions.is_empty() {
+        issues.push("version 1 cannot declare a replan")
+      }
+    }
+    Some(prior) => {
+      if plan.replan_from_plan_id != prior.id {
+        issues.push("replan_from_plan_id must reference the previous Plan")
+      }
+      if plan.replan_from_version != prior.version {
+        issues.push("replan_from_version must reference the previous version")
+      }
+      if prior.status == PLAN_STATUS_PROPOSED {
+        issues.push("previous Plan is still proposed")
+      }
+      let old_node_by_task : Map[String, String] = Map([])
+      for node in prior.nodes {
+        if node.task_id != "" {
+          old_node_by_task.set(node.task_id, node.node_id)
+        }
+      }
+      let task_by_id : Map[String, TaskRecord] = Map([])
+      for task in previous_tasks {
+        task_by_id.set(task.id, task)
+      }
+      let seen : Map[String, Bool] = Map([])
+      let used_target : Map[String, Bool] = Map([])
+      let missing_record : Map[String, Bool] = Map([])
+      for disposition in plan.replan_dispositions {
+        if disposition.task_id.trim() == "" {
+          issues.push("replan disposition has an empty task_id")
+        }
+        if seen.get(disposition.task_id) == Some(true) {
+          issues.push(
+            "replan task appears more than once: " + disposition.task_id,
+          )
+        }
+        seen.set(disposition.task_id, true)
+        let old_node_id = match old_node_by_task.get(disposition.task_id) {
+          Some(value) => value
+          None => {
+            issues.push(
+              "replan task is not part of the previous Plan: " +
+              disposition.task_id,
+            )
+            ""
+          }
+        }
+        match task_by_id.get(disposition.task_id) {
+          Some(task) =>
+            if task_status_is_terminal(task.status) {
+              issues.push(
+                "terminal Task cannot be replanned: " + disposition.task_id,
+              )
+            }
+          None =>
+            if missing_record.get(disposition.task_id) != Some(true) {
+              issues.push(
+                "previous Plan Task record is missing: " +
+                disposition.task_id,
+              )
+              missing_record.set(disposition.task_id, true)
+            }
+        }
+        if !replan_action_is_known(disposition.action) {
+          issues.push("unknown replan action: " + disposition.action)
+        } else if disposition.action == REPLAN_ACTION_CANCEL {
+          if disposition.to_node_id != "" {
+            issues.push("cancel disposition must not have a to_node_id")
+          }
+        } else {
+          if disposition.to_node_id.trim() == "" {
+            issues.push(
+              "replan action " +
+              disposition.action +
+              " requires a to_node_id",
+            )
+          }
+          if used_target.get(disposition.to_node_id) == Some(true) {
+            issues.push(
+              "to_node_id is reused by two dispositions: " +
+              disposition.to_node_id,
+            )
+          }
+          used_target.set(disposition.to_node_id, true)
+          match plan_node_by_id(plan, disposition.to_node_id) {
+            None =>
+              issues.push(
+                "replan target node does not exist: " +
+                disposition.to_node_id,
+              )
+            Some(target) => {
+              if target.task_id != "" &&
+                target.task_id != disposition.task_id {
+                issues.push(
+                  "replan target node already has another Task: " +
+                  disposition.to_node_id,
+                )
+              }
+              if disposition.action == REPLAN_ACTION_KEEP {
+                if disposition.to_node_id != old_node_id {
+                  issues.push(
+                    "keep must target the previous plan_node_id: " +
+                    disposition.task_id,
+                  )
+                }
+                match
+                  plan_node_by_id(prior, old_node_id) {
+                  Some(old_node) =>
+                    if !plan_node_carry_is_unchanged(old_node, target) {
+                      issues.push(
+                        "keep target changed assignee/acceptance/evidence/" +
+                        "budget/depends_on: " +
+                        disposition.task_id,
+                      )
+                    }
+                  None =>
+                    issues.push(
+                      "previous Plan node is missing: " + old_node_id,
+                    )
+                }
+              }
+            }
+          }
+        }
+      }
+      for node in prior.nodes {
+        if node.task_id != "" {
+          match task_by_id.get(node.task_id) {
+            Some(_) => ()
+            None =>
+              if missing_record.get(node.task_id) != Some(true) {
+                issues.push(
+                  "previous Plan Task record is missing: " + node.task_id,
+                )
+                missing_record.set(node.task_id, true)
+              }
+          }
+        }
+      }
+      for task in previous_tasks {
+        let belongs = old_node_by_task.get(task.id) != None
+        if belongs &&
+          !task_status_is_terminal(task.status) &&
+          seen.get(task.id) != Some(true) {
+          issues.push(
+            "previous non-terminal Task has no disposition: " + task.id,
+          )
+        }
       }
     }
   }

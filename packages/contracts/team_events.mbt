@@ -48,7 +48,11 @@ pub const EVENT_BUDGET_RELEASED : String = "budget.released"
 
 pub const EVENT_TEAM_SCHEDULE_BLOCKED : String = "team.schedule.blocked"
 
+pub const EVENT_TEAM_SCHEDULE_READY : String = "team.schedule.ready"
+
 pub const EVENT_TEAM_MERGE_CONFLICT : String = "team.merge.conflict"
+
+pub const EVENT_TEAM_MERGE_COMPLETED : String = "team.merge.completed"
 
 pub const EVENT_TASK_DEAD_LETTERED : String = "task.dead_lettered"
 
@@ -77,6 +81,8 @@ pub fn team_event_is_known(event_type : String) -> Bool {
   event_type == EVENT_BUDGET_EXCEEDED ||
   event_type == EVENT_BUDGET_RELEASED ||
   event_type == EVENT_TEAM_SCHEDULE_BLOCKED ||
+  event_type == EVENT_TEAM_SCHEDULE_READY ||
   event_type == EVENT_TEAM_MERGE_CONFLICT ||
+  event_type == EVENT_TEAM_MERGE_COMPLETED ||
   event_type == EVENT_TASK_DEAD_LETTERED
 }

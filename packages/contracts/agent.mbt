@@ -569,6 +569,11 @@ pub const DECISION_KIND_REVIEW : String = "review"
 pub const DECISION_KIND_BUDGET : String = "budget"
 
 ///|
+/// Team Lite: a merge conflict stopped the integration path. Options are
+/// `retry` and `cancel`; only `team.merge.retry` may consume `retry`.
+pub const DECISION_KIND_MERGE_CONFLICT : String = "merge_conflict"
+
+///|
 pub const DECISION_STATUS_PENDING : String = "pending"
 
 ///|
@@ -613,6 +618,8 @@ pub(all) struct DecisionRecord {
   plan_hash : String
   review_hash : String
   budget_dimension : String
+  plan_version : Int
+  plan_node_id : String
 }
 
 ///|
@@ -657,6 +664,8 @@ pub fn DecisionRecord::new(
     plan_hash: "",
     review_hash: "",
     budget_dimension: "",
+    plan_version: 0,
+    plan_node_id: "",
   }
 }
 
@@ -671,6 +680,8 @@ pub fn DecisionRecord::with_team_scope(
   plan_hash~ : String = "",
   review_hash~ : String = "",
   budget_dimension~ : String = "",
+  plan_version~ : Int = 0,
+  plan_node_id~ : String = "",
 ) -> DecisionRecord {
   {
     ..self,
@@ -679,6 +690,8 @@ pub fn DecisionRecord::with_team_scope(
     plan_hash,
     review_hash,
     budget_dimension,
+    plan_version,
+    plan_node_id,
   }
 }
 
@@ -743,6 +756,12 @@ pub fn DecisionRecord::to_json(self : DecisionRecord) -> @json.Json {
     entries.push(("plan_hash", json_string(self.plan_hash)))
     entries.push(("review_hash", json_string(self.review_hash)))
     entries.push(("budget_dimension", json_string(self.budget_dimension)))
+    if self.plan_version != 0 {
+      entries.push(("plan_version", json_int(self.plan_version)))
+    }
+    if self.plan_node_id != "" {
+      entries.push(("plan_node_id", json_string(self.plan_node_id)))
+    }
   }
   json_object(entries)
 }
@@ -799,6 +818,8 @@ pub fn decision_from_json(json : @json.Json) -> DecisionRecord? {
     plan_hash: string_field_or(object, "plan_hash", ""),
     review_hash: string_field_or(object, "review_hash", ""),
     budget_dimension: string_field_or(object, "budget_dimension", ""),
+    plan_version: int_field_or(object, "plan_version", 0),
+    plan_node_id: string_field_or(object, "plan_node_id", ""),
   })
 }
 

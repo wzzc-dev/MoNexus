@@ -923,9 +923,14 @@ fn HostState::append_plan_decision(
   self : HostState,
   plan : @contracts.PlanRecord,
   tasks : Array[@contracts.TaskRecord],
+  task_event_types : Array[String],
+  runs : Array[@contracts.RunRecord],
   superseded_plans : Array[@contracts.PlanRecord],
   decision : @contracts.DecisionRecord,
 ) -> Result[Unit, String] {
+  if task_event_types.length() != tasks.length() {
+    return Err("task event types and Task records must be index-aligned")
+  }
   let superseded_events : Array[@contracts.EventEnvelope] = []
   for superseded in superseded_plans {
     superseded_events.push(
@@ -946,12 +951,30 @@ fn HostState::append_plan_decision(
     plan.to_json(),
   )
   let task_events : Array[@contracts.EventEnvelope] = []
-  for task in tasks {
+  let mut task_index = 0
+  while task_index < tasks.length() {
+    let task = tasks[task_index]
+    let event_type = task_event_types[task_index]
     task_events.push(
       self.next_envelope(
-        @contracts.EVENT_TASK_PLAN_MATERIALIZED,
+        event_type,
         "task/" + task.id,
         task.to_json(),
+      ),
+    )
+    task_index = task_index + 1
+  }
+  let run_events : Array[@contracts.EventEnvelope] = []
+  for run in runs {
+    run_events.push(
+      self.next_envelope(
+        if run.status == @contracts.RUN_STATUS_CANCELLED {
+          @contracts.EVENT_RUN_CANCELLED
+        } else {
+          @contracts.EVENT_RUN_PROGRESS
+        },
+        run.id,
+        run.to_json(),
       ),
     )
   }
@@ -966,6 +989,8 @@ fn HostState::append_plan_decision(
       plan,
       task_events,
       tasks,
+      run_events,
+      runs,
       superseded_events,
       superseded_plans,
       decision_event,
@@ -977,6 +1002,9 @@ fn HostState::append_plan_decision(
       }
       self.publish(plan_event)
       for event in task_events {
+        self.publish(event)
+      }
+      for event in run_events {
         self.publish(event)
       }
       self.publish(decision_event)

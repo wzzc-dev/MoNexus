@@ -423,6 +423,8 @@ test "plan decision rolls back superseded Plan, Tasks and Decision together" {
       approved_v2,
       [task_event],
       [task],
+      [],
+      [],
       [superseded_event],
       [conflicting_superseded],
       decision_event,
@@ -584,7 +586,8 @@ fn reset_team_migrate_db(path : String) -> Unit raise {
   }
   try {
     for table in [
-      "handoffs", "team_plans", "team_members", "teams", "search_fts",
+      "budget_reservations", "handoffs", "team_plans", "team_members",
+      "teams", "search_fts",
       "search_docs", "webhook_nonces", "webhook_keys", "trigger_fires",
       "triggers", "leases", "decisions", "artifacts", "evidence", "runs",
       "tasks", "projects", "worktrees", "workspaces", "agent_sessions",
@@ -726,4 +729,381 @@ test "pre-Team task and run rows migrate without changing their JSON" {
     _ => fail("migrated task disappeared after an idempotent reopen")
   }
   reopened.close()
+}
+
+///|
+fn team_store_test_reservation(
+  status : String,
+  actual : @contracts.BudgetUsage,
+  release_reason : String,
+  settled_at : String,
+) -> @contracts.BudgetReservation {
+  @contracts.BudgetReservation::new(
+    id="brs_01TEST00000000000000000000",
+    team_id="tm_01TEST00000000000000000000",
+    plan_id="pln_01TEST00000000000000000000",
+    plan_version=1,
+    plan_node_id="n1",
+    task_id="tsk_01TEST00000000000000000000",
+    run_id="run_01TEST00000000000000000000",
+    stable_key="run/run_01TEST00000000000000000000",
+    reserved=@contracts.BudgetUsage::new(
+      wall_ms=300_000L,
+      model_tokens=10_000L,
+      cost_micros=200_000L,
+    ),
+    actual~,
+    status~,
+    release_reason~,
+    settled_at~,
+    created_at="2026-12-01T00:00:00Z",
+  )
+}
+
+///|
+fn team_store_test_has_column(
+  conn : @sqlite3.Connection,
+  table : String,
+  column : String,
+) -> Bool raise {
+  let stmt = conn.prepare("PRAGMA table_info(" + table + ")")
+  let mut found = false
+  while stmt.step() {
+    let name : String = stmt.column(index=1)
+    if name == column {
+      found = true
+    }
+  }
+  stmt.finalize()
+  found
+}
+
+///|
+fn team_store_test_meta_version(path : String) -> String raise {
+  let conn = @sqlite3.Connection::open(path) catch {
+    error => fail("cannot open test database: " + team_store_test_sqlite_text(error))
+  }
+  let stmt = conn.prepare(
+    "SELECT value FROM meta WHERE key='schema_version'",
+  )
+  let mut version = ""
+  if stmt.step() {
+    version = stmt.column(index=0)
+  }
+  stmt.finalize()
+  conn.close() catch { _ => () }
+  version
+}
+
+///|
+test "v2 to v3 migration adds budget reservations and keeps old rows" {
+  let path = "/tmp/monexus-team-v2-v3-migrate-test.db"
+  reset_team_migrate_db(path)
+  let store = match @machines.MachineStore::open(path) {
+    Ok(value) => value
+    Err(message) => fail("cannot open first store: " + message)
+  }
+  let team = team_store_test_team(1, ["bot_lead"])
+  let team_event = team_store_test_event(
+    1L,
+    @contracts.EVENT_TEAM_CREATED,
+    "team/" + team.id,
+    team.to_json(),
+  )
+  match store.record_team_event(team_event, team) {
+    Ok(_) => ()
+    Err(message) => fail("team seed failed: " + message)
+  }
+  let plan = team_store_test_plan("pln_01TEST00000000000000000000", 1)
+  let plan_event = team_store_test_event(
+    2L,
+    @contracts.EVENT_PLAN_PROPOSED,
+    "plan/" + plan.id,
+    plan.to_json(),
+  )
+  match store.record_plan_event(plan_event, plan) {
+    Ok(_) => ()
+    Err(message) => fail("plan seed failed: " + message)
+  }
+  let handoff = team_store_test_handoff(@contracts.HANDOFF_STATUS_SUBMITTED)
+  let handoff_event = team_store_test_event(
+    3L,
+    @contracts.EVENT_HANDOFF_SUBMITTED,
+    "handoff/" + handoff.id,
+    handoff.to_json(),
+  )
+  match store.record_handoff_event(handoff_event, handoff) {
+    Ok(_) => ()
+    Err(message) => fail("handoff seed failed: " + message)
+  }
+  store.close()
+  let conn = @sqlite3.Connection::open(path) catch {
+    error => fail("cannot reopen raw database: " + team_store_test_sqlite_text(error))
+  }
+  try {
+    let drop = conn.prepare("DROP TABLE budget_reservations")
+    let _ = drop.step()
+    drop.finalize()
+    let stamp = conn.prepare(
+      "INSERT INTO meta(key,value) VALUES('schema_version','2') " +
+      "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    )
+    let _ = stamp.step()
+    stamp.finalize()
+  } catch {
+    error => {
+      conn.close() catch { _ => () }
+      fail("cannot simulate v2: " + team_store_test_sqlite_text(error))
+    }
+  }
+  conn.close() catch { _ => () }
+  let migrated = match @machines.MachineStore::open(path) {
+    Ok(value) => value
+    Err(message) => fail("v2 to v3 migration failed: " + message)
+  }
+  match migrated.schema_version() {
+    Ok(Some(value)) => assert_eq(value, 3)
+    _ => fail("migration did not stamp schema v3")
+  }
+  match migrated.get_team(team.id) {
+    Ok(Some(value)) => assert_eq(value.version, 1)
+    _ => fail("Team row was lost during v3 migration")
+  }
+  match migrated.get_plan(plan.id) {
+    Ok(Some(value)) => assert_eq(value.hash, plan.hash)
+    _ => fail("Plan row was lost during v3 migration")
+  }
+  match migrated.get_handoff(handoff.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.HANDOFF_STATUS_SUBMITTED)
+    _ => fail("Handoff row was lost during v3 migration")
+  }
+  for column in [
+    "plan_version", "failure_kind", "dead_lettered", "budget_reserved_json",
+    "budget_spent_json",
+  ] {
+    assert_true(
+      team_store_test_has_column(migrated.conn, "tasks", column),
+    )
+  }
+  for column in ["plan_version", "fencing_token", "cost_unknown", "settled_at"] {
+    assert_true(team_store_test_has_column(migrated.conn, "runs", column))
+  }
+  assert_true(
+    team_store_test_has_column(
+      migrated.conn,
+      "budget_reservations",
+      "stable_key",
+    ),
+  )
+  migrated.close()
+  let reopened = match @machines.MachineStore::open(path) {
+    Ok(value) => value
+    Err(message) => fail("idempotent v3 reopen failed: " + message)
+  }
+  match reopened.schema_version() {
+    Ok(Some(value)) => assert_eq(value, 3)
+    _ => fail("schema version disappeared after idempotent reopen")
+  }
+  match reopened.get_team(team.id) {
+    Ok(Some(value)) => assert_eq(value.id, team.id)
+    _ => fail("Team disappeared after idempotent reopen")
+  }
+  reopened.close()
+}
+
+///|
+test "a failed migration leaves schema v2 unstamped and can be retried" {
+  let path = "/tmp/monexus-team-v3-failure-test.db"
+  reset_team_migrate_db(path)
+  let conn = @sqlite3.Connection::open(path) catch {
+    error => fail("cannot create test database: " + team_store_test_sqlite_text(error))
+  }
+  try {
+    let meta = conn.prepare(
+      "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    )
+    let _ = meta.step()
+    meta.finalize()
+    let stamp = conn.prepare(
+      "INSERT INTO meta(key,value) VALUES('schema_version','2')",
+    )
+    let _ = stamp.step()
+    stamp.finalize()
+    let bad = conn.prepare(
+      "CREATE TABLE budget_reservations (id TEXT PRIMARY KEY)",
+    )
+    let _ = bad.step()
+    bad.finalize()
+  } catch {
+    error => {
+      conn.close() catch { _ => () }
+      fail("cannot seed broken v2 database: " + team_store_test_sqlite_text(error))
+    }
+  }
+  conn.close() catch { _ => () }
+  match @machines.MachineStore::open(path) {
+    Ok(_) => fail("a broken v2 migration was accepted")
+    Err(_) => ()
+  }
+  assert_eq(team_store_test_meta_version(path), "2")
+  let repair = @sqlite3.Connection::open(path) catch {
+    error => fail("cannot reopen broken database: " + team_store_test_sqlite_text(error))
+  }
+  try {
+    let drop = repair.prepare("DROP TABLE budget_reservations")
+    let _ = drop.step()
+    drop.finalize()
+  } catch {
+    error => {
+      repair.close() catch { _ => () }
+      fail("cannot repair test database: " + team_store_test_sqlite_text(error))
+    }
+  }
+  repair.close() catch { _ => () }
+  let retried = match @machines.MachineStore::open(path) {
+    Ok(value) => value
+    Err(message) => fail("retried migration failed: " + message)
+  }
+  match retried.schema_version() {
+    Ok(Some(value)) => assert_eq(value, 3)
+    _ => fail("retried migration did not stamp v3")
+  }
+  assert_true(
+    team_store_test_has_column(
+      retried.conn,
+      "budget_reservations",
+      "stable_key",
+    ),
+  )
+  retried.close()
+}
+
+///|
+test "budget reservation reserve settle release and stable_key uniqueness" {
+  let store = team_store_test_open()
+  let team = team_store_test_team(1, ["bot_lead"])
+  let team_event = team_store_test_event(
+    1L,
+    @contracts.EVENT_TEAM_CREATED,
+    "team/" + team.id,
+    team.to_json(),
+  )
+  match store.record_team_event(team_event, team) {
+    Ok(_) => ()
+    Err(message) => fail("team seed failed: " + message)
+  }
+  let reserved = team_store_test_reservation(
+    @contracts.BUDGET_RESERVATION_STATUS_RESERVED,
+    @contracts.BudgetUsage::new(),
+    "",
+    "",
+  )
+  let reserved_event = team_store_test_event(
+    2L,
+    @contracts.EVENT_BUDGET_RESERVED,
+    "budget/" + reserved.id,
+    reserved.to_json(),
+  )
+  match store.record_budget_reservation_event(reserved_event, reserved) {
+    Ok(_) => ()
+    Err(message) => fail("reserve failed: " + message)
+  }
+  match store.get_budget_reservation(reserved.id) {
+    Ok(Some(value)) => {
+      assert_eq(value.status, @contracts.BUDGET_RESERVATION_STATUS_RESERVED)
+      assert_eq(value.reserved.wall_ms, 300_000L)
+    }
+    _ => fail("reservation was not persisted")
+  }
+  match store.get_budget_reservation_by_stable_key(reserved.stable_key) {
+    Ok(Some(value)) => assert_eq(value.id, reserved.id)
+    _ => fail("reservation was not readable by stable key")
+  }
+  let settled = {
+    ..reserved,
+    status: @contracts.BUDGET_RESERVATION_STATUS_SETTLED,
+    actual: @contracts.BudgetUsage::new(
+      wall_ms=120_000L,
+      model_tokens=4_000L,
+      cost_micros=50_000L,
+    ),
+    settled_at: "2026-12-01T00:02:00Z",
+    updated_at: "2026-12-01T00:02:00Z",
+  }
+  let settled_event = team_store_test_event(
+    3L,
+    @contracts.EVENT_BUDGET_RECONCILED,
+    "budget/" + settled.id,
+    settled.to_json(),
+  )
+  match store.record_budget_reservation_event(settled_event, settled) {
+    Ok(_) => ()
+    Err(message) => fail("settle failed: " + message)
+  }
+  match store.get_budget_reservation(reserved.id) {
+    Ok(Some(value)) => {
+      assert_eq(value.status, @contracts.BUDGET_RESERVATION_STATUS_SETTLED)
+      assert_eq(value.actual.model_tokens, 4_000L)
+      assert_eq(value.settled_at, "2026-12-01T00:02:00Z")
+    }
+    _ => fail("settled reservation was not persisted")
+  }
+  let conflict = {
+    ..reserved,
+    id: "brs_01TEST00000000000000000001",
+  }
+  let conflict_event = team_store_test_event(
+    4L,
+    @contracts.EVENT_BUDGET_RESERVED,
+    "budget/" + conflict.id,
+    conflict.to_json(),
+  )
+  match store.record_budget_reservation_event(conflict_event, conflict) {
+    Ok(_) => fail("duplicate stable_key was accepted")
+    Err(_) => ()
+  }
+  match store.last_seq() {
+    Ok(value) => assert_eq(value, 3L)
+    Err(message) => fail("last_seq failed: " + message)
+  }
+  let released = {
+    ..settled,
+    status: @contracts.BUDGET_RESERVATION_STATUS_RELEASED,
+    release_reason: @contracts.BUDGET_RELEASE_REASON_ABORTED,
+    updated_at: "2026-12-01T00:03:00Z",
+  }
+  let released_event = team_store_test_event(
+    4L,
+    @contracts.EVENT_BUDGET_RELEASED,
+    "budget/" + released.id,
+    released.to_json(),
+  )
+  match store.record_budget_reservation_event(released_event, released) {
+    Ok(_) => ()
+    Err(message) => fail("release failed: " + message)
+  }
+  match store.list_team_budget_reservations(team.id) {
+    Ok(value) => {
+      assert_eq(value.length(), 1)
+      assert_eq(value[0].status, @contracts.BUDGET_RESERVATION_STATUS_RELEASED)
+      assert_eq(
+        value[0].release_reason,
+        @contracts.BUDGET_RELEASE_REASON_ABORTED,
+      )
+    }
+    Err(message) => fail("list reservations failed: " + message)
+  }
+  // Replay rebuilds the reservation from the append-only events.
+  match store.reconcile_team_projection() {
+    Ok(_) => ()
+    Err(message) => fail("reservation replay failed: " + message)
+  }
+  match store.get_budget_reservation(reserved.id) {
+    Ok(Some(value)) => {
+      assert_eq(value.status, @contracts.BUDGET_RESERVATION_STATUS_RELEASED)
+      assert_eq(value.release_reason, @contracts.BUDGET_RELEASE_REASON_ABORTED)
+    }
+    _ => fail("replayed reservation is missing")
+  }
+  store.close()
 }

@@ -79,6 +79,33 @@ fn team_store_migrate(
     conn,
     "CREATE INDEX IF NOT EXISTS handoffs_status_idx ON handoffs(status)",
   )
+  exec_raise(
+    conn,
+    "CREATE TABLE IF NOT EXISTS budget_reservations (" +
+    "id TEXT PRIMARY KEY, team_id TEXT NOT NULL, plan_id TEXT NOT NULL, " +
+    "plan_version INTEGER NOT NULL, plan_node_id TEXT NOT NULL, " +
+    "task_id TEXT NOT NULL, run_id TEXT NOT NULL, " +
+    "stable_key TEXT NOT NULL, status TEXT NOT NULL, " +
+    "cost_unknown INTEGER NOT NULL DEFAULT 0, " +
+    "settled_at TEXT NOT NULL DEFAULT '', record_json TEXT NOT NULL, " +
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, " +
+    "UNIQUE(stable_key))",
+  )
+  exec_raise(
+    conn,
+    "CREATE INDEX IF NOT EXISTS budget_reservations_team_status_idx " +
+    "ON budget_reservations(team_id,status)",
+  )
+  exec_raise(
+    conn,
+    "CREATE INDEX IF NOT EXISTS budget_reservations_run_idx " +
+    "ON budget_reservations(run_id)",
+  )
+  exec_raise(
+    conn,
+    "CREATE INDEX IF NOT EXISTS budget_reservations_task_idx " +
+    "ON budget_reservations(task_id)",
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +243,41 @@ fn handoff_put_raw(
   stmt.finalize()
 }
 
+fn budget_reservation_put_raw(
+  conn : @sqlite3.Connection,
+  record : @contracts.BudgetReservation,
+) -> Unit raise @sqlite3.SqliteError {
+  let stmt = conn.prepare(
+    "INSERT INTO budget_reservations (id,team_id,plan_id,plan_version," +
+    "plan_node_id,task_id,run_id,stable_key,status,cost_unknown," +
+    "settled_at,record_json,created_at,updated_at) " +
+    "VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) " +
+    "ON CONFLICT(id) DO UPDATE SET team_id=excluded.team_id," +
+    "plan_id=excluded.plan_id,plan_version=excluded.plan_version," +
+    "plan_node_id=excluded.plan_node_id,task_id=excluded.task_id," +
+    "run_id=excluded.run_id,stable_key=excluded.stable_key," +
+    "status=excluded.status,cost_unknown=excluded.cost_unknown," +
+    "settled_at=excluded.settled_at,record_json=excluded.record_json," +
+    "created_at=excluded.created_at,updated_at=excluded.updated_at",
+  )
+  stmt.bind(index=1, record.id)
+  stmt.bind(index=2, record.team_id)
+  stmt.bind(index=3, record.plan_id)
+  stmt.bind(index=4, record.plan_version.to_int64())
+  stmt.bind(index=5, record.plan_node_id)
+  stmt.bind(index=6, record.task_id)
+  stmt.bind(index=7, record.run_id)
+  stmt.bind(index=8, record.stable_key)
+  stmt.bind(index=9, record.status)
+  stmt.bind(index=10, if record.cost_unknown { 1L } else { 0L })
+  stmt.bind(index=11, record.settled_at)
+  stmt.bind(index=12, record.to_json().stringify())
+  stmt.bind(index=13, record.created_at)
+  stmt.bind(index=14, record.updated_at)
+  let _ = stmt.step()
+  stmt.finalize()
+}
+
 // ---------------------------------------------------------------------------
 // Event + projection transactions
 // ---------------------------------------------------------------------------
@@ -344,6 +406,8 @@ pub fn MachineStore::record_plan_decision(
   plan : @contracts.PlanRecord,
   task_events : Array[@contracts.EventEnvelope],
   tasks : Array[@contracts.TaskRecord],
+  run_events : Array[@contracts.EventEnvelope],
+  runs : Array[@contracts.RunRecord],
   superseded_events : Array[@contracts.EventEnvelope],
   superseded_plans : Array[@contracts.PlanRecord],
   decision_event : @contracts.EventEnvelope,
@@ -351,6 +415,9 @@ pub fn MachineStore::record_plan_decision(
 ) -> Result[Unit, String] {
   if task_events.length() != tasks.length() {
     return Err("task events and Task records must be index-aligned")
+  }
+  if run_events.length() != runs.length() {
+    return Err("run events and Run records must be index-aligned")
   }
   if superseded_events.length() != superseded_plans.length() {
     return Err("superseded events and Plan records must be index-aligned")
@@ -378,6 +445,15 @@ pub fn MachineStore::record_plan_decision(
       task_put_raw(self.conn, task)
       index = index + 1
     }
+    let mut run_index = 0
+    while run_index < runs.length() {
+      let run_event = run_events[run_index]
+      let run = runs[run_index]
+      bump_last_seq_raw(self.conn, run_event.seq)
+      insert_event_raw(self.conn, run_event)
+      run_put_raw(self.conn, run)
+      run_index = run_index + 1
+    }
     bump_last_seq_raw(self.conn, decision_event.seq)
     insert_event_raw(self.conn, decision_event)
     put_decision_raw(self.conn, decision)
@@ -402,6 +478,29 @@ pub fn MachineStore::record_handoff_event(
     bump_last_seq_raw(self.conn, event.seq)
     insert_event_raw(self.conn, event)
     handoff_put_raw(self.conn, record)
+    exec_raise(self.conn, "COMMIT")
+    Ok(())
+  } catch {
+    error => {
+      let _ = try { exec_raise(self.conn, "ROLLBACK") } catch { _ => () }
+      Err(sqlite_text(error))
+    }
+  }
+}
+
+///|
+/// Persist one budget reservation change and its event atomically. S3a only
+/// stores the reservation; the scheduler that reserves/settles it is S3.
+pub fn MachineStore::record_budget_reservation_event(
+  self : MachineStore,
+  event : @contracts.EventEnvelope,
+  record : @contracts.BudgetReservation,
+) -> Result[Unit, String] {
+  try {
+    exec_raise(self.conn, "BEGIN IMMEDIATE")
+    bump_last_seq_raw(self.conn, event.seq)
+    insert_event_raw(self.conn, event)
+    budget_reservation_put_raw(self.conn, record)
     exec_raise(self.conn, "COMMIT")
     Ok(())
   } catch {
@@ -743,6 +842,71 @@ pub fn MachineStore::next_handoff_version(
   }
 }
 
+fn budget_reservation_parse_record(
+  text : String,
+) -> @contracts.BudgetReservation? {
+  @contracts.budget_reservation_from_json(team_json_parse(text))
+}
+
+pub fn MachineStore::get_budget_reservation(
+  self : MachineStore,
+  reservation_id : String,
+) -> Result[@contracts.BudgetReservation?, String] {
+  let rows = match
+    self.team_record_json(
+      "SELECT record_json FROM budget_reservations WHERE id=?1",
+      Some(reservation_id),
+    ) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  if rows.is_empty() {
+    return Ok(None)
+  }
+  Ok(budget_reservation_parse_record(rows[0]))
+}
+
+pub fn MachineStore::get_budget_reservation_by_stable_key(
+  self : MachineStore,
+  stable_key : String,
+) -> Result[@contracts.BudgetReservation?, String] {
+  let rows = match
+    self.team_record_json(
+      "SELECT record_json FROM budget_reservations WHERE stable_key=?1",
+      Some(stable_key),
+    ) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  if rows.is_empty() {
+    return Ok(None)
+  }
+  Ok(budget_reservation_parse_record(rows[0]))
+}
+
+pub fn MachineStore::list_team_budget_reservations(
+  self : MachineStore,
+  team_id : String,
+) -> Result[Array[@contracts.BudgetReservation], String] {
+  let rows = match
+    self.team_record_json(
+      "SELECT record_json FROM budget_reservations WHERE team_id=?1 " +
+      "ORDER BY created_at ASC, id ASC",
+      Some(team_id),
+    ) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  let out : Array[@contracts.BudgetReservation] = []
+  for row in rows {
+    match budget_reservation_parse_record(row) {
+      Some(record) => out.push(record)
+      None => ()
+    }
+  }
+  Ok(out)
+}
+
 ///|
 pub fn MachineStore::list_team_tasks(
   self : MachineStore,
@@ -894,6 +1058,13 @@ pub fn MachineStore::reconcile_team_projection(
             handoff_put_raw(self.conn, record)
             handoffs = handoffs + 1
           }
+          None => ()
+        }
+      } else if event.event_type == @contracts.EVENT_BUDGET_RESERVED ||
+        event.event_type == @contracts.EVENT_BUDGET_RECONCILED ||
+        event.event_type == @contracts.EVENT_BUDGET_RELEASED {
+        match @contracts.budget_reservation_from_json(event.payload) {
+          Some(record) => budget_reservation_put_raw(self.conn, record)
           None => ()
         }
       }
