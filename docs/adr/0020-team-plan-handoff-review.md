@@ -599,6 +599,8 @@ ALTER TABLE runs ADD COLUMN settled_at TEXT NOT NULL DEFAULT '';
 }
 ```
 
+多个作用域同时出现时必须互相匹配（例如 `run.task_id` 必须等于传入的 `task_id`，`task.plan_id` 必须等于传入的 `plan_id`），否则返回 `invalid`；不能静默选择其中一个。
+
 `team.merge.retry`：
 
 ```json
@@ -608,7 +610,7 @@ ALTER TABLE runs ADD COLUMN settled_at TEXT NOT NULL DEFAULT '';
 {"task_id":"tsk_...","merge_id":"mrg_...","state":"queued"}
 ```
 
-要求：`decision_id` 必须是已回答的 `merge_conflict` Decision，option 为 `retry`，作用域 Team/Plan/版本/node 完全匹配；否则 `invalid` 或 `conflict`。幂等键为 `merge-retry/<team_id>/<plan_id>/<plan_version>/<node_id>/<decision_id>`；重复调用返回同一 `merge_id`，不重复入队。
+要求：`decision_id` 必须是已回答的 `merge_conflict` Decision，option 为 `retry`，作用域 Team/Plan/版本/node 完全匹配；否则 `invalid` 或 `conflict`。`mrg_` 是 merge attempt 的 correlation id，不新增 merge 表；状态仍由 Task/Run/Event 投影。幂等键为 `merge-retry/<team_id>/<plan_id>/<plan_version>/<node_id>/<decision_id>`；重复调用返回同一 `merge_id`，不重复入队。
 
 #### 11.4.5 重规划承载字段
 
@@ -628,6 +630,8 @@ replan_dispositions : Array[ReplanDisposition]
 ```
 
 JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`replan_dispositions`（数组元素为 `{task_id, action, to_node_id}`）；三者都为空/0/空数组时不写出。
+
+三个字段为空时不进入 canonical hash，因此旧 Plan 的 `hash` 不变；一旦非空则全部进入 hash，批准后不可变。
 
 - `cancel`：`to_node_id` 必须为空；批准时原子取消旧 Task 及其 active Run，不创建新 Task。
 - `keep`：`to_node_id` 必须等于旧 `plan_node_id`；新节点的 assignee/acceptance/evidence/budget/depends_on 必须与旧节点一致；Task 身份和 Run 历史保留，只把 `plan_id`/`plan_version` 更新为新 Plan。
