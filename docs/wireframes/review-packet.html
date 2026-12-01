@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WIREFRAME · Review packet</title>
+<style>
+  :root {
+    --frame:#E7E2D7; --paper:#FBFAF6; --rail:#F1EEE6;
+    --surface:#FFFEFB; --surface-alt:#F7F4EE; --hover:#F3F0E8; --selected:#EAE5DB;
+    --ink:#1D1F1B; --muted:#686D64; --dim:#979B91;
+    --line:#DDD8CD; --line-soft:#E9E5DC;
+    --moss:#4B7356; --amber:#986B24; --oxide:#9A473C; --blue:#5A7183;
+    --code:#F7F4EE;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; }
+  body { background:var(--frame); color:var(--ink); font-family:Inter,"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC",system-ui,sans-serif; font-size:13px; line-height:1.4; }
+  .mono { font-family:"DejaVu Sans Mono",ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .frame { width:1280px; height:800px; padding:8px; display:flex; gap:8px; margin:0 auto; }
+  .island { background:var(--paper); border:1px solid var(--line); border-radius:10px; }
+  .sidebar { width:224px; height:784px; background:var(--rail); display:flex; flex-direction:column; padding:14px 12px 10px; }
+  .brand { display:flex; align-items:baseline; gap:8px; padding:0 6px 12px; }
+  .brand .m { font-family:Georgia,serif; font-size:16px; font-weight:600; }
+  .brand b { font-size:13px; font-weight:650; }
+  .newchat { height:30px; border:1px solid var(--line); border-radius:4px; background:var(--surface); display:flex; align-items:center; gap:7px; padding:0 9px; font-size:11px; font-weight:500; }
+  .side-label { font-size:8.5px; font-weight:650; letter-spacing:.08em; color:var(--muted); text-transform:uppercase; padding:16px 7px 6px; }
+  .chat-row { padding:7px 7px 7px 9px; border-left:2px solid transparent; border-radius:3px; }
+  .chat-row.active { background:var(--selected); border-left-color:var(--ink); }
+  .chat-row .t { font-size:11px; font-weight:520; }
+  .chat-row .s { font-size:9px; color:var(--dim); margin-top:1px; }
+  .bot-row { display:flex; align-items:center; gap:8px; padding:6px 7px; border-radius:3px; font-size:11px; }
+  .avatar { width:18px; height:18px; border-radius:50%; background:var(--ink); color:var(--paper); display:grid; place-items:center; font-size:8px; font-weight:650; }
+  .status-dot { width:6px; height:6px; border-radius:50%; background:var(--moss); display:inline-block; }
+  .status-dot.amber { background:var(--amber); } .status-dot.oxide { background:var(--oxide); } .status-dot.blue { background:var(--blue); }
+  .tools { margin-top:auto; }
+  .tool-row { display:flex; align-items:center; gap:8px; padding:6px 7px; border-radius:3px; font-size:11px; color:var(--muted); }
+  .tool-row.active { background:var(--selected); color:var(--ink); font-weight:560; }
+  .tool-row .count { margin-left:auto; font-size:9px; color:var(--amber); font-weight:650; }
+  .tool-sub { padding:4px 7px 4px 27px; font-size:9.5px; color:var(--muted); }
+  .side-foot { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; font-size:9px; color:var(--dim); display:flex; justify-content:space-between; }
+  .main { width:1032px; height:784px; display:flex; flex-direction:column; overflow:hidden; }
+  .topbar { height:44px; border-bottom:1px solid var(--line); display:flex; align-items:center; padding:0 16px; gap:14px; flex:none; }
+  .crumbs { font-size:10px; color:var(--muted); display:flex; align-items:center; gap:7px; }
+  .crumbs b { color:var(--ink); font-weight:560; }
+  .search { margin-left:auto; width:210px; height:28px; border:1px solid var(--line); border-radius:4px; background:var(--surface-alt); display:flex; align-items:center; padding:0 9px; color:var(--dim); font-size:10px; }
+  .stamp { font-size:8px; letter-spacing:.12em; color:var(--dim); white-space:nowrap; }
+  .sheet { flex:1; min-height:0; display:flex; flex-direction:column; background:var(--paper); }
+  .sheet-head { height:64px; flex:none; border-bottom:1px solid var(--line); padding:12px 16px 0; display:flex; align-items:flex-start; gap:16px; }
+  .sheet-head .h { flex:1; }
+  .sheet-head h1 { margin:0; font-size:18px; font-weight:650; display:flex; align-items:center; gap:9px; }
+  .tag { display:inline-flex; height:20px; align-items:center; padding:0 8px; border:1px solid rgba(75,115,86,.5); border-radius:10px; color:var(--moss); font-size:9.5px; font-weight:560; }
+  .sheet-head .sub { margin-top:4px; font-size:10px; color:var(--muted); }
+  .close { width:28px; height:28px; border:1px solid var(--line); border-radius:4px; background:var(--surface); color:var(--muted); display:grid; place-items:center; font-size:13px; }
+  .summary { height:44px; flex:none; border-bottom:1px solid var(--line-soft); display:flex; align-items:center; gap:18px; padding:0 16px; font-size:9px; color:var(--muted); }
+  .summary b { color:var(--ink); font-weight:560; }
+  .summary .ok { color:var(--moss); }
+  .summary .right { margin-left:auto; color:var(--dim); }
+  .sheet-body { flex:1; min-height:0; display:flex; overflow:hidden; }
+  .diff-pane { width:600px; border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  .pane-h { height:36px; flex:none; border-bottom:1px solid var(--line-soft); display:flex; align-items:center; padding:0 14px; gap:9px; font-size:9px; font-weight:650; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; }
+  .pane-h .file { margin-left:auto; font-family:"DejaVu Sans Mono",monospace; font-size:8.5px; color:var(--dim); text-transform:none; letter-spacing:0; }
+  .diff { flex:1; background:var(--code); overflow:hidden; padding:8px 0; font-family:"DejaVu Sans Mono",monospace; font-size:9px; line-height:1.65; }
+  .dl { display:flex; gap:0; white-space:pre; }
+  .dl .ln { width:42px; flex:none; text-align:right; padding-right:9px; color:var(--dim); }
+  .dl .tx { padding-left:9px; }
+  .dl.add { background:rgba(75,115,86,.09); } .dl.add .tx { color:var(--moss); }
+  .dl.del { background:rgba(154,71,60,.08); } .dl.del .tx { color:var(--oxide); }
+  .dl.hunk .tx { color:var(--blue); }
+  .evidence-pane { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .ev-scroll { flex:1; overflow:hidden; padding:10px 14px; }
+  .ev-h { display:flex; justify-content:space-between; align-items:baseline; font-size:8.5px; font-weight:650; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; }
+  .ev-h .count { color:var(--dim); font-weight:500; letter-spacing:0; text-transform:none; }
+  .ev { border:1px solid var(--line-soft); border-radius:4px; background:var(--surface); padding:7px 9px; margin-top:7px; }
+  .ev .top { display:flex; justify-content:space-between; gap:8px; font-size:9px; }
+  .ev .name { font-weight:560; color:var(--ink); }
+  .ev .state { color:var(--moss); font-weight:560; white-space:nowrap; }
+  .ev .cmd { margin-top:4px; font-family:"DejaVu Sans Mono",monospace; font-size:8.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ev .meta { margin-top:4px; display:flex; gap:10px; font-size:8px; color:var(--dim); }
+  .ev .meta .link { color:var(--muted); text-decoration:underline; text-underline-offset:2px; }
+  .ev.waived { border-color:rgba(152,107,36,.4); } .ev.waived .state { color:var(--amber); }
+  .chain { margin-top:8px; border-top:1px solid var(--line); padding-top:8px; }
+  .chain .row { display:flex; gap:8px; align-items:flex-start; padding:6px 0; border-bottom:1px solid var(--line-soft); }
+  .chain .avatar { flex:none; width:16px; height:16px; font-size:7px; }
+  .chain .c { flex:1; font-size:8.5px; color:var(--muted); }
+  .chain .c b { color:var(--ink); font-weight:560; font-size:9px; }
+  .chain .c .q { color:var(--moss); }
+  .budget-line { display:flex; justify-content:space-between; font-size:8.5px; color:var(--muted); margin-top:8px; }
+  .budget-line b { color:var(--ink); font-weight:560; }
+  .decision { flex:none; border-top:1px solid var(--line); padding:10px 14px 12px; background:var(--rail); }
+  .decision .lbl { font-size:8.5px; font-weight:650; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; margin-bottom:7px; }
+  .input { height:44px; border:1px solid var(--line); border-radius:4px; background:var(--surface); padding:7px 9px; font-size:10px; color:var(--dim); }
+  .decision .row { display:flex; gap:7px; margin-top:7px; }
+  .btn { height:28px; border-radius:4px; padding:0 11px; font-size:10.5px; font-weight:520; background:transparent; border:1px solid var(--line); color:var(--muted); display:inline-flex; align-items:center; justify-content:center; }
+  .btn.ink { background:var(--ink); color:var(--paper); border-color:var(--ink); }
+  .btn.amber { background:transparent; color:var(--amber); border-color:rgba(152,107,36,.55); }
+  .btn.oxide { background:transparent; color:var(--oxide); border-color:rgba(154,71,60,.45); }
+  .decision .row .btn { flex:1; }
+  .decision .note { margin-top:6px; font-size:8px; color:var(--dim); }
+  .statusbar { height:26px; flex:none; border-top:1px solid var(--line); display:flex; align-items:center; padding:0 14px; font-size:8.5px; color:var(--dim); gap:10px; }
+  .statusbar .right { margin-left:auto; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <aside class="sidebar island">
+    <div class="brand"><span class="m">M</span><b>MoNexus</b></div>
+    <div class="newchat">＋ New Chat</div>
+    <div class="side-label">Chats</div>
+    <div class="chat-row"><div class="t">修 CI：复现与修复</div><div class="s">Builder · 2 分钟前</div></div>
+    <div class="chat-row active"><div class="t">Review 修 CI 证据</div><div class="s">Reviewer · 6 分钟前</div></div>
+    <div class="chat-row"><div class="t">Plan v2 讨论</div><div class="s">Planner · 8 分钟前</div></div>
+    <div class="side-label">Bots</div>
+    <div class="bot-row"><span class="avatar">P</span>Planner <span class="status-dot" style="margin-left:auto"></span></div>
+    <div class="bot-row"><span class="avatar">B</span>Builder <span class="status-dot" style="margin-left:auto"></span></div>
+    <div class="bot-row"><span class="avatar">R</span>Reviewer <span class="status-dot" style="margin-left:auto"></span></div>
+    <div class="tools">
+      <div class="side-label">工具</div>
+      <div class="tool-row"><span>▤</span>Chat</div>
+      <div class="tool-row"><span>◎</span>Bot</div>
+      <div class="tool-row"><span>✉</span>Inbox <span class="count">3</span></div>
+      <div class="tool-row"><span>≡</span>Tasks</div>
+      <div class="tool-row active"><span>▥</span>Manage</div>
+      <div class="tool-sub">Projects · Machines · <b style="color:var(--ink)">Teams</b></div>
+      <div class="tool-row"><span>⌕</span>Search</div>
+    </div>
+    <div class="side-foot"><span><span class="status-dot"></span> host online</span><span>Settings</span></div>
+  </aside>
+
+  <main class="main island">
+    <div class="topbar">
+      <div class="crumbs">管理 <span>/</span> Teams <span>/</span> 修 CI <span>/</span> <b>Review</b></div>
+      <div class="search">搜索 diff、证据、Handoff…</div>
+      <div class="stamp">WIREFRAME · SAMPLE DATA</div>
+    </div>
+
+    <section class="sheet">
+      <div class="sheet-head">
+        <div class="h">
+          <h1>Review · 修 CI <span class="tag">ready</span></h1>
+          <div class="sub">Plan v2 · approved · 4 Task · 3 个 Worker · 人工审阅后落 Decision</div>
+        </div>
+        <button class="close" aria-label="关闭 Review">×</button>
+      </div>
+
+      <div class="summary">
+        <span><b>4 / 4</b> Task succeeded</span>
+        <span><b class="ok">4 / 4</b> Evidence verified</span>
+        <span><b class="ok">2 / 2</b> Handoff accepted</span>
+        <span><b>72%</b> Budget</span>
+        <span class="right">0 blocking open question · 0 merge conflict</span>
+      </div>
+
+      <div class="sheet-body">
+        <section class="diff-pane">
+          <div class="pane-h">Diff <span class="file">ci/fix-pty-gap.patch · +18 −4</span></div>
+          <div class="diff" aria-label="sample unified diff">
+            <div class="dl hunk"><span class="ln">1</span><span class="tx">diff --git a/scripts/ci.sh b/scripts/ci.sh</span></div>
+            <div class="dl"><span class="ln">2</span><span class="tx">@@ -14,7 +14,9 @@ run_pty_gate() {</span></div>
+            <div class="dl del"><span class="ln">3</span><span class="tx">-  sleep 1</span></div>
+            <div class="dl del"><span class="ln">4</span><span class="tx">-  expect_pty_size 80 24</span></div>
+            <div class="dl add"><span class="ln">5</span><span class="tx">+  wait_for_pty_ready</span></div>
+            <div class="dl add"><span class="ln">6</span><span class="tx">+  expect_pty_size 120 40</span></div>
+            <div class="dl add"><span class="ln">7</span><span class="tx">+  assert_resize_ack</span></div>
+            <div class="dl"><span class="ln">8</span><span class="tx">   run_pty_gate "$@"</span></div>
+            <div class="dl"><span class="ln">9</span><span class="tx"> }</span></div>
+            <div class="dl"><span class="ln">10</span><span class="tx"> </span></div>
+            <div class="dl hunk"><span class="ln">11</span><span class="tx">@@ -31,3 +34,5 @@ main() {</span></div>
+            <div class="dl add"><span class="ln">12</span><span class="tx">+  trap cleanup_pty EXIT</span></div>
+            <div class="dl add"><span class="ln">13</span><span class="tx">+  export MONEXUS_PTY_TRACE=1</span></div>
+            <div class="dl del" style="opacity:.55"><span class="ln">14</span><span class="tx">-  exit 0</span></div>
+          </div>
+          <div class="budget-line"><span>integration tip <span class="mono">team/tm_01JQ8/integration</span></span><span>commit <span class="mono">4c1e9a</span></span></div>
+        </section>
+
+        <aside class="evidence-pane">
+          <div class="ev-scroll">
+            <div class="ev-h">Evidence <span class="count">4 / 4 verified</span></div>
+            <div class="ev">
+              <div class="top"><span class="name">Reproduce failing CI</span><span class="state">verified</span></div>
+              <div class="cmd">sh -c "make ci 2&gt;&amp;1 | tee ci.log"</div>
+              <div class="meta"><span>exit 1 → expected</span><span>2m 14s</span><span class="link">artifact.read</span></div>
+            </div>
+            <div class="ev">
+              <div class="top"><span class="name">Fix CI cause</span><span class="state">verified</span></div>
+              <div class="cmd">git diff --check &amp;&amp; make ci</div>
+              <div class="meta"><span>exit 0</span><span>9m 02s</span><span class="link">artifact.read</span></div>
+            </div>
+            <div class="ev">
+              <div class="top"><span class="name">Verify CI fix</span><span class="state">verified</span></div>
+              <div class="cmd">make ci</div>
+              <div class="meta"><span>exit 0</span><span>6m 41s</span><span class="link">Reviewer 独立重跑</span></div>
+            </div>
+            <div class="ev">
+              <div class="top"><span class="name">Review CI evidence</span><span class="state">verified</span></div>
+              <div class="cmd">verify: 4/4 rows + commit in integration tip</div>
+              <div class="meta"><span>exit 0</span><span>1m 08s</span><span class="link">packet</span></div>
+            </div>
+
+            <div class="chain">
+              <div class="ev-h">Handoff chain <span class="count">2 / 2 accepted</span></div>
+              <div class="row"><span class="avatar">B</span><div class="c"><b>Builder → Reviewer</b> · commit 4c1e9a · diff + test output<br><span class="q">0 blocking open questions</span></div></div>
+              <div class="row"><span class="avatar">R</span><div class="c"><b>Reviewer → Owner</b> · evidence bundle · 4 artifacts<br><span class="q">accepted 12:58</span></div></div>
+            </div>
+
+            <div class="budget-line"><span>Budget spent <b>18m 06s</b> / 30m</span><span>reserved <b>0m</b></span></div>
+            <div class="budget-line"><span>tokens <b>42k</b> / 120k</span><span>cost <b>$1.84</b> / $6.00</span></div>
+          </div>
+
+          <div class="decision">
+            <div class="lbl">Review Decision</div>
+            <div class="input">Review 结论（必填；会写入 Decision 文本）</div>
+            <div class="row"><button class="btn ink">Approve</button><button class="btn amber">Request changes</button><button class="btn oxide">Reject</button></div>
+            <div class="note">Approve 前必须确认：diff 与 evidence 一致、无 blocking Decision、预算已结算。动作写 <span class="mono">decision.respond</span>，不直接改 Team 状态。</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <div class="statusbar"><span><span class="status-dot"></span> host online</span><span>event 1861</span><span class="right">MoNexus · review packet</span></div>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WIREFRAME · Team cockpit · Work &amp; Review</title>
+<style>
+  :root {
+    --frame:#E7E2D7; --paper:#FBFAF6; --rail:#F1EEE6;
+    --surface:#FFFEFB; --surface-alt:#F7F4EE; --hover:#F3F0E8; --selected:#EAE5DB;
+    --ink:#1D1F1B; --muted:#686D64; --dim:#979B91;
+    --line:#DDD8CD; --line-soft:#E9E5DC;
+    --moss:#4B7356; --amber:#986B24; --oxide:#9A473C; --blue:#5A7183;
+    --code:#F7F4EE;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; }
+  body {
+    background:var(--frame); color:var(--ink);
+    font-family:Inter,"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC",system-ui,sans-serif;
+    font-size:13px; line-height:1.4;
+  }
+  .mono { font-family:"DejaVu Sans Mono",ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .frame { width:1280px; height:800px; padding:8px; display:flex; gap:8px; margin:0 auto; }
+  .island { background:var(--paper); border:1px solid var(--line); border-radius:10px; }
+  .sidebar { width:224px; height:784px; background:var(--rail); display:flex; flex-direction:column; padding:14px 12px 10px; }
+  .brand { display:flex; align-items:baseline; gap:8px; padding:0 6px 12px; }
+  .brand .m { font-family:Georgia,serif; font-size:16px; font-weight:600; }
+  .brand b { font-size:13px; font-weight:650; letter-spacing:.01em; }
+  .newchat { height:30px; border:1px solid var(--line); border-radius:4px; background:var(--surface); display:flex; align-items:center; gap:7px; padding:0 9px; font-size:11px; font-weight:500; }
+  .side-label { font-size:8.5px; font-weight:650; letter-spacing:.08em; color:var(--muted); text-transform:uppercase; padding:16px 7px 6px; }
+  .chat-row { padding:7px 7px 7px 9px; border-left:2px solid transparent; border-radius:3px; }
+  .chat-row.active { background:var(--selected); border-left-color:var(--ink); }
+  .chat-row .t { font-size:11px; font-weight:520; }
+  .chat-row .s { font-size:9px; color:var(--dim); margin-top:1px; }
+  .bot-row { display:flex; align-items:center; gap:8px; padding:6px 7px; border-radius:3px; font-size:11px; }
+  .bot-row:hover { background:var(--hover); }
+  .avatar { width:18px; height:18px; border-radius:50%; background:var(--ink); color:var(--paper); display:grid; place-items:center; font-size:8px; font-weight:650; }
+  .status-dot { width:6px; height:6px; border-radius:50%; background:var(--moss); display:inline-block; }
+  .status-dot.amber { background:var(--amber); } .status-dot.oxide { background:var(--oxide); } .status-dot.blue { background:var(--blue); }
+  .tools { margin-top:auto; }
+  .tool-row { display:flex; align-items:center; gap:8px; padding:6px 7px; border-radius:3px; font-size:11px; color:var(--muted); }
+  .tool-row.active { background:var(--selected); color:var(--ink); font-weight:560; }
+  .tool-row .count { margin-left:auto; font-size:9px; color:var(--amber); font-weight:650; }
+  .tool-sub { padding:4px 7px 4px 27px; font-size:9.5px; color:var(--muted); }
+  .side-foot { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; font-size:9px; color:var(--dim); display:flex; justify-content:space-between; }
+  .main { width:1032px; height:784px; display:flex; flex-direction:column; overflow:hidden; }
+  .topbar { height:44px; border-bottom:1px solid var(--line); display:flex; align-items:center; padding:0 16px; gap:14px; flex:none; }
+  .crumbs { font-size:10px; color:var(--muted); display:flex; align-items:center; gap:7px; }
+  .crumbs b { color:var(--ink); font-weight:560; }
+  .search { margin-left:auto; width:210px; height:28px; border:1px solid var(--line); border-radius:4px; background:var(--surface-alt); display:flex; align-items:center; padding:0 9px; color:var(--dim); font-size:10px; }
+  .attention { height:22px; border:1px solid rgba(152,107,36,.55); color:var(--amber); border-radius:11px; padding:0 9px; display:flex; align-items:center; gap:6px; font-size:9.5px; font-weight:560; }
+  .stamp { font-size:8px; letter-spacing:.12em; color:var(--dim); white-space:nowrap; }
+  .team-head { height:104px; flex:none; border-bottom:1px solid var(--line); display:flex; gap:20px; padding:14px 16px 12px; }
+  .team-id { min-width:0; flex:1; }
+  .team-title { display:flex; align-items:center; gap:9px; }
+  .team-title h1 { margin:0; font-size:18px; font-weight:650; letter-spacing:-.01em; }
+  .tag { display:inline-flex; align-items:center; height:20px; padding:0 8px; border:1px solid rgba(75,115,86,.5); border-radius:10px; color:var(--moss); font-size:9.5px; font-weight:560; }
+  .goal { margin-top:5px; font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:430px; }
+  .team-actions { display:flex; gap:7px; margin-top:9px; }
+  .btn { height:28px; border-radius:4px; padding:0 11px; font-size:10.5px; font-weight:520; background:transparent; border:1px solid var(--line); color:var(--muted); display:inline-flex; align-items:center; }
+  .btn.ink { background:var(--ink); color:var(--paper); border-color:var(--ink); }
+  .btn.ghost { background:transparent; }
+  .btn.small { height:24px; padding:0 8px; font-size:9.5px; }
+  .budget { width:400px; border-left:1px solid var(--line-soft); padding-left:16px; }
+  .budget-top { display:flex; justify-content:space-between; align-items:baseline; font-size:9px; color:var(--muted); }
+  .budget-top b { font-size:10px; color:var(--ink); font-weight:560; }
+  .budget-nums { display:flex; gap:13px; margin-top:7px; font-size:9.5px; color:var(--muted); }
+  .budget-nums strong { color:var(--ink); font-weight:560; }
+  .meter { position:relative; height:6px; background:var(--surface-alt); border:1px solid var(--line-soft); border-radius:3px; margin-top:8px; }
+  .meter .fill { position:absolute; left:0; top:0; bottom:0; width:72%; background:var(--blue); border-radius:2px; }
+  .meter .tick80 { position:absolute; left:80%; top:-3px; bottom:-3px; width:1px; background:var(--amber); }
+  .budget-foot { display:flex; justify-content:space-between; margin-top:5px; font-size:8.5px; color:var(--dim); }
+  .tabs { height:36px; flex:none; border-bottom:1px solid var(--line); display:flex; align-items:stretch; padding:0 16px; gap:20px; }
+  .tab { display:flex; align-items:center; font-size:10.5px; color:var(--muted); border-bottom:2px solid transparent; margin-bottom:-1px; }
+  .tab.active { color:var(--ink); font-weight:600; border-bottom-color:var(--ink); }
+  .tab .n { margin-left:5px; font-size:8.5px; color:var(--dim); }
+  .tabs .right { margin-left:auto; display:flex; align-items:center; gap:8px; }
+  .segment { display:flex; border:1px solid var(--line); border-radius:3px; overflow:hidden; height:22px; }
+  .segment span { padding:0 8px; display:flex; align-items:center; font-size:8.5px; color:var(--muted); }
+  .segment span.on { background:var(--selected); color:var(--ink); font-weight:560; }
+  .content { flex:1; min-height:0; display:flex; }
+  .workcol { width:739px; min-height:0; display:flex; flex-direction:column; }
+  .board-head { height:38px; flex:none; border-bottom:1px solid var(--line-soft); display:flex; align-items:center; gap:16px; padding:0 16px; font-size:9px; color:var(--muted); }
+  .board-head b { color:var(--ink); font-weight:560; }
+  .board-head .spacer { margin-left:auto; }
+  .board { flex:1; overflow:hidden; padding:8px 16px 0; }
+  .group-h { display:flex; align-items:center; gap:8px; margin:9px 0 3px; font-size:8.5px; font-weight:650; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; }
+  .group-h .n { color:var(--dim); font-weight:500; }
+  .task { height:44px; display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line-soft); padding:0 2px; }
+  .task:hover { background:var(--hover); }
+  .task .dot { width:7px; height:7px; border-radius:50%; flex:none; }
+  .task .title { min-width:0; }
+  .task .title .t { font-size:11px; font-weight:560; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .task .title .id { font-size:8.5px; color:var(--dim); margin-top:1px; }
+  .task .who { width:120px; font-size:9.5px; color:var(--muted); }
+  .task .who small { display:block; font-size:8px; color:var(--dim); margin-top:1px; }
+  .task .ev { margin-left:auto; font-size:9px; color:var(--muted); white-space:nowrap; }
+  .task .ev.verified { color:var(--moss); } .task .ev.failed { color:var(--oxide); } .task .ev.waived { color:var(--amber); }
+  .task .open { font-size:9px; color:var(--muted); white-space:nowrap; }
+  .blocked-note { margin:0 0 5px 17px; font-size:8.5px; color:var(--amber); display:flex; gap:7px; align-items:center; }
+  .blocked-note .link { text-decoration:underline; text-underline-offset:2px; }
+  .task.selected { background:var(--selected); }
+  .rail { width:292px; border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; background:var(--rail); }
+  .rail-scroll { flex:1; overflow:hidden; padding:12px 14px; }
+  .rail-h { display:flex; justify-content:space-between; align-items:baseline; font-size:8.5px; font-weight:650; letter-spacing:.07em; color:var(--muted); text-transform:uppercase; margin-bottom:7px; }
+  .rail-h .count { color:var(--dim); font-weight:500; letter-spacing:0; text-transform:none; }
+  .worker { display:flex; gap:8px; padding:7px 0; border-bottom:1px solid var(--line-soft); }
+  .worker .avatar { flex:none; }
+  .worker .w { flex:1; min-width:0; }
+  .worker .w .name { font-size:10.5px; font-weight:560; display:flex; gap:6px; align-items:center; }
+  .worker .w .role { font-size:8px; color:var(--paper); background:var(--ink); border-radius:2px; padding:1px 4px; font-weight:560; }
+  .worker .w .sub { font-size:8.5px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .worker .w .cap { font-size:8px; color:var(--dim); margin-top:2px; }
+  .worker .st { font-size:8.5px; color:var(--muted); text-align:right; white-space:nowrap; }
+  .worker .st .status-dot { margin-right:4px; vertical-align:1px; }
+  .meta-block { margin-top:14px; padding-top:10px; border-top:1px solid var(--line); }
+  .meta-row { display:flex; justify-content:space-between; gap:10px; font-size:9px; color:var(--muted); padding:3px 0; }
+  .meta-row b { color:var(--ink); font-weight:520; text-align:right; }
+  .handoff { margin-top:12px; border:1px solid rgba(152,107,36,.45); border-radius:4px; background:var(--surface); padding:9px 10px; }
+  .handoff .h { font-size:9px; color:var(--amber); font-weight:650; display:flex; justify-content:space-between; }
+  .handoff .pair { font-size:9px; color:var(--muted); margin-top:4px; }
+  .handoff .sum { font-size:9.5px; color:var(--ink); margin-top:5px; line-height:1.45; }
+  .handoff .fields { margin-top:6px; font-size:8.5px; color:var(--muted); }
+  .handoff .fields span { display:inline-block; margin-right:7px; }
+  .handoff .act { display:flex; gap:6px; margin-top:8px; }
+  .policy { margin-top:12px; font-size:8.5px; color:var(--dim); line-height:1.45; }
+  .statusbar { height:26px; flex:none; border-top:1px solid var(--line); display:flex; align-items:center; padding:0 14px; font-size:8.5px; color:var(--dim); gap:10px; }
+  .statusbar .right { margin-left:auto; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <aside class="sidebar island">
+    <div class="brand"><span class="m">M</span><b>MoNexus</b></div>
+    <div class="newchat">＋ New Chat</div>
+    <div class="side-label">Chats</div>
+    <div class="chat-row active"><div class="t">修 CI：复现与修复</div><div class="s">Builder · 2 分钟前</div></div>
+    <div class="chat-row"><div class="t">Review 修 CI 证据</div><div class="s">Reviewer · 12 分钟前</div></div>
+    <div class="chat-row"><div class="t">Plan v2 讨论</div><div class="s">Planner · 26 分钟前</div></div>
+    <div class="side-label">Bots</div>
+    <div class="bot-row"><span class="avatar">P</span>Planner <span class="status-dot" style="margin-left:auto"></span></div>
+    <div class="bot-row"><span class="avatar">B</span>Builder <span class="status-dot blue" style="margin-left:auto"></span></div>
+    <div class="bot-row"><span class="avatar">R</span>Reviewer <span class="status-dot" style="margin-left:auto"></span></div>
+    <div class="tools">
+      <div class="side-label">工具</div>
+      <div class="tool-row"><span>▤</span>Chat</div>
+      <div class="tool-row"><span>◎</span>Bot</div>
+      <div class="tool-row"><span>✉</span>Inbox <span class="count">3</span></div>
+      <div class="tool-row"><span>≡</span>Tasks</div>
+      <div class="tool-row active"><span>▥</span>Manage</div>
+      <div class="tool-sub">Projects · Machines · <b style="color:var(--ink)">Teams</b></div>
+      <div class="tool-row"><span>⌕</span>Search</div>
+    </div>
+    <div class="side-foot"><span><span class="status-dot"></span> host online</span><span>Settings</span></div>
+  </aside>
+
+  <main class="main island">
+    <div class="topbar">
+      <div class="crumbs">管理 <span>/</span> Teams <span>/</span> <b>修 CI</b></div>
+      <div class="search">搜索 Team、Task、证据…</div>
+      <div class="attention"><span class="status-dot amber"></span> Needs you 3</div>
+      <div class="stamp">WIREFRAME · SAMPLE DATA</div>
+    </div>
+
+    <header class="team-head">
+      <div class="team-id">
+        <div class="team-title"><h1>修 CI</h1><span class="tag">active</span></div>
+        <div class="goal">让 main 分支的 Linux CI 重新变绿；复现、修复、独立验证都在隔离 Worktree 完成。</div>
+        <div class="team-actions">
+          <button class="btn ink">打开 Chat</button>
+          <button class="btn">Review</button>
+          <button class="btn ghost">归档</button>
+        </div>
+      </div>
+      <div class="budget">
+        <div class="budget-top"><b>Budget</b><span>1 个 Team · 3 个 Worker</span></div>
+        <div class="budget-nums">
+          <span>wall <strong>18m</strong> / 30m</span>
+          <span>tokens <strong>42k</strong> / 120k</span>
+          <span>cost <strong>$1.84</strong> / $6.00</span>
+        </div>
+        <div class="meter"><div class="fill"></div><div class="tick80"></div></div>
+        <div class="budget-foot"><span>72% used · 80% warning at 24m</span><span>reserved 4m</span></div>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <div class="tab">Plan <span class="n">v2</span></div>
+      <div class="tab active">Work &amp; Review <span class="n">4</span></div>
+      <div class="right">
+        <div class="segment"><span class="on">Board</span><span>DAG</span></div>
+        <button class="btn small">筛选</button>
+      </div>
+    </nav>
+
+    <div class="content">
+      <section class="workcol">
+        <div class="board-head">
+          <span><b>4</b> Tasks</span><span><b>2</b> running</span><span><b>1</b> blocked</span><span><b>1</b> succeeded</span>
+          <span class="spacer"></span><span>Plan v2 · approved</span>
+        </div>
+        <div class="board">
+          <div class="group-h">进行中 <span class="n">2</span></div>
+          <div class="task">
+            <span class="dot" style="background:var(--blue)"></span>
+            <div class="title"><div class="t">Reproduce failing CI</div><div class="id mono">tsk_01JQ8R2K</div></div>
+            <div class="who">Planner<small>attempt 1 · 3m</small></div>
+            <div class="ev">evidence pending</div>
+          </div>
+          <div class="task selected">
+            <span class="dot" style="background:var(--blue)"></span>
+            <div class="title"><div class="t">Fix CI cause</div><div class="id mono">tsk_01JQ8R4M</div></div>
+            <div class="who">Builder<small>attempt 2 · 11m</small></div>
+            <div class="ev">evidence pending</div>
+          </div>
+
+          <div class="group-h">Waiting <span class="n">1</span></div>
+          <div class="task">
+            <span class="dot" style="background:var(--amber)"></span>
+            <div class="title"><div class="t">Verify CI fix</div><div class="id mono">tsk_01JQ8R6P</div></div>
+            <div class="who">Reviewer<small>handoff required</small></div>
+            <div class="ev waived">blocked</div>
+          </div>
+          <div class="blocked-note"><span>blocked · handoff_missing</span><span class="link">请求 Handoff</span><span style="color:var(--dim)">上游 Builder 提交后自动解除</span></div>
+
+          <div class="group-h">已计划 <span class="n">1</span></div>
+          <div class="task">
+            <span class="dot" style="background:var(--dim)"></span>
+            <div class="title"><div class="t">Review CI evidence</div><div class="id mono">tsk_01JQ8R8Q</div></div>
+            <div class="who">Reviewer<small>depends on Verify</small></div>
+            <div class="ev">not started</div>
+          </div>
+
+          <div class="group-h">已关闭 <span class="n">1</span></div>
+          <div class="task">
+            <span class="dot" style="background:var(--moss)"></span>
+            <div class="title"><div class="t">Capture failing log</div><div class="id mono">tsk_01JQ8QZZ</div></div>
+            <div class="who">Planner<small>1 run · 2m</small></div>
+            <div class="ev verified">verified</div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="rail">
+        <div class="rail-scroll">
+          <div class="rail-h">Workers <span class="count">3 / 5</span></div>
+          <div class="worker">
+            <span class="avatar">P</span>
+            <div class="w"><div class="name">Planner <span class="role">Lead</span></div><div class="sub">Reproduce failing CI</div><div class="cap">workspace read · no network</div></div>
+            <div class="st"><span class="status-dot blue"></span>running</div>
+          </div>
+          <div class="worker">
+            <span class="avatar">B</span>
+            <div class="w"><div class="name">Builder</div><div class="sub">Fix CI cause · attempt 2</div><div class="cap">workspace write · no secrets</div></div>
+            <div class="st"><span class="status-dot blue"></span>running</div>
+          </div>
+          <div class="worker">
+            <span class="avatar">R</span>
+            <div class="w"><div class="name">Reviewer</div><div class="sub">Verify CI fix · blocked</div><div class="cap">workspace read · verify only</div></div>
+            <div class="st"><span class="status-dot amber"></span>blocked</div>
+          </div>
+
+          <div class="handoff">
+            <div class="h"><span>Handoff · missing</span><span class="mono">hnd_?</span></div>
+            <div class="pair">Builder → Reviewer</div>
+            <div class="sum">Verify CI fix 需要 Builder 的 commit_ref、测试输出和修复摘要。</div>
+            <div class="fields"><span>artifacts 0</span><span>decisions 1</span><span>open Q 0</span></div>
+            <div class="act"><button class="btn small">请求 Handoff</button><button class="btn small ghost">查看上游</button></div>
+          </div>
+
+          <div class="meta-block">
+            <div class="rail-h">Task detail <span class="count">selected</span></div>
+            <div class="meta-row"><span>Assignee</span><b>Builder</b></div>
+            <div class="meta-row"><span>Attempt</span><b>2 / 3</b></div>
+            <div class="meta-row"><span>Worktree</span><b class="mono">wt_fix_02</b></div>
+            <div class="meta-row"><span>Budget cap</span><b>12m · 30k tok</b></div>
+            <div class="meta-row"><span>Acceptance</span><b>CI exit 0 + diff</b></div>
+            <div class="meta-row"><span>Evidence</span><b>required</b></div>
+          </div>
+
+          <div class="policy">Team 权限 = Bot 权限上限 ∩ Project policy。<br>Lead 只能提议 Plan；不能批准或提权。</div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="statusbar"><span><span class="status-dot"></span> host online</span><span>event 1842</span><span class="right">MoNexus · team cockpit</span></div>
+  </main>
+</div>
+</body>
+</html>
