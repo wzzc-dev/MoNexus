@@ -344,6 +344,54 @@ pub fn MachineStore::record_team_update_event(
     }
   }
 }
+
+///|
+/// Budget top-up writes the Team update and the answering Decision in one
+/// transaction. A stale version or a failed insert leaves neither applied.
+pub fn MachineStore::record_team_budget_top_up(
+  self : MachineStore,
+  event : @contracts.EventEnvelope,
+  record : @contracts.TeamRecord,
+  expected_version : Int,
+  decision_event : @contracts.EventEnvelope,
+  decision : @contracts.DecisionRecord,
+) -> Result[@contracts.TeamWriteOutcome, String] {
+  try {
+    exec_raise(self.conn, "BEGIN IMMEDIATE")
+    let current = self.conn.prepare(
+      "SELECT version FROM teams WHERE id=?1",
+    )
+    current.bind(index=1, record.id)
+    let mut version = -1
+    if current.step() {
+      let value : Int64 = current.column(index=0)
+      version = value.to_int()
+    }
+    current.finalize()
+    if version < 0 {
+      exec_raise(self.conn, "ROLLBACK")
+      return Ok(@contracts.TeamNotFound)
+    }
+    if version != expected_version {
+      exec_raise(self.conn, "ROLLBACK")
+      return Ok(@contracts.TeamVersionConflict)
+    }
+    bump_last_seq_raw(self.conn, event.seq)
+    insert_event_raw(self.conn, event)
+    team_put_raw(self.conn, record)
+    team_members_sync_raw(self.conn, record)
+    bump_last_seq_raw(self.conn, decision_event.seq)
+    insert_event_raw(self.conn, decision_event)
+    put_decision_raw(self.conn, decision)
+    exec_raise(self.conn, "COMMIT")
+    Ok(@contracts.TeamApplied)
+  } catch {
+    error => {
+      let _ = try { exec_raise(self.conn, "ROLLBACK") } catch { _ => () }
+      Err(sqlite_text(error))
+    }
+  }
+}
 ///|
 pub fn MachineStore::record_plan_event(
   self : MachineStore,
@@ -501,6 +549,36 @@ pub fn MachineStore::record_budget_reservation_event(
     bump_last_seq_raw(self.conn, event.seq)
     insert_event_raw(self.conn, event)
     budget_reservation_put_raw(self.conn, record)
+    exec_raise(self.conn, "COMMIT")
+    Ok(())
+  } catch {
+    error => {
+      let _ = try { exec_raise(self.conn, "ROLLBACK") } catch { _ => () }
+      Err(sqlite_text(error))
+    }
+  }
+}
+
+///|
+/// Scheduler/settlement transaction: Task projection, budget reservation,
+/// Run projection and every accompanying event commit together. A failed
+/// insert rolls all of them back, so a Run can never exist without its hold.
+pub fn MachineStore::record_team_run_transaction(
+  self : MachineStore,
+  events : Array[@contracts.EventEnvelope],
+  task : @contracts.TaskRecord,
+  reservation : @contracts.BudgetReservation,
+  run : @contracts.RunRecord,
+) -> Result[Unit, String] {
+  try {
+    exec_raise(self.conn, "BEGIN IMMEDIATE")
+    for event in events {
+      bump_last_seq_raw(self.conn, event.seq)
+      insert_event_raw(self.conn, event)
+    }
+    task_put_raw(self.conn, task)
+    budget_reservation_put_raw(self.conn, reservation)
+    run_put_raw(self.conn, run)
     exec_raise(self.conn, "COMMIT")
     Ok(())
   } catch {
@@ -992,6 +1070,35 @@ pub fn MachineStore::count_active_team_runs(
       "('queued','running','verifying','waiting_approval','waiting_input','lost')",
     )
     stmt.bind(index=1, team_id)
+    let mut count = 0
+    if stmt.step() {
+      let value : Int64 = stmt.column(index=0)
+      count = value.to_int()
+    }
+    stmt.finalize()
+    Ok(count)
+  } catch {
+    error => Err(sqlite_text(error))
+  }
+}
+
+///|
+/// Count the Tasks that actually occupy a Bot: ready/running/waiting. Planned
+/// and blocked Tasks are candidates, not work in flight, so they must not
+/// count against the one-active-Task limit. `exclude_task_id` is the candidate
+/// currently being scheduled.
+pub fn MachineStore::count_active_bot_tasks_excluding(
+  self : MachineStore,
+  bot_id : String,
+  exclude_task_id : String,
+) -> Result[Int, String] {
+  try {
+    let stmt = self.conn.prepare(
+      "SELECT COUNT(*) FROM tasks WHERE assignee_bot_id=?1 AND id<>?2 " +
+      "AND status IN ('ready','running','waiting_approval','waiting_owner')",
+    )
+    stmt.bind(index=1, bot_id)
+    stmt.bind(index=2, exclude_task_id)
     let mut count = 0
     if stmt.step() {
       let value : Int64 = stmt.column(index=0)

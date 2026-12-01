@@ -80,9 +80,18 @@ fn team_runtime_refs_error(
     Err(message) => return Some(team_invalid("cannot read project: " + message))
   }
   match team_validate_member_bots(state, team.member_bot_ids) {
-    Ok(_) => None
-    Err(message) => Some(team_not_found(message))
+    Ok(_) => ()
+    Err(message) => return Some(team_not_found(message))
   }
+  if team.workspace_id != "" {
+    match state.store.get_workspace(team.workspace_id) {
+      Ok(Some(_)) => ()
+      Ok(None) => return Some(team_not_found("workspace not found"))
+      Err(message) =>
+        return Some(team_invalid("cannot read workspace: " + message))
+    }
+  }
+  None
 }
 
 fn team_decision_options() -> Array[@contracts.DecisionOption] {
@@ -146,6 +155,11 @@ async fn handle_team_create(
     "project_id",
     "",
   ).trim().to_owned()
+  let workspace_id = @contracts.string_field_or(
+    request.params,
+    "workspace_id",
+    "",
+  ).trim().to_owned()
   let lead_bot_id = @contracts.string_field_or(
     request.params,
     "lead_bot_id",
@@ -203,6 +217,7 @@ async fn handle_team_create(
     id=@contracts.new_team_id(now),
     org_id=@contracts.ORG_LOCAL,
     project_id~,
+    workspace_id~,
     name~,
     goal~,
     lead_bot_id~,
@@ -260,6 +275,33 @@ async fn handle_team_create(
         team_not_found(message),
       )
       return
+    }
+  }
+  if workspace_id != "" {
+    match state.store.get_workspace(workspace_id) {
+      Ok(Some(_)) => ()
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_not_found("workspace not found"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read workspace: " + message),
+        )
+        return
+      }
     }
   }
   let appended = state.append_team_event(
@@ -417,6 +459,7 @@ async fn handle_team_update(
     Some(value) => @contracts.team_policy_from_json(value)
     None => None
   }
+  let patch_workspace = request.params.get("workspace_id")
   state.mutex.acquire()
   let current = match state.store.get_team(team_id) {
     Ok(Some(value)) => value
@@ -470,6 +513,11 @@ async fn handle_team_update(
     ..current,
     name: @contracts.string_field_or(request.params, "name", current.name),
     goal: @contracts.string_field_or(request.params, "goal", current.goal),
+    workspace_id: match patch_workspace {
+      Some(_) =>
+        @contracts.string_field_or(request.params, "workspace_id", "").trim().to_owned()
+      None => current.workspace_id
+    },
     lead_bot_id: @contracts.string_field_or(
       request.params,
       "lead_bot_id",
@@ -514,6 +562,33 @@ async fn handle_team_update(
         team_not_found(message),
       )
       return
+    }
+  }
+  if updated.workspace_id != "" {
+    match state.store.get_workspace(updated.workspace_id) {
+      Ok(Some(_)) => ()
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_not_found("workspace not found"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read workspace: " + message),
+        )
+        return
+      }
     }
   }
   let outcome = state.append_team_update_event(
@@ -2614,6 +2689,31 @@ async fn handle_plan_approval_respond(
     None => ()
   }
   let now = @async.now()
+  let project_verify = match state.store.get_project(team.project_id) {
+    Ok(Some(project)) => project.verify
+    Ok(None) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_not_found("project not found"),
+      )
+      return
+    }
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read project: " + message),
+      )
+      return
+    }
+  }
   let task_by_id : Map[String, @contracts.TaskRecord] = Map([])
   for task in previous_tasks {
     task_by_id.set(task.id, task)
@@ -2728,7 +2828,7 @@ async fn handle_plan_approval_respond(
           project_id=team.project_id,
           agent_id="",
           workspace_id="",
-          verify=[],
+          verify=project_verify,
           status=@contracts.TASK_STATUS_PLANNED,
           team_id=team.id,
           plan_id=plan.id,
@@ -2774,6 +2874,12 @@ async fn handle_plan_approval_respond(
   state.mutex.release()
   match appended {
     Ok(_) => {
+      // Replan cancellation writes the Run terminal state in the same
+      // transaction as the Task update. Reconcile its budget hold afterwards;
+      // settlement is idempotent, so a crashed response cannot double-charge.
+      for run in runs_to_cancel {
+        settle_team_run_budget(state, run)
+      }
       for prior in superseded_plans {
         audit(
           state,
@@ -2809,6 +2915,7 @@ async fn handle_plan_approval_respond(
           ("tasks", @contracts.json_array(tasks.map(fn(task) { task.to_json() }))),
         ]),
       )
+      dispatch_queued(state)
     }
     Err(message) =>
       team_rpc_error(
@@ -2817,6 +2924,268 @@ async fn handle_plan_approval_respond(
         request,
         client_request_id,
         team_conflict("cannot persist plan approval: " + message),
+      )
+  }
+}
+
+///|
+/// Parse an optional top-up payload. The owner must state an amount; an empty
+/// or zero payload is rejected so `top_up` cannot silently no-op.
+fn budget_top_up_from_text(text : String) -> @contracts.BudgetUsage? {
+  let parsed = @json.parse(text) catch { _ => return None }
+  let object = match @contracts.as_object(parsed) {
+    Some(value) => value
+    None => return None
+  }
+  let wall_ms = @contracts.int64_field(object, "wall_ms")
+  let model_tokens = @contracts.int64_field(object, "model_tokens")
+  let cost_micros = @contracts.int64_field(object, "cost_micros")
+  let usage = @contracts.BudgetUsage::new(
+    wall_ms=match wall_ms {
+      Some(value) => value
+      None => 0L
+    },
+    model_tokens=match model_tokens {
+      Some(value) => value
+      None => 0L
+    },
+    cost_micros=match cost_micros {
+      Some(value) => value
+      None => 0L
+    },
+  )
+  if !usage.is_non_negative() || usage.is_zero() {
+    return None
+  }
+  Some(usage)
+}
+
+///|
+fn budget_policy_add(
+  budget : @contracts.BudgetPolicy,
+  usage : @contracts.BudgetUsage,
+) -> @contracts.BudgetPolicy {
+  @contracts.BudgetPolicy::new(
+    wall_ms=budget.wall_ms + usage.wall_ms,
+    model_tokens=budget.model_tokens + usage.model_tokens,
+    cost_micros=budget.cost_micros + usage.cost_micros,
+  )
+}
+
+///|
+async fn handle_budget_decision_respond(
+  state : HostState,
+  sink : Sink,
+  request : @contracts.RpcRequest,
+  client_request_id : String,
+  record : @contracts.DecisionRecord,
+  option_id : String,
+  answer_text : String,
+  answered_by : String,
+) -> Unit {
+  if option_id != @contracts.DECISION_OPTION_TOP_UP &&
+    option_id != @contracts.DECISION_OPTION_CANCEL {
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid("budget options are top_up or cancel"),
+    )
+    return
+  }
+  let top_up = if option_id == @contracts.DECISION_OPTION_TOP_UP {
+    match budget_top_up_from_text(answer_text) {
+      Some(value) => value
+      None => {
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid(
+            "top_up requires answer_text JSON with wall_ms, model_tokens or cost_micros",
+          ),
+        )
+        return
+      }
+    }
+  } else {
+    @contracts.BudgetUsage::new()
+  }
+  state.mutex.acquire()
+  let team = match state.store.get_team(record.team_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_not_found("team not found"),
+      )
+      return
+    }
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read team: " + message),
+      )
+      return
+    }
+  }
+  let timestamp = @contracts.format_rfc3339(@async.now())
+  let answered = {
+    ..record,
+    status: @contracts.DECISION_STATUS_ANSWERED,
+    option_id,
+    answer_text,
+    answered_by: if answered_by == "" { "owner" } else { answered_by },
+    answered_at: timestamp,
+  }
+  if option_id == @contracts.DECISION_OPTION_TOP_UP {
+    let updated = {
+      ..team,
+      budget: budget_policy_add(team.budget, top_up),
+      version: team.version + 1,
+      updated_at: timestamp,
+    }
+    let team_event = state.next_envelope(
+      @contracts.EVENT_TEAM_UPDATED,
+      "team/" + team.id,
+      updated.to_json(),
+    )
+    let decision_event = state.next_envelope(
+      @contracts.EVENT_DECISION_RESPONDED,
+      answered.id,
+      @contracts.decision_payload(answered),
+    )
+    let appended = state.store.record_team_budget_top_up(
+      team_event,
+      updated,
+      team.version,
+      decision_event,
+      answered,
+    )
+    match appended {
+      Ok(@contracts.TeamApplied) => {
+        state.budget_halted.remove(team.id)
+        state.mutex.release()
+        state.publish(team_event)
+        state.publish(decision_event)
+        state.mutex.acquire()
+        let _ = state.store.search_index(
+          "decision/" + answered.id,
+          "decision",
+          answered.id,
+          answered.title,
+          answered.title + "\n" + answered.detail + "\n" + answered.answer_text,
+          answered.created_at,
+        )
+        state.mutex.release()
+        send_machine_result(
+          state,
+          sink,
+          request,
+          client_request_id,
+          @contracts.decision_result(answered),
+        )
+        dispatch_queued(state)
+        return
+      }
+      Ok(_) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_conflict("team budget update conflicted"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_conflict("cannot update team budget: " + message),
+        )
+        return
+      }
+    }
+  }
+  // cancel: cancel the Task bound to this Decision's node.
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot list team tasks: " + message),
+      )
+      return
+    }
+  }
+  let mut cancelled : @contracts.TaskRecord? = None
+  for task in tasks {
+    if task.plan_id == record.plan_id &&
+      task.plan_node_id == record.plan_node_id &&
+      !@contracts.task_status_is_terminal(task.status) {
+      cancelled = Some({
+        ..task,
+        status: @contracts.TASK_STATUS_CANCELLED,
+        cancel_reason: "owner budget cancel: " + record.id,
+        updated_at: timestamp,
+      })
+    }
+  }
+  match cancelled {
+    Some(task) => {
+      let _ = state.append_task_event(
+        @contracts.EVENT_TASK_STATUS_CHANGED,
+        "task/" + task.id,
+        task.to_json(),
+        task,
+      )
+    }
+    None => ()
+  }
+  let persisted = state.append_decision_event(
+    @contracts.EVENT_DECISION_RESPONDED,
+    answered.id,
+    @contracts.decision_payload(answered),
+    answered,
+  )
+  state.mutex.release()
+  match persisted {
+    Ok(_) => {
+      send_machine_result(
+        state,
+        sink,
+        request,
+        client_request_id,
+        @contracts.decision_result(answered),
+      )
+      dispatch_queued(state)
+    }
+    Err(message) =>
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_conflict("cannot persist decision answer: " + message),
       )
   }
 }

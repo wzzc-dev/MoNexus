@@ -187,6 +187,15 @@ async fn transition_run(
     } else {
       current.started_at
     },
+    // A Team Run gets a fence at queue -> running. Any later result carrying a
+    // different fence is a late duplicate and may not settle the Run again.
+    fencing_token: if to == @contracts.RUN_STATUS_RUNNING &&
+      current.team_id != "" &&
+      current.fencing_token == "" {
+      @contracts.new_id("fence", now)
+    } else {
+      current.fencing_token
+    },
     finished_at: if terminal { timestamp } else { current.finished_at },
     updated_at: timestamp,
   }
@@ -203,6 +212,7 @@ async fn transition_run(
       // terminal state. This is idempotent and never touches a shared env.
       if terminal {
         finalize_run_environment(state, updated)
+        settle_team_run_budget(state, updated)
       }
       Ok(updated)
     }
@@ -217,6 +227,8 @@ async fn transition_task(
   to : String,
   summary~ : String = "",
   cancel_reason~ : String = "",
+  failure_kind~ : String? = None,
+  dead_lettered~ : Bool? = None,
 ) -> Result[@contracts.TaskRecord, String] {
   state.mutex.acquire()
   let current = match state.store.get_task(task_id) {
@@ -251,6 +263,14 @@ async fn transition_task(
       current.cancel_reason
     } else {
       cancel_reason
+    },
+    failure_kind: match failure_kind {
+      Some(value) => value
+      None => current.failure_kind
+    },
+    dead_lettered: match dead_lettered {
+      Some(value) => value
+      None => current.dead_lettered
     },
     updated_at: timestamp,
   }
@@ -416,9 +436,58 @@ async fn probe_local_capabilities() -> (String, String, Map[String, String]) {
 }
 
 ///|
+/// A queued Team Run is executable only while its Task still belongs to the
+/// latest approved Plan and its reservation is still live. A replan/cancel can
+/// otherwise leave an older queued Run that would start stale work.
+fn team_queued_run_is_stale(
+  state : HostState,
+  run : @contracts.RunRecord,
+) -> Result[Bool, String] {
+  if run.team_id == "" {
+    return Ok(false)
+  }
+  let task = match state.store.get_task(run.task_id) {
+    Ok(Some(value)) => value
+    Ok(None) => return Ok(true)
+    Err(message) => return Err(message)
+  }
+  if task.plan_id != run.plan_id || task.plan_version != run.plan_version {
+    return Ok(true)
+  }
+  if task.status != @contracts.TASK_STATUS_READY &&
+    task.status != @contracts.TASK_STATUS_RUNNING {
+    return Ok(true)
+  }
+  let approved = match state.store.get_latest_approved_plan(run.team_id) {
+    Ok(Some(value)) => value
+    Ok(None) => return Ok(true)
+    Err(message) => return Err(message)
+  }
+  if approved.id != run.plan_id || approved.version != run.plan_version {
+    return Ok(true)
+  }
+  if run.budget_reservation_id != "" {
+    let reservation = match
+      state.store.get_budget_reservation(run.budget_reservation_id) {
+      Ok(Some(value)) => value
+      Ok(None) => return Ok(true)
+      Err(message) => return Err(message)
+    }
+    if reservation.status != @contracts.BUDGET_RESERVATION_STATUS_RESERVED ||
+      reservation.run_id != run.id {
+      return Ok(true)
+    }
+  }
+  Ok(false)
+}
+
+///|
 /// Start every queued Run that fits its machine's capacity, in creation
 /// order. Guarded by `dispatching` so concurrent settles cannot double-start.
 async fn dispatch_queued(state : HostState) -> Unit {
+  // Team Tasks become queued Runs only through the deterministic scheduler;
+  // this hook keeps approvals, settles and recovery on one dispatch path.
+  schedule_team_tasks(state)
   state.mutex.acquire()
   if state.dispatching.val {
     state.mutex.release()
@@ -438,9 +507,26 @@ async fn dispatch_queued(state : HostState) -> Unit {
       }
     }
     let mut chosen : @contracts.RunRecord? = None
+    let mut stale : @contracts.RunRecord? = None
     for candidate in queued {
-      if chosen is Some(_) {
+      if chosen is Some(_) || stale is Some(_) {
         continue
+      }
+      match team_queued_run_is_stale(state, candidate) {
+        Ok(true) => {
+          stale = Some(candidate)
+          continue
+        }
+        Ok(false) => ()
+        Err(message) => {
+          println(
+            "monexus-host: cannot validate queued run " +
+            candidate.id +
+            ": " +
+            message,
+          )
+          continue
+        }
       }
       if !machine_available(state, candidate.machine_id) {
         continue
@@ -456,36 +542,61 @@ async fn dispatch_queued(state : HostState) -> Unit {
       }
     }
     state.mutex.release()
-    match chosen {
+    match stale {
       Some(record) => {
+        // Cancelling releases the hold through the one settlement path. If the
+        // Run stopped being queued concurrently, the next pass simply sees a
+        // different candidate.
+        progressed = true
         match
           transition_run(
             state,
             record.id,
-            @contracts.RUN_STATUS_RUNNING,
+            @contracts.RUN_STATUS_CANCELLED,
+            stop_reason="stale_team_plan",
+            summary="queued Run no longer matches the approved Plan",
           ) {
-          Ok(_) => progressed = true
-          Err(message) => {
-            println("monexus-host: cannot start run " + record.id + ": " + message)
-            let _ = transition_run(
-              state,
-              record.id,
-              @contracts.RUN_STATUS_FAILED,
-              stop_reason="dispatch_failed",
-              error_text=message,
+          Ok(_) => ()
+          Err(message) =>
+            println(
+              "monexus-host: cannot cancel stale queued run " +
+              record.id +
+              ": " +
+              message,
             )
-          }
-        }
-        match state.group.val {
-          Some(group) =>
-            group.spawn_bg(
-              allow_failure=true,
-              () => execute_started_run(state, record.id)
-            )
-          None => ()
         }
       }
-      None => ()
+      None => match chosen {
+        Some(record) => {
+          match
+            transition_run(
+              state,
+              record.id,
+              @contracts.RUN_STATUS_RUNNING,
+            ) {
+            Ok(_) => progressed = true
+            Err(message) => {
+              println("monexus-host: cannot start run " + record.id + ": " + message)
+              let _ = transition_run(
+                state,
+                record.id,
+                @contracts.RUN_STATUS_FAILED,
+                stop_reason="dispatch_failed",
+                error_text=message,
+              )
+            }
+          }
+          match state.group.val {
+            Some(group) =>
+              group.spawn_bg(
+                allow_failure=true,
+                () => execute_started_run(state, record.id)
+              )
+            None => ()
+          }
+        }
+        None => ()
+      }
     }
   }
   state.mutex.acquire()
@@ -980,12 +1091,82 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
   }
   let verify = task.verify
   if verify.is_empty() {
+    if task.team_id != "" || run.team_id != "" {
+      // A Team Task must never auto-pass the Evidence gate. Without declared
+      // commands the owner explicitly waives a synthetic failed Evidence row,
+      // or fails the Run; there is no silent `succeeded`.
+      let started = @contracts.format_rfc3339(@async.now())
+      let artifact_id = write_run_artifact(
+        state,
+        run_id,
+        "verify-manual.log",
+        "Team Task has no verify[] commands. Owner must waive or fail the evidence gate.",
+        "verify_output",
+        "text/plain",
+      )
+      let evidence = @contracts.EvidenceRecord::new(
+        id=@contracts.new_id("evd", @async.now()),
+        run_id~,
+        name="evidence gate",
+        kind="manual",
+        command="",
+        started_at=started,
+      )
+      let failed_evidence : @contracts.EvidenceRecord = {
+        ..evidence,
+        exit_code: -1,
+        passed: false,
+        timed_out: false,
+        artifact_id,
+        excerpt: "no verify[] commands declared for a Team Task",
+        finished_at: @contracts.format_rfc3339(@async.now()),
+      }
+      let latest = match state.load_run(run_id) {
+        Ok(value) => value
+        Err(_) => run
+      }
+      state.mutex.acquire()
+      let recorded = state.append_evidence_event(
+        @contracts.EVENT_RUN_EVIDENCE,
+        failed_evidence.id,
+        failed_evidence.to_json(),
+        failed_evidence,
+        latest,
+      )
+      state.mutex.release()
+      match recorded {
+        Ok(_) => ()
+        Err(message) =>
+          println("monexus-host: cannot persist missing-verify evidence: " + message)
+      }
+      match
+        transition_run(
+          state,
+          run_id,
+          @contracts.RUN_STATUS_WAITING_APPROVAL,
+          stop_reason="verify_missing",
+          summary="Team Task has no verify[] commands; owner decision required",
+        ) {
+        Ok(_) => ()
+        Err(message) =>
+          println("monexus-host: cannot enter waiting_approval: " + message)
+      }
+      request_verify_decision(state, run_id, 0, retry_allowed=false)
+      let _ = transition_task(
+        state,
+        task.id,
+        @contracts.TASK_STATUS_WAITING_APPROVAL,
+        summary="no verify[] commands; owner decision requested",
+      )
+      return
+    }
     settle_verified(state, run_id, "no verify[] declared; gate passes")
     return
   }
   // Verification follows the same dispatch as the main step: inside the
   // environment container when the Run carries one, otherwise on the
   // workspace transport (opened once for all verify commands).
+  let mut verify_machine_id = ""
   let provider : @workspace.WorkspaceProvider? = if run.environment_id == "" {
     let workspace = match state.load_workspace(run.workspace_id) {
       Ok(value) => value
@@ -1000,6 +1181,7 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
         return
       }
     }
+    verify_machine_id = workspace.machine_id
     match open_provider(state, workspace.machine_id, workspace.root) {
       Ok(value) => Some(value)
       Err(error) => {
@@ -1030,22 +1212,33 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
       run_exec_in_environment(state, run, command, VERIFY_DEFAULT_TIMEOUT_S)
     } else {
       match provider {
-        Some(value) =>
+        Some(value) => {
           match
-            value.exec(
+            team_confined_shell_command(
+              run,
+              verify_machine_id,
+              cwd,
               command,
-              cwd~,
-              timeout_seconds=VERIFY_DEFAULT_TIMEOUT_S,
             ) {
-            Ok(result) =>
-              Ok({
-                exit_code: result.exit_code,
-                stdout: result.stdout,
-                stderr: result.stderr,
-                timed_out: result.timed_out,
-              })
-            Err(error) => Err(error.to_string())
+            Ok(confined_command) =>
+              match
+                value.exec(
+                  confined_command,
+                  cwd~,
+                  timeout_seconds=VERIFY_DEFAULT_TIMEOUT_S,
+                ) {
+                Ok(result) =>
+                  Ok({
+                    exit_code: result.exit_code,
+                    stdout: result.stdout,
+                    stderr: result.stderr,
+                    timed_out: result.timed_out,
+                  })
+                Err(error) => Err(error.to_string())
+              }
+            Err(message) => Err(message)
           }
+        }
         None => Err("verify provider is unavailable")
       }
     }
@@ -1193,6 +1386,7 @@ async fn request_verify_decision(
   state : HostState,
   run_id : String,
   failures : Int,
+  retry_allowed~ : Bool = true,
 ) -> Unit {
   let run = match state.load_run(run_id) {
     Ok(value) => value
@@ -1202,20 +1396,22 @@ async fn request_verify_decision(
     Ok(value) => value
     Err(_) => return
   }
-  let detail = "Run " + run_id + " on " +
+  let detail = if retry_allowed {
+    "Run " + run_id + " on " +
     (if run.machine_id == "" { "local" } else { run.machine_id }) +
     " failed " + failures.to_string() + " verify command(s).\n" +
     "Task: " + task.title + "\nWorktree: " + run.worktree_id +
     "\nChoose waive to accept the result anyway, retry to run the gate again, or fail to settle the run as failed."
+  } else {
+    "Run " + run_id + " has no verify[] commands, so its Team Task cannot " +
+    "produce runtime Evidence automatically.\nTask: " + task.title +
+    "\nWorktree: " + run.worktree_id +
+    "\nChoose waive to accept this result with an explicit owner waiver, or fail to settle the run as failed."
+  }
   let options : Array[@contracts.DecisionOption] = [
     @contracts.DecisionOption::new(
       option_id=@contracts.DECISION_OPTION_WAIVE,
       name="Waive (settle succeeded)",
-      kind="allow_once",
-    ),
-    @contracts.DecisionOption::new(
-      option_id=@contracts.DECISION_OPTION_RETRY,
-      name="Retry verification",
       kind="allow_once",
     ),
     @contracts.DecisionOption::new(
@@ -1224,6 +1420,16 @@ async fn request_verify_decision(
       kind="reject_once",
     ),
   ]
+  if retry_allowed {
+    options.insert(
+      1,
+      @contracts.DecisionOption::new(
+        option_id=@contracts.DECISION_OPTION_RETRY,
+        name="Retry verification",
+        kind="allow_once",
+      ),
+    )
+  }
   let decision = @contracts.DecisionRecord::new(
     id=@contracts.new_id("dec", @async.now()),
     kind=@contracts.DECISION_KIND_VERIFY,
@@ -1275,8 +1481,15 @@ async fn handle_verify_decision_respond(
     )
     return
   }
-  match state.load_run(run_id) {
-    Ok(_) => ()
+  let run = match state.load_run(run_id) {
+    Ok(value) => value
+    Err(message) => {
+      task_io_error(state, sink, request, client_request_id, task_not_found(message))
+      return
+    }
+  }
+  let task = match state.load_task(run.task_id) {
+    Ok(value) => value
     Err(message) => {
       task_io_error(state, sink, request, client_request_id, task_not_found(message))
       return
@@ -1286,6 +1499,17 @@ async fn handle_verify_decision_respond(
     @contracts.DECISION_OPTION_FAIL
   } else {
     option_id
+  }
+  if chosen == @contracts.DECISION_OPTION_RETRY && task.verify.is_empty() &&
+    (task.team_id != "" || record.team_id != "") {
+    task_io_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      task_invalid("cannot retry verification without verify[] commands"),
+    )
+    return
   }
   let timestamp = @contracts.format_rfc3339(@async.now())
   let answered = {
@@ -1531,8 +1755,54 @@ async fn update_task_rollup_for_run(state : HostState, run_id : String) -> Unit 
 }
 
 ///|
-/// Aggregate all Runs of a Task. Waiting dominates running; the Task only
-/// succeeds when every Run succeeded.
+/// Retry budget for a Team Task. Non-Team Tasks keep the historical
+/// one-automatic-retry policy.
+fn task_max_attempts(state : HostState, task : @contracts.TaskRecord) -> Int {
+  if task.team_id == "" {
+    return 2
+  }
+  match state.store.get_team(task.team_id) {
+    Ok(Some(team)) => team.policy.max_retries + 1
+    _ => 2
+  }
+}
+
+///|
+fn failure_kind_from_stop_reason(stop_reason : String) -> String {
+  match stop_reason {
+    "timeout" => @contracts.FAILURE_KIND_TIMEOUT
+    "lost" => @contracts.FAILURE_KIND_LOST
+    "unverifiable" => @contracts.FAILURE_KIND_UNVERIFIABLE
+    "policy_denied" => @contracts.FAILURE_KIND_POLICY_DENIED
+    "approval_denied" => @contracts.FAILURE_KIND_APPROVAL_DENIED
+    "budget_exceeded" => @contracts.FAILURE_KIND_BUDGET_EXCEEDED
+    "dependency_failed" => @contracts.FAILURE_KIND_DEPENDENCY_FAILED
+    "handoff_rejected" => @contracts.FAILURE_KIND_HANDOFF_REJECTED
+    "merge_conflict" => @contracts.FAILURE_KIND_MERGE_CONFLICT
+    "readiness_failed" => @contracts.FAILURE_KIND_READINESS_FAILED
+    "exited" | "execution_failed" | "run_error" =>
+      @contracts.FAILURE_KIND_TRANSIENT_EXIT
+    _ => ""
+  }
+}
+
+///|
+fn task_has_pending_recovery_decision(
+  state : HostState,
+  runs : Array[@contracts.RunRecord],
+) -> Bool {
+  for run in runs {
+    if has_pending_decision(state, run.id, @contracts.DECISION_KIND_RECOVERY) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Aggregate the active attempt of a Task. Team retries create a new Run with
+/// a higher `attempt`; older failed attempts must not keep the Task failed
+/// after the retry succeeds. Non-Team Tasks keep the original all-Run rollup.
 async fn update_task_rollup(state : HostState, task_id : String) -> Unit {
   state.mutex.acquire()
   let task = match state.store.get_task(task_id) {
@@ -1559,12 +1829,23 @@ async fn update_task_rollup(state : HostState, task_id : String) -> Unit {
   if runs.is_empty() {
     return
   }
+  let selected = if task.team_id == "" {
+    runs
+  } else {
+    let mut max_attempt = 0
+    for run in runs {
+      if run.attempt > max_attempt {
+        max_attempt = run.attempt
+      }
+    }
+    runs.filter(fn(run) { run.attempt == max_attempt })
+  }
   let mut succeeded = 0
   let mut failed = 0
   let mut cancelled = 0
   let mut waiting = 0
   let mut active = 0
-  for run in runs {
+  for run in selected {
     match run.status {
       "succeeded" => succeeded = succeeded + 1
       "failed" | "lost" => failed = failed + 1
@@ -1573,11 +1854,15 @@ async fn update_task_rollup(state : HostState, task_id : String) -> Unit {
       _ => active = active + 1
     }
   }
-  let total = runs.length()
+  let total = selected.length()
+  let pending_recovery = task.team_id != "" && failed > 0 &&
+    task_has_pending_recovery_decision(state, selected)
   let status = if waiting > 0 {
     @contracts.TASK_STATUS_WAITING_APPROVAL
   } else if active > 0 {
     @contracts.TASK_STATUS_RUNNING
+  } else if pending_recovery {
+    @contracts.TASK_STATUS_WAITING_OWNER
   } else if failed > 0 {
     @contracts.TASK_STATUS_FAILED
   } else if succeeded == total {
@@ -1599,13 +1884,82 @@ async fn update_task_rollup(state : HostState, task_id : String) -> Unit {
     } else {
       ""
     })
+  let latest = if task.team_id == "" {
+    None
+  } else {
+    let mut value : @contracts.RunRecord? = None
+    for run in selected {
+      match value {
+        Some(current) =>
+          if run.attempt > current.attempt ||
+            (run.attempt == current.attempt &&
+              run.created_at > current.created_at) {
+            value = Some(run)
+          }
+        None => value = Some(run)
+      }
+    }
+    value
+  }
+  let failure_kind = if task.team_id == "" {
+    None
+  } else {
+    match latest {
+      Some(run) =>
+        if run.status == @contracts.RUN_STATUS_FAILED ||
+          run.status == @contracts.RUN_STATUS_LOST {
+          Some(failure_kind_from_stop_reason(run.stop_reason))
+        } else {
+          Some("")
+        }
+      None => Some("")
+    }
+  }
+  let dead_lettered = if task.team_id == "" {
+    None
+  } else {
+    match latest {
+      Some(run) =>
+        if (run.status == @contracts.RUN_STATUS_FAILED ||
+          run.status == @contracts.RUN_STATUS_LOST) &&
+          !pending_recovery &&
+          (run.attempt >= task_max_attempts(state, task) ||
+            !stop_reason_is_retryable(run.stop_reason)) {
+          Some(true)
+        } else {
+          Some(false)
+        }
+      None => Some(false)
+    }
+  }
   if task.status != status && @contracts.task_transition_allowed(task.status, status) {
-    let _ = transition_task(state, task_id, status, summary~)
-  } else if task.status == @contracts.TASK_STATUS_WAITING_APPROVAL &&
-    status == @contracts.TASK_STATUS_WAITING_APPROVAL {
+    let _ = transition_task(
+      state,
+      task_id,
+      status,
+      summary~,
+      failure_kind~,
+      dead_lettered~,
+    )
+  } else if task.status == status &&
+    (status == @contracts.TASK_STATUS_WAITING_APPROVAL ||
+      status == @contracts.TASK_STATUS_WAITING_OWNER ||
+      failure_kind != None ||
+      dead_lettered != None) {
     // Refresh the summary without a state change.
     state.mutex.acquire()
-    let updated = { ..task, result_summary: summary }
+    let updated = {
+      ..task,
+      result_summary: summary,
+      failure_kind: match failure_kind {
+        Some(value) => value
+        None => task.failure_kind
+      },
+      dead_lettered: match dead_lettered {
+        Some(value) => value
+        None => task.dead_lettered
+      },
+    }
     let _ = state.append_task_event(
       @contracts.EVENT_TASK_STATUS_CHANGED,
       task_id,
