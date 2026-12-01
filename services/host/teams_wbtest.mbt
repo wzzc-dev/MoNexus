@@ -343,6 +343,37 @@ async fn teams_host_archive_bot(
   }
 }
 
+async fn teams_host_archive_team(
+  state : HostState,
+  team_id : String,
+  expected_version : Int,
+) -> @contracts.TeamRecord raise {
+  let params : Map[String, @json.Json] = Map([])
+  params.set(
+    "client_request_id",
+    @contracts.json_string("cid_archive_team_" + team_id),
+  )
+  params.set("team_id", @contracts.json_string(team_id))
+  params.set("expected_version", @contracts.json_int(expected_version))
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_archive_team_" + team_id,
+      @contracts.METHOD_TEAM_ARCHIVE,
+      params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match
+    @contracts.team_from_json(
+      teams_host_field(teams_host_result(text), "team"),
+    ) {
+    Some(value) => value
+    None => fail("team.archive result: malformed team")
+  }
+}
+
 fn teams_host_task_for_node(
   tasks : Array[@contracts.TaskRecord],
   node_id : String,
@@ -1187,5 +1218,73 @@ async test "Plan proposal rechecks Bot state before persisting" {
     Err(message) => fail(message)
   }
   assert_eq(plans.length(), 0)
+  state.store.close()
+}
+
+///|
+async test "archived Team blocks approval but still allows rejection" {
+  let state = host_test_state("/tmp/monexus-host-team-archive-decision-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let (plan, decision) = teams_host_propose(
+    state,
+    team.id,
+    [first, second],
+    [@contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let archived = teams_host_archive_team(state, team.id, team.version) catch {
+    error => fail(error.to_string())
+  }
+  assert_eq(archived.status, @contracts.TEAM_STATUS_ARCHIVED)
+  let approve_text = teams_host_respond_cid(
+    state, "cid_approve_archived", decision.id, "approve", "owner",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let approve_error = teams_host_error(approve_text)
+  assert_true(approve_error.message.contains("archived"))
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks.length(), 0)
+  match state.store.get_plan(plan.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.PLAN_STATUS_PROPOSED)
+    _ => fail("blocked approval changed the Plan")
+  }
+  match state.store.get_decision(decision.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.DECISION_STATUS_PENDING)
+    _ => fail("blocked approval changed the Decision")
+  }
+  let reject_text = teams_host_respond_cid(
+    state, "cid_reject_archived", decision.id, "reject", "owner",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let rejected = match
+    @contracts.plan_from_json(
+      teams_host_field(teams_host_result(reject_text), "plan"),
+    ) {
+    Some(value) => value
+    None => fail("malformed rejected plan")
+  }
+  assert_eq(rejected.status, @contracts.PLAN_STATUS_REJECTED)
+  let tasks_after_rejection = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks_after_rejection.length(), 0)
   state.store.close()
 }

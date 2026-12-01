@@ -485,6 +485,8 @@ test "plan version chain requires the immediate terminal predecessor" {
   }
   let approved_v1 = { ..v1, status: PLAN_STATUS_APPROVED }
   assert_true(plan_validate_version_chain(v2, Some(approved_v1)).is_empty())
+  let withdrawn_v1 = { ..v1, status: PLAN_STATUS_WITHDRAWN }
+  assert_true(plan_validate_version_chain(v2, Some(withdrawn_v1)).is_empty())
 
   let previous_still_proposed = plan_validate_version_chain(
     v2,
