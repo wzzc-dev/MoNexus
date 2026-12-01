@@ -260,18 +260,18 @@ task.dead_lettered
 
 ### 7.2 Task/Run 字段扩展
 
-Task 增加（存储字段名以 ADR-0020 §11.4 与 S1 实现为准；`node_id` 用于 Plan/事件 JSON，Task/Run 存储字段是 `plan_node_id`）：
+存储字段名以 ADR-0020 §11.4 与 S1 实现为准；`node_id` 用于 Plan/事件 JSON，Task/Run 存储字段是 `plan_node_id`。为避免重复添加，先区分已有字段与 S3a 新增字段。
 
-- `team_id`、`plan_id`、`plan_version`、`plan_node_id`；
-- `assignee_bot_id`、`depends_on[]`；
-- `acceptance`、`evidence_required`；
+Task 已有（S1）：`team_id`、`plan_id`、`plan_node_id`、`assignee_bot_id`、`depends_on[]`、`acceptance`、`evidence_required`、`budget`（cap）。S3a 新增：
+
+- `plan_version`；
 - `failure_kind`、`dead_lettered`；`attempt` 只在 Run 上，不复制到 Task；
-- `budget`（cap，沿用现有字段）、`budget_reserved`、`budget_spent`。
+- `budget_reserved`、`budget_spent`。
 
-Run 增加：
+Run 已有（S1 及更早）：`team_id`、`plan_id`、`plan_node_id`、`budget_reservation_id`、`attempt`。S3a 新增：
 
-- `team_id`、`plan_id`、`plan_version`、`plan_node_id`、`attempt`；
-- `fencing_token`、`budget_reservation_id`；
+- `plan_version`；
+- `fencing_token`；
 - `cost_unknown`、`settled_at`。
 
 ### 7.3 Decision kinds
