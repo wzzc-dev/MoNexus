@@ -156,6 +156,17 @@ DAG 视图是 Board 的一个切换（右上 quiet segment `Board / DAG`）。DA
 
 点击打开 **Review packet**（§6）。Review 不是新 tab，也不写入新的 Review 表；动作落 `review` Decision。
 
+### 4.6 Ask Bot / Open Task Chat
+
+每个可见对象都必须能回到现有 Chat，而不是新增 Team 群聊：
+
+- 选中 Task：右栏固定显示 `Ask <assignee>` 与 `打开 Task Chat`；前者复用该 Task 绑定的 Chat 并发送问题，后者打开该 Chat；没有 Chat 时先通过 `chat.create` 创建一个单 Bot Chat 再进入；
+- 选中 Plan：显示 `Ask <Lead>`，只向 Lead Bot 提问，不创建 Plan 聊天或多 Bot 线程；
+- 选中 Handoff / Evidence：显示 `Ask <相关 Bot>` 与 `打开 Task Chat`，上下文仍绑定原 Task；
+- Team header 的 `打开 Chat` 只打开当前选中 Task 的 Chat；没有选中 Task 时 disabled 并显示原因。
+
+这些动作不改变 Team 成员关系、不新增 Team 消息对象，也不能把多个 Bot 拉进同一个 Chat。UI 只负责导航和预填上下文，实际消息走现有 `chat.get` / `chat.create` / `chat.send`。
+
 ## 5. Plan 批准
 
 Plan tab 是 **只读版本 + 一个批准动作**。默认展开最新版本；旧版本在版本选择器中标记 `superseded`。
@@ -291,6 +302,8 @@ Inbox Needs you 的排序（高到低）：
 | 打开 Handoff | `handoff.get` / `handoff.list` | 只读 |
 | 接受 Handoff | `handoff.accept` | 下游 Bot/owner 权限 |
 | 拒绝 Handoff | `handoff.reject` | 必须写原因 |
+| Ask Bot（Task / Plan / Handoff / Evidence） | 现有 `chat.get`；无 Chat 时 `chat.create`，再 `chat.send` | 单 Bot Chat，预填对象上下文 |
+| 打开 Task Chat | 现有 `chat.get`；无 Chat 时 `chat.create` | 只绑定该 Task 的 assignee Bot |
 | 打开 Review | `review.get` | 投影，不写表 |
 | 提交 Review | `decision.respond`（`review`） | approve/request_changes/reject |
 | 预算追加 | `decision.respond`（`budget` / `top_up`） | 绑定 Team/Plan |
@@ -329,6 +342,7 @@ Inbox Needs you 的排序（高到低）：
 - [ ] Handoff 缺失时下游显式 blocked，不自动 ready。
 - [ ] Plan 批准必须经 Decision；批准前无 Task 物化。
 - [ ] Review 动作落 Decision；没有独立 Review 持久页。
+- [ ] Task / Plan / Handoff / Evidence 都能 Ask Bot 或 Open Task Chat；没有多 Bot Chat。
 - [ ] 空态、错误态、无权限态均有事实说明和下一步。
 - [ ] 每个动作都能在 §11 找到 RPC；没有只能靠 UI 本地状态完成的动作。
 - [ ] 键盘路径、focus ring、状态非纯颜色符合 §9。

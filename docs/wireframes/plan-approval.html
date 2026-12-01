@@ -93,12 +93,12 @@
   .legend i { width:8px; height:8px; border-radius:2px; display:inline-block; }
   .valid { border-top:1px solid var(--line-soft); padding:9px 16px; display:flex; gap:14px; font-size:9px; color:var(--muted); }
   .valid b { color:var(--moss); font-weight:600; }
-  .rail { width:292px; border-left:1px solid var(--line); background:var(--rail); padding:13px 14px; overflow:hidden; }
+  .rail { width:292px; border-left:1px solid var(--line); background:var(--rail); padding:10px 14px; overflow:hidden; }
   .rail-h { display:flex; justify-content:space-between; align-items:baseline; font-size:8.5px; font-weight:650; letter-spacing:.07em; color:var(--muted); text-transform:uppercase; margin-bottom:7px; }
   .rail-h .count { color:var(--dim); font-weight:500; letter-spacing:0; text-transform:none; }
   .kv { display:flex; justify-content:space-between; gap:10px; padding:3px 0; border-bottom:1px solid var(--line-soft); font-size:9px; color:var(--muted); }
   .kv b { color:var(--ink); font-weight:520; text-align:right; }
-  .section { margin-top:11px; padding-top:9px; border-top:1px solid var(--line); }
+  .section { margin-top:9px; padding-top:8px; border-top:1px solid var(--line); }
   .section .body { font-size:9.5px; color:var(--ink); line-height:1.5; }
   .section .muted { color:var(--muted); }
   .badge-row { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
@@ -107,10 +107,11 @@
   .version { display:flex; justify-content:space-between; font-size:8.5px; color:var(--muted); padding:5px 0; border-bottom:1px solid var(--line-soft); }
   .version b { color:var(--ink); font-weight:560; }
   .version .cur { color:var(--moss); }
-  .actions { margin-top:12px; display:flex; flex-direction:column; gap:7px; }
+  .actions { margin-top:10px; display:flex; flex-direction:column; gap:7px; }
   .actions .row { display:flex; gap:7px; }
   .actions .btn { flex:1; justify-content:center; }
-  .confirm { margin-top:7px; font-size:8.5px; color:var(--dim); line-height:1.45; }
+  .ctx-actions { display:flex; gap:7px; margin-top:6px; }
+  .confirm { margin-top:6px; font-size:8.5px; color:var(--dim); line-height:1.45; }
   .statusbar { height:26px; flex:none; border-top:1px solid var(--line); display:flex; align-items:center; padding:0 14px; font-size:8.5px; color:var(--dim); gap:10px; }
   .statusbar .right { margin-left:auto; }
 </style>
@@ -238,6 +239,7 @@
           <div class="row"><button class="btn ink">批准 Plan</button><button class="btn oxide">拒绝</button></div>
           <div class="row"><button class="btn ghost">撤回（Lead）</button><button class="btn ghost">查看 v1</button></div>
         </div>
+        <div class="ctx-actions"><button class="btn">Ask Planner</button><button class="btn ghost">打开 Lead Chat</button></div>
         <div class="confirm">批准会写 <span class="mono">decision.respond</span>（<span class="mono">plan_approval / approve</span>）并请求确认文本。批准前 Task 不会物化。</div>
       </aside>
     </div>

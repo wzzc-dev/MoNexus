@@ -48,6 +48,7 @@
   .sheet { flex:1; min-height:0; display:flex; flex-direction:column; background:var(--paper); }
   .sheet-head { height:64px; flex:none; border-bottom:1px solid var(--line); padding:12px 16px 0; display:flex; align-items:flex-start; gap:16px; }
   .sheet-head .h { flex:1; }
+  .head-actions { display:flex; align-items:center; gap:7px; }
   .sheet-head h1 { margin:0; font-size:18px; font-weight:650; display:flex; align-items:center; gap:9px; }
   .tag { display:inline-flex; height:20px; align-items:center; padding:0 8px; border:1px solid rgba(75,115,86,.5); border-radius:10px; color:var(--moss); font-size:9.5px; font-weight:560; }
   .sheet-head .sub { margin-top:4px; font-size:10px; color:var(--muted); }
@@ -95,6 +96,7 @@
   .btn.ink { background:var(--ink); color:var(--paper); border-color:var(--ink); }
   .btn.amber { background:transparent; color:var(--amber); border-color:rgba(152,107,36,.55); }
   .btn.oxide { background:transparent; color:var(--oxide); border-color:rgba(154,71,60,.45); }
+  .btn.small { height:24px; padding:0 8px; font-size:9.5px; }
   .decision .row .btn { flex:1; }
   .decision .note { margin-top:6px; font-size:8px; color:var(--dim); }
   .statusbar { height:26px; flex:none; border-top:1px solid var(--line); display:flex; align-items:center; padding:0 14px; font-size:8.5px; color:var(--dim); gap:10px; }
@@ -140,7 +142,7 @@
           <h1>Review · 修 CI <span class="tag">ready</span></h1>
           <div class="sub">Plan v2 · approved · 4 Task · 3 个 Worker · 人工审阅后落 Decision</div>
         </div>
-        <button class="close" aria-label="关闭 Review">×</button>
+        <div class="head-actions"><button class="btn small">Ask Reviewer</button><button class="btn small ghost">打开 Task Chat</button><button class="close" aria-label="关闭 Review">×</button></div>
       </div>
 
       <div class="summary">

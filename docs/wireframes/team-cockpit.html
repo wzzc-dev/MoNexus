@@ -102,7 +102,7 @@
   .blocked-note .link { text-decoration:underline; text-underline-offset:2px; }
   .task.selected { background:var(--selected); }
   .rail { width:292px; border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; background:var(--rail); }
-  .rail-scroll { flex:1; overflow:hidden; padding:12px 14px; }
+  .rail-scroll { flex:1; overflow:hidden; padding:10px 14px; }
   .rail-h { display:flex; justify-content:space-between; align-items:baseline; font-size:8.5px; font-weight:650; letter-spacing:.07em; color:var(--muted); text-transform:uppercase; margin-bottom:7px; }
   .rail-h .count { color:var(--dim); font-weight:500; letter-spacing:0; text-transform:none; }
   .worker { display:flex; gap:8px; padding:7px 0; border-bottom:1px solid var(--line-soft); }
@@ -114,17 +114,18 @@
   .worker .w .cap { font-size:8px; color:var(--dim); margin-top:2px; }
   .worker .st { font-size:8.5px; color:var(--muted); text-align:right; white-space:nowrap; }
   .worker .st .status-dot { margin-right:4px; vertical-align:1px; }
-  .meta-block { margin-top:14px; padding-top:10px; border-top:1px solid var(--line); }
+  .meta-block { margin-top:12px; padding-top:9px; border-top:1px solid var(--line); }
   .meta-row { display:flex; justify-content:space-between; gap:10px; font-size:9px; color:var(--muted); padding:3px 0; }
   .meta-row b { color:var(--ink); font-weight:520; text-align:right; }
-  .handoff { margin-top:12px; border:1px solid rgba(152,107,36,.45); border-radius:4px; background:var(--surface); padding:9px 10px; }
+  .handoff { margin-top:10px; border:1px solid rgba(152,107,36,.45); border-radius:4px; background:var(--surface); padding:9px 10px; }
   .handoff .h { font-size:9px; color:var(--amber); font-weight:650; display:flex; justify-content:space-between; }
   .handoff .pair { font-size:9px; color:var(--muted); margin-top:4px; }
   .handoff .sum { font-size:9.5px; color:var(--ink); margin-top:5px; line-height:1.45; }
   .handoff .fields { margin-top:6px; font-size:8.5px; color:var(--muted); }
   .handoff .fields span { display:inline-block; margin-right:7px; }
   .handoff .act { display:flex; gap:6px; margin-top:8px; }
-  .policy { margin-top:12px; font-size:8.5px; color:var(--dim); line-height:1.45; }
+  .ctx-actions { display:flex; gap:6px; margin-top:8px; }
+  .policy { margin-top:11px; font-size:8.5px; color:var(--dim); line-height:1.45; }
   .statusbar { height:26px; flex:none; border-top:1px solid var(--line); display:flex; align-items:center; padding:0 14px; font-size:8.5px; color:var(--dim); gap:10px; }
   .statusbar .right { margin-left:auto; }
 </style>
@@ -278,6 +279,8 @@
             <div class="meta-row"><span>Acceptance</span><b>CI exit 0 + diff</b></div>
             <div class="meta-row"><span>Evidence</span><b>required</b></div>
           </div>
+
+          <div class="ctx-actions"><button class="btn small">Ask Builder</button><button class="btn small ghost">打开 Task Chat</button></div>
 
           <div class="policy">Team 权限 = Bot 权限上限 ∩ Project policy。<br>Lead 只能提议 Plan；不能批准或提权。</div>
         </div>
