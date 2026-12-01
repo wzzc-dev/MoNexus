@@ -405,7 +405,7 @@ S3a 新增的 `budget_reservations` 表见 §11.4.1；它同样只存一份 `rec
 ### 11.3 Contract delta
 
 1. `packages/contracts/team.mbt`、`team_events.mbt`、`team_rpc.mbt` 新增记录/枚举/错误。
-2. `task.mbt` 扩展 Task/Run 可选字段和新增 stop_reason（见 ADR-0021）。
+2. `task.mbt` 扩展 Task/Run 可选字段；失败分类用新增 `failure_kind`（ADR-0021 §4.1），复用现有 `stop_reason`，不新增 stop_reason。
 3. `agent.mbt` 新增 Decision kind/options；不得复用互不兼容的旧 kind。
 4. `bots_rpc.mbt` 不新增 Team RPC；Team RPC 单独注册，避免 Bot 身份被 Team 权限污染。
 5. 每个新增 RPC 注册 contract test、handler test、错误码和幂等测试。
@@ -505,7 +505,7 @@ Task 新增（全部可空/默认，旧记录不序列化）：
 | 字段 | 类型 | 默认 | JSON key | 说明 |
 |---|---|---|---|---|
 | `plan_version` | `Int` | `0` | `plan_version` | 0 表示非 Team Task |
-| `failure_kind` | `String` | `""` | `failure_kind` | ADR-0021 §4 枚举 |
+| `failure_kind` | `String` | `""` | `failure_kind` | ADR-0021 §4.1 的 11 个可落库值；空串表示未分类；`invalid_plan` 不进入 Run/Task，不写入该字段 |
 | `dead_lettered` | `Bool` | `false` | `dead_lettered` | 重试耗尽的只读投影 |
 | `budget_reserved` | `BudgetUsage` | 全 0 | `budget_reserved` | 当前预占聚合 |
 | `budget_spent` | `BudgetUsage` | 全 0 | `budget_spent` | 已结算聚合 |
@@ -645,7 +645,7 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 
 - `packages/contracts/team_test.mbt`：
   - `BudgetUsage` / `BudgetReservation` JSON round-trip；`status` 只能是 `reserved`/`settled`/`released`，`release_reason` 只能是空/`expired`/`aborted`；`reserved` 状态要求 `actual` 全 0。
-  - Task 新增字段 round-trip；普通 Task 与普通 Run 的 JSON 不出现任何 S3a 新 key；既有 `Run.budget_reservation_id` 保持 round-trip。
+  - Task 新增字段 round-trip；`failure_kind` 接受 ADR-0021 §4.1 的 11 个可落库值且拒绝 `invalid_plan`；普通 Task 与普通 Run 的 JSON 不出现任何 S3a 新 key；既有 `Run.budget_reservation_id` 保持 round-trip。
   - Replan：空处置不改变旧 Plan hash；版本链不匹配、遗漏/重复/无关 Task、`cancel` 带 `to_node_id`、`keep` 字段不一致、`rebase` 目标冲突全部整体拒绝。
   - `merge_conflict` Decision kind 与 `retry`/`cancel` options 可解析；`team.merge.retry` 的结果/错误形状在 contract 层可构造。
 - `packages/machines/team_store_test.mbt`：
