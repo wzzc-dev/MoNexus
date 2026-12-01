@@ -108,7 +108,7 @@ run_cap = min(
 
 预占与 Run 创建在同一事务：
 
-1. 写 `budget_reservations`（`brs_<ULID>`，绑定 `run_id`、stable key、四项 cap）；
+1. 写 `budget_reservations`（`brs_<ULID>`，绑定 `run_id`、stable key、三项 cap：`wall_ms`/`model_tokens`/`cost_micros`）；
 2. 更新 Team/PlanNode/Task 的 `reserved`；
 3. 写 `budget.reserved` 事件；
 4. 提交后再 queue Run。
@@ -260,18 +260,18 @@ task.dead_lettered
 
 ### 7.2 Task/Run 字段扩展
 
-Task 增加：
+Task 增加（存储字段名以 ADR-0020 §11.4 与 S1 实现为准；`node_id` 用于 Plan/事件 JSON，Task/Run 存储字段是 `plan_node_id`）：
 
-- `team_id`、`plan_id`、`plan_version`、`node_id`；
+- `team_id`、`plan_id`、`plan_version`、`plan_node_id`；
 - `assignee_bot_id`、`depends_on[]`；
 - `acceptance`、`evidence_required`；
 - `failure_kind`、`attempt`、`dead_lettered`；
-- `budget_cap`、`budget_reserved`、`budget_spent`。
+- `budget`（cap，沿用现有字段）、`budget_reserved`、`budget_spent`。
 
 Run 增加：
 
-- `team_id`、`plan_id`、`node_id`、`attempt`；
-- `fencing_token`、`reservation_id`；
+- `team_id`、`plan_id`、`plan_version`、`plan_node_id`、`attempt`；
+- `fencing_token`、`budget_reservation_id`；
 - `cost_unknown`、`settled_at`。
 
 ### 7.3 Decision kinds
