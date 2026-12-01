@@ -152,7 +152,7 @@ pub async fn PrimaryServer::run(self : PrimaryServer) -> Unit {
 }
 
 ///|
-struct FrameOutcome {
+priv struct FrameOutcome {
   session_id : String
   authenticated : Bool
   drain_sent : Bool
@@ -209,12 +209,6 @@ fn auth_failure_error(failure : AuthFailure) -> @contracts.RpcError {
     AuthUnauthorized => protocol_error(ERR_UNAUTHORIZED, "unauthorized")
     AuthRevoked => protocol_error(ERR_REVOKED, "credential revoked")
     AuthRateLimited => protocol_error(ERR_BUSY, "too many attempts")
-    AuthUnsupportedVersion(_) =>
-      protocol_error(ERR_UNSUPPORTED_VERSION, "unsupported protocol version")
-    AuthMalformed(_) => @contracts.RpcError::new(
-      @contracts.ERR_INVALID_PARAMS,
-      "invalid authentication request",
-    )
     AuthStorage(_) => @contracts.RpcError::new(
       @contracts.ERR_INTERNAL,
       "internal error",
@@ -261,15 +255,15 @@ fn params_string_array(
   let values : Array[String] = []
   match params.get(key) {
     Some(value) =>
-      match value.as_array() {
-        Some(items) =>
+      match value {
+        @json.Json::Array(items) =>
           for item in items {
-            match item.as_string() {
-              Some(text) => values.push(text)
-              None => return Err("invalid " + key)
+            match item {
+              @json.Json::String(text) => values.push(text)
+              _ => return Err("invalid " + key)
             }
           }
-        None => return Err(key + " must be an array")
+        _ => return Err(key + " must be an array")
       }
     None => ()
   }
@@ -554,8 +548,8 @@ async fn PrimaryServer::handle_request(
   drain_sent : Bool,
 ) -> FrameOutcome {
   let id = request.id
-  let method = request.method
-  match method {
+  let method_name = request.method_name
+  match method_name {
     m if m == METHOD_PAIR => {
       let sent = self.handle_pair(channel, stream, id, request.params, source)
       { session_id, authenticated, drain_sent, close: !sent }
@@ -810,7 +804,7 @@ async fn PrimaryServer::handle_authenticated_request(
   drain_sent : Bool,
 ) -> FrameOutcome {
   let id = request.id
-  let method = request.method
+  let method_name = request.method_name
   let session = match self.state.session_info(session_id) {
     Some(value) => value
     None => {
@@ -822,7 +816,7 @@ async fn PrimaryServer::handle_authenticated_request(
       return outcome_close(session_id, drain_sent)
     }
   }
-  if method == METHOD_HEARTBEAT {
+  if method_name == METHOD_HEARTBEAT {
     let response = rpc_result_response(
       id,
       @contracts.json_object([
@@ -833,7 +827,7 @@ async fn PrimaryServer::handle_authenticated_request(
     let _ = self.send_frame(channel, stream, response.to_json())
     return outcome_continue(session_id, drain_sent)
   }
-  if method == METHOD_BYE {
+  if method_name == METHOD_BYE {
     self.state.close_session(session_id)
     let response = rpc_result_response(
       id,
@@ -847,7 +841,7 @@ async fn PrimaryServer::handle_authenticated_request(
       close: true,
     }
   }
-  if method == METHOD_ROTATE {
+  if method_name == METHOD_ROTATE {
     let token = match params_string(request.params, "token") {
       Ok(value) => value
       Err(message) => {
@@ -869,7 +863,7 @@ async fn PrimaryServer::handle_authenticated_request(
     let _ = self.send_frame(channel, stream, response.to_json())
     return outcome_continue(session_id, drain_sent)
   }
-  if method == METHOD_EVENT {
+  if method_name == METHOD_EVENT {
     let event = match WireEvent::from_params(request.params) {
       Ok(value) => value
       Err(message) => {
@@ -906,7 +900,7 @@ async fn PrimaryServer::handle_authenticated_request(
       }
     }
   }
-  if method == METHOD_REPLAY_GAP {
+  if method_name == METHOD_REPLAY_GAP {
     self.state.audit.record(
       "runtime.replay_gap",
       session.runtime_id,
@@ -921,8 +915,8 @@ async fn PrimaryServer::handle_authenticated_request(
     let _ = self.send_frame(channel, stream, response.to_json())
     return outcome_continue(session_id, drain_sent)
   }
-  if reserved_method(method) {
-    let response = rpc_error_response(id, method_not_found_error(method))
+  if reserved_method(method_name) {
+    let response = rpc_error_response(id, method_not_found_error(method_name))
     let _ = self.send_frame(channel, stream, response.to_json())
     return outcome_continue(session_id, drain_sent)
   }
@@ -960,9 +954,9 @@ async fn PrimaryServer::dispatch_registered(
   session : SessionInfo,
   request : @contracts.RpcRequest,
 ) -> Result[@json.Json, @contracts.RpcError] {
-  let handler = match self.handlers.lookup(request.method) {
+  let handler = match self.handlers.lookup(request.method_name) {
     Some(value) => value
-    None => return Err(method_not_found_error(request.method))
+    None => return Err(method_not_found_error(request.method_name))
   }
   let client_request_id = match
     @contracts.string_field(request.params, "client_request_id") {
@@ -992,7 +986,7 @@ async fn PrimaryServer::dispatch_registered(
   let handler_request : HandlerRequest = {
     runtime_id: session.runtime_id,
     session_id: session.session_id,
-    rpc_method: request.method,
+    rpc_method: request.method_name,
     params: request.params,
     client_request_id,
   }
@@ -1017,7 +1011,7 @@ async fn PrimaryServer::handle_notification(
   authenticated : Bool,
   drain_sent : Bool,
 ) -> FrameOutcome {
-  let method = notification.method
+  let method_name = notification.method_name
   if !authenticated {
     self.state.log_line("unauthenticated notification rejected")
     return {
@@ -1035,7 +1029,7 @@ async fn PrimaryServer::handle_notification(
     Ok(_) => ()
     Err(_) => return outcome_close(session_id, drain_sent)
   }
-  if method == METHOD_EVENT {
+  if method_name == METHOD_EVENT {
     let event = match WireEvent::from_params(notification.params) {
       Ok(value) => value
       Err(message) => {
@@ -1066,7 +1060,7 @@ async fn PrimaryServer::handle_notification(
       Err(EventMalformed(_)) => outcome_close(session_id, drain_sent)
       Err(EventStorage(_)) => outcome_close(session_id, drain_sent)
     }
-  } else if method == METHOD_HEARTBEAT {
+  } else if method_name == METHOD_HEARTBEAT {
     let cursor = match self.state.heartbeat(session_id) {
       Ok(value) => value
       Err(_) => return outcome_close(session_id, drain_sent)
@@ -1078,7 +1072,7 @@ async fn PrimaryServer::handle_notification(
       return outcome_close(session_id, drain_sent)
     }
     outcome_continue(session_id, drain_sent)
-  } else if method == METHOD_REPLAY_GAP {
+  } else if method_name == METHOD_REPLAY_GAP {
     self.state.audit.record(
       "runtime.replay_gap",
       session.runtime_id,
@@ -1087,7 +1081,7 @@ async fn PrimaryServer::handle_notification(
       (self.state.now)(),
     )
     outcome_continue(session_id, drain_sent)
-  } else if method == METHOD_BYE {
+  } else if method_name == METHOD_BYE {
     self.state.close_session(session_id)
     {
       session_id,
@@ -1095,7 +1089,7 @@ async fn PrimaryServer::handle_notification(
       drain_sent,
       close: true,
     }
-  } else if method == METHOD_POLICY_ACK {
+  } else if method_name == METHOD_POLICY_ACK {
     let version = @contracts.string_field_or(
       notification.params,
       "version",
@@ -1147,7 +1141,7 @@ async fn PrimaryServer::handle_notification(
     )
     outcome_continue(session_id, drain_sent)
   } else {
-    self.state.log_line("unknown notification: " + clamp_text(method, 64))
+    self.state.log_line("unknown notification: " + clamp_text(method_name, 64))
     outcome_continue(session_id, drain_sent)
   }
 }

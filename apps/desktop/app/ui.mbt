@@ -214,11 +214,6 @@ fn ui_page_title(value : String) -> @moui.View[Msg] {
 
 ///|
 /// Home hero.
-fn ui_hero(value : String) -> @moui.View[Msg] {
-  @views.text(value, align=@core.TextAlign::TextStart)
-  .font(ui_font(22.0, 600))
-  .foreground(ui_text_color())
-}
 
 ///|
 /// Monospace id/meta text. Ids never compete with the row title.
@@ -276,7 +271,7 @@ fn ui_truncate(value : String, width : Double, font_size : Double) -> String {
   let head = if keep == 0 {
     ""
   } else {
-    @string.from_array(chars[0:keep]).trim_end().to_owned()
+    String::from_array(chars[0:keep]).trim_end().to_owned()
   }
   if head == "" {
     "…"
@@ -445,25 +440,6 @@ fn ui_state_pill(label : String, tone : @core.Color) -> @moui.View[Msg] {
 
 ///|
 /// Key/value row for the Home connection card and Settings spec sheet.
-fn ui_kv(key : String, value : String, width : Double) -> @moui.View[Msg] {
-  @views.row(
-    [
-      @views.text(key, width=140.0, align=@core.TextAlign::TextStart)
-      .font(ui_font(11.0, 400))
-      .foreground(ui_muted()),
-      @views.text(
-        value,
-        width=(width - 150.0).max(0.0),
-        align=@core.TextAlign::TextStart,
-        wrap=true,
-      )
-      .font(mono_font(11.0, 400))
-      .foreground(ui_dim()),
-    ],
-    spacing=10.0,
-    align=@style.CrossAlign::Center,
-  )
-}
 
 ///|
 /// Home stat tile: label, big number, quiet footnote.

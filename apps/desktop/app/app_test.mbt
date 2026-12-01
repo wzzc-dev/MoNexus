@@ -1255,7 +1255,7 @@ test "New Chat requires a Bot, Agent and workspace before chat.create" {
   )
   assert_eq(no_workspace_commands.length(), 0)
   assert_true(no_workspace.chat_draft.message.contains("open workspace"))
-  let (blank, blank_commands) = update_full(
+  let (_blank, blank_commands) = update_full(
     update(no_workspace, ChatDraftWorkspace("ws_1")),
     ChatCreateSubmit,
   )

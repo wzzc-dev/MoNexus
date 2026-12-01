@@ -92,6 +92,7 @@ fn node_error_from_rpc(error : @contracts.RpcError) -> NodeConnectError {
 }
 
 ///|
+#warnings("-result_error_return")
 fn rpc_response_result(
   response : @contracts.RpcResponse,
 ) -> Result[@json.Json, NodeConnectError] {
@@ -106,6 +107,7 @@ fn rpc_response_result(
 }
 
 ///|
+#warnings("-result_error_return")
 fn parse_object_field_string(
   object : Map[String, @json.Json],
   key : String,
@@ -117,6 +119,7 @@ fn parse_object_field_string(
 }
 
 ///|
+#warnings("-result_error_return")
 fn parse_object_field_int(
   object : Map[String, @json.Json],
   key : String,
@@ -128,6 +131,7 @@ fn parse_object_field_int(
 }
 
 ///|
+#warnings("-result_error_return")
 fn parse_object_field_int64(
   object : Map[String, @json.Json],
   key : String,
@@ -139,6 +143,7 @@ fn parse_object_field_int64(
 }
 
 ///|
+#warnings("-result_error_return")
 fn parse_pair_grant_from_json(
   json : @json.Json,
 ) -> Result[PairGrant, NodeConnectError] {
@@ -184,6 +189,7 @@ fn parse_pair_grant_from_json(
 }
 
 ///|
+#warnings("-result_error_return")
 async fn node_send_request(
   stream : TlsStream,
   id : String,
@@ -209,6 +215,7 @@ async fn node_send_request(
 ///|
 /// Pair with a primary over pinned TLS. The pairing code is used once; the
 /// returned credential is persisted atomically 0600 when `token_file` is set.
+#warnings("-result_error_return")
 pub async fn pair_with_primary(
   config : NodeConfig,
   pairing_code : String,
@@ -293,7 +300,7 @@ pub fn NodeService::empty(outbox : OutboxPort) -> NodeService {
         ("capabilities", @contracts.json_string_array([])),
       ]),
     outbox,
-    install_policy: async fn(_announcement) { Ok(()) },
+    install_policy: fn(_announcement) { Ok(()) },
   }
 }
 
@@ -306,13 +313,13 @@ struct NodeWriter {
   /// so one can finish after the serve loop lost the connection and try to
   /// answer. Writing then would touch a freed TLS object; sealed sends are
   /// dropped instead.
-  sealed : Ref[Bool]
+  sealed_flag : Ref[Bool]
   closed : Ref[Bool]
 }
 
 ///|
 fn node_writer(stream : TlsStream) -> NodeWriter {
-  { stream, mutex: @async.Mutex::Mutex(), sealed: Ref(false), closed: Ref(false) }
+  { stream, mutex: @async.Mutex::Mutex(), sealed_flag: Ref(false), closed: Ref(false) }
 }
 
 ///|
@@ -320,7 +327,7 @@ fn node_writer(stream : TlsStream) -> NodeWriter {
 /// serve loop exits, before any later teardown, so a handler that has not
 /// started writing yet can never begin.
 fn NodeWriter::seal(self : NodeWriter) -> Unit {
-  self.sealed.val = true
+  self.sealed_flag.val = true
 }
 
 ///|
@@ -329,7 +336,7 @@ fn NodeWriter::seal(self : NodeWriter) -> Unit {
 async fn NodeWriter::close(self : NodeWriter) -> Unit {
   self.mutex.acquire()
   defer self.mutex.release()
-  self.sealed.val = true
+  self.sealed_flag.val = true
   if self.closed.val {
     return
   }
@@ -342,12 +349,12 @@ async fn NodeWriter::send(
   self : NodeWriter,
   value : @json.Json,
 ) -> Result[Unit, String] {
-  if self.sealed.val {
+  if self.sealed_flag.val {
     return Err("runtime session is closed")
   }
   self.mutex.acquire()
   defer self.mutex.release()
-  if self.sealed.val {
+  if self.sealed_flag.val {
     return Err("runtime session is closed")
   }
   self.stream.write(value) catch {
@@ -466,6 +473,7 @@ pub fn NodeSession::has_gap(self : NodeSession) -> Bool {
 ///|
 /// Connect, send `runtime.hello` with the bearertoken and the node's durable
 /// ack cursor, and return the authenticated session.
+#warnings("-result_error_return")
 pub async fn connect_session(
   config : NodeConfig,
   token : String,
@@ -581,11 +589,11 @@ pub async fn connect_session(
 }
 
 ///|
-enum SessionEnd {
+priv enum SessionEnd {
   SessionDrained
   SessionRevoked
   SessionUnauthorized
-  SessionLost(String)
+  SessionLost
 }
 
 ///|
@@ -618,18 +626,18 @@ async fn[X] NodeSession::serve_request(
   request : @contracts.RpcRequest,
 ) -> Unit {
   let id = request.id
-  if request.method == METHOD_PROBE {
+  if request.method_name == METHOD_PROBE {
     writer.respond(id, (service.probe)())
     return
   }
-  if reserved_method(request.method) {
-    writer.respond_error(id, method_not_found_error(request.method))
+  if reserved_method(request.method_name) {
+    writer.respond_error(id, method_not_found_error(request.method_name))
     return
   }
-  let handler = match service.handlers.lookup(request.method) {
+  let handler = match service.handlers.lookup(request.method_name) {
     Some(value) => value
     None => {
-      writer.respond_error(id, method_not_found_error(request.method))
+      writer.respond_error(id, method_not_found_error(request.method_name))
       return
     }
   }
@@ -649,7 +657,7 @@ async fn[X] NodeSession::serve_request(
     let handler_request : HandlerRequest = {
       runtime_id: self.runtime_id,
       session_id: self.session_id,
-      rpc_method: request.method,
+      rpc_method: request.method_name,
       params: request.params,
       client_request_id,
     }
@@ -694,7 +702,7 @@ async fn[X] NodeSession::serve(
         let cursor = (service.outbox.cursor)()
         let pending = match (service.outbox.pending)(cursor, 1) {
           Ok(value) => value
-          Err(message) => return SessionEnd::SessionLost(message)
+          Err(_) => return SessionEnd::SessionLost
         }
         if !pending.is_empty() {
           let event = pending[0]
@@ -702,7 +710,7 @@ async fn[X] NodeSession::serve(
           let notification = @contracts.RpcNotification::new(METHOD_EVENT, params)
           match writer.send(notification.to_json()) {
             Ok(_) => in_flight = Some(event)
-            Err(message) => return SessionEnd::SessionLost(message)
+            Err(_) => return SessionEnd::SessionLost
           }
         }
       }
@@ -716,7 +724,7 @@ async fn[X] NodeSession::serve(
       let request = @contracts.RpcRequest::new(id, METHOD_HEARTBEAT, params)
       match writer.send(request.to_json()) {
         Ok(_) => ()
-        Err(message) => return SessionEnd::SessionLost(message)
+        Err(_) => return SessionEnd::SessionLost
       }
       next_heartbeat = now_ms + self.heartbeat_interval_ms
     }
@@ -736,7 +744,7 @@ async fn[X] NodeSession::serve(
     )
     match attempt {
       None => continue
-      Some(Err(message)) => return SessionEnd::SessionLost(message)
+      Some(Err(_)) => return SessionEnd::SessionLost
       Some(Ok(frame)) => {
         // Requests are parsed first: a request frame also carries an id, so
         // `parse_response` would accept it with an empty result.
@@ -753,7 +761,7 @@ async fn[X] NodeSession::serve(
           Err(_) =>
             match @contracts.parse_notification(frame) {
               Ok(notification) => {
-                if notification.method == METHOD_ACK {
+                if notification.method_name == METHOD_ACK {
                   let cursor = @contracts.int64_field_or(
                     notification.params,
                     "cursor",
@@ -761,7 +769,7 @@ async fn[X] NodeSession::serve(
                   )
                   match (service.outbox.ack_through)(cursor) {
                     Ok(_) => ()
-                    Err(message) => return SessionEnd::SessionLost(message)
+                    Err(_) => return SessionEnd::SessionLost
                   }
                   match in_flight {
                     Some(event) =>
@@ -770,13 +778,13 @@ async fn[X] NodeSession::serve(
                       }
                     None => ()
                   }
-                } else if notification.method == METHOD_DRAIN {
+                } else if notification.method_name == METHOD_DRAIN {
                   return SessionEnd::SessionDrained
-                } else if notification.method == METHOD_BYE {
+                } else if notification.method_name == METHOD_BYE {
                   return SessionEnd::SessionDrained
-                } else if notification.method == METHOD_REPLAY_GAP {
+                } else if notification.method_name == METHOD_REPLAY_GAP {
                   ()
-                } else if notification.method == METHOD_POLICY_UPDATE {
+                } else if notification.method_name == METHOD_POLICY_UPDATE {
                   let version = @contracts.string_field_or(
                     notification.params,
                     "version",
@@ -812,14 +820,7 @@ async fn[X] NodeSession::serve(
                             NodeRevoked => return SessionEnd::SessionRevoked
                             NodeUnauthorized =>
                               return SessionEnd::SessionUnauthorized
-                            _ => {
-                              let detail = match mapped {
-                                NodeTransport(message) => message
-                                NodeProtocol(message) => message
-                                _ => "heartbeat failed"
-                              }
-                              return SessionEnd::SessionLost(detail)
-                            }
+                            _ => return SessionEnd::SessionLost
                           }
                         }
                         None =>
@@ -836,8 +837,7 @@ async fn[X] NodeSession::serve(
                               }
                               match (service.outbox.ack_through)(cursor) {
                                 Ok(_) => ()
-                                Err(message) =>
-                                  return SessionEnd::SessionLost(message)
+                                Err(_) => return SessionEnd::SessionLost
                               }
                               match in_flight {
                                 Some(event) =>
@@ -856,18 +856,14 @@ async fn[X] NodeSession::serve(
                       ()
                     }
                   }
-                  Err(message) => {
-                    return SessionEnd::SessionLost(
-                      "invalid frame: " + safe_detail(message),
-                    )
-                  }
+                  Err(_) => return SessionEnd::SessionLost
                 }
             }
         }
       }
     }
   } nobreak {
-    SessionEnd::SessionLost("session loop ended unexpectedly")
+    SessionEnd::SessionLost
   }
 }
 
@@ -961,7 +957,7 @@ pub async fn[X] node_serve(
           SessionDrained => return NodeRunOutcome::Drained
           SessionRevoked => return NodeRunOutcome::Revoked
           SessionUnauthorized => return NodeRunOutcome::Unauthorized
-          SessionLost(_) => ()
+          SessionLost => ()
         }
       }
       Err(NodeRevoked) => return NodeRunOutcome::Revoked

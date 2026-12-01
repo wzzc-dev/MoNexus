@@ -2161,7 +2161,7 @@ async fn bots_host_list_chat_sessions(
 ///|
 async fn bots_host_runtime_count(state : HostState) -> Int {
   state.mutex.acquire()
-  let count = state.agent_sessions.size()
+  let count = state.agent_sessions.length()
   state.mutex.release()
   count
 }

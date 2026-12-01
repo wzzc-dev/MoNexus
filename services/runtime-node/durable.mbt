@@ -61,7 +61,7 @@ fn durable_parent_dir(path : String) -> String {
       if index <= 0 {
         "/"
       } else {
-        path.substring(start=0, end=index)
+        path[0:index].to_owned()
       }
     None => ""
   }

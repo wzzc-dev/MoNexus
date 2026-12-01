@@ -132,23 +132,9 @@ fn skill_binding_from_params(
 }
 
 ///|
-fn skill_tuple_payload(
-  name : String,
-  version : String,
-  content_hash : String,
-) -> @json.Json {
-  @contracts.json_object([
-    ("name", @contracts.json_string(name)),
-    ("version", @contracts.json_string(version)),
-    ("content_hash", @contracts.json_string(content_hash)),
-  ])
-}
-
-///|
 /// Load one stored manifest row. The row must exist and its manifest must be
 /// parseable; nothing else is trusted from the row.
 fn skill_row_manifest(
-  state : HostState,
   row : @machines.SkillRow,
 ) -> Result[@contracts.SkillManifest, @contracts.RpcError] {
   match @skills.parse_skill_manifest(row.manifest_json) {
@@ -344,8 +330,8 @@ async fn handle_skill_import(
       return
     }
   }
-  let stored = match @skills.store_skill_bundle(state.state_dir, bundle) {
-    Ok(value) => value
+  match @skills.store_skill_bundle(state.state_dir, bundle) {
+    Ok(_) => ()
     Err(fault) => {
       skill_send_error(
         state,
@@ -1018,7 +1004,7 @@ async fn handle_skill_enable(
     }
   }
   let manifest = match row {
-    Ok(Some(value)) => match skill_row_manifest(state, value) {
+    Ok(Some(value)) => match skill_row_manifest(value) {
       Ok(manifest) => manifest
       Err(error) => {
         skill_send_error(state, sink, request, client_request_id, error)

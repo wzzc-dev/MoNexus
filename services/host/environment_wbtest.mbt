@@ -351,21 +351,21 @@ fn environment_test_runner(
   removed : Ref[Array[String]],
   remove_fails : Bool,
 ) -> @environment.DockerRunner {
-  let invoke : @environment.DockerInvoke = async fn(argv, timeout_s) {
+  let invoke : @environment.DockerInvoke = fn(argv, timeout_s) {
     ignore(argv)
     ignore(timeout_s)
     Ok({ exit_code: 0, stdout: "", stderr: "" })
   }
-  let make_dir : @environment.PathOp = async fn(path) {
+  let make_dir : @environment.PathOp = fn(path) {
     ignore(path)
     Ok(())
   }
-  let write_secret : @environment.WriteSecretOp = async fn(dir, variables) {
+  let write_secret : @environment.WriteSecretOp = fn(dir, variables) {
     ignore(dir)
     ignore(variables)
     Ok(())
   }
-  let remove_file : @environment.PathOp = async fn(path) {
+  let remove_file : @environment.PathOp = fn(path) {
     removed.val.push(path)
     if remove_fails {
       return Err(
@@ -377,7 +377,7 @@ fn environment_test_runner(
     }
     Ok(())
   }
-  let remove_dir : @environment.PathOp = async fn(path) {
+  let remove_dir : @environment.PathOp = fn(path) {
     ignore(path)
     Ok(())
   }
@@ -566,7 +566,7 @@ async test "approval consumption append failure fails closed before any create" 
     Ok(None) => ()
     _ => fail("a failed approval burn must leave no create intent")
   }
-  assert_true(state.env_create_started.get(intent.id).is_none())
+  assert_true(state.env_create_started.get(intent.id) is None)
   store.close()
 }
 
@@ -600,7 +600,7 @@ async test "reserve burns the approval after the gates and blocks a second envir
   }
   // The in-process marker exists in the same mutex section as the intent, so
   // reconcile cannot classify this live create as stale.
-  assert_true(state.env_create_started.get(intent.id).is_some())
+  assert_true(state.env_create_started.get(intent.id) is Some(_))
   match store.get_environment(intent.id) {
     Ok(Some(record)) =>
       assert_eq(record.state, @contracts.ENVIRONMENT_STATE_CREATING)

@@ -1,14 +1,14 @@
 import {
   "monexus/a1-pairing/protocol" @protocol,
-  "moonbitlang/async" @async,
   "moonbitlang/async/fs" @fs,
-  "moonbitlang/async/io" @io,
   "moonbitlang/async/process" @process,
   "moonbitlang/async/socket" @socket,
   "moonbitlang/async/tls" @tls,
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/core/json",
 }
+
+warnings = "-test_unqualified_package"
 
 supported_targets = "native"
 

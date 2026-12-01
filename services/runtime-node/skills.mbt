@@ -630,7 +630,7 @@ async fn NodeHost::skill_mirror(
 ///|
 /// List mirrored leases without bodies. Expired leases are still reported so
 /// the primary can observe a lease running out before GC removes it.
-async fn NodeHost::skill_list(
+fn NodeHost::skill_list(
   self : NodeHost,
   params : Map[String, @json.Json],
 ) -> Result[@json.Json, @contracts.RpcError] {

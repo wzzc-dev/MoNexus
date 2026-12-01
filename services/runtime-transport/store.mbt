@@ -139,9 +139,9 @@ pub fn StateSnapshot::to_json(self : StateSnapshot) -> @json.Json {
 
 ///|
 fn json_objects(items : @json.Json) -> Array[@json.Json] {
-  match items.as_array() {
-    Some(values) => values
-    None => []
+  match items {
+    @json.Json::Array(values) => values
+    _ => []
   }
 }
 
@@ -173,15 +173,15 @@ fn credential_from_json(json : @json.Json) -> CredentialRecord? {
   let capabilities : Array[String] = []
   match object.get("capabilities") {
     Some(value) =>
-      match value.as_array() {
-        Some(items) =>
+      match value {
+        @json.Json::Array(items) =>
           for item in items {
-            match item.as_string() {
-              Some(text) => capabilities.push(text)
-              None => ()
+            match item {
+              @json.Json::String(text) => capabilities.push(text)
+              _ => ()
             }
           }
-        None => ()
+        _ => ()
       }
     None => ()
   }
@@ -349,7 +349,6 @@ pub async fn StateStore::open(dir : String) -> Result[StateStore, String] {
           }
           let json = @json.parse(
             text,
-            max_nesting_depth=MAX_JSON_DEPTH,
             reject_duplicate_keys=true,
           ) catch {
             error => return Err("state file is not valid JSON: " + safe_error(error))

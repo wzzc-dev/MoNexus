@@ -178,7 +178,7 @@ pub fn PrimaryState::dispatch(
   entropy : Bytes,
 ) -> @contracts.RpcResponse {
   self.prune(now_ms)
-  match request.method {
+  match request.method_name {
     METHOD_RUNTIME_PAIR => {
       let hello = match parse_hello(request.params) {
         Ok(value) => value
@@ -433,7 +433,7 @@ pub fn PrimaryState::dispatch(
     }
     _ =>
       {
-        let error = @contracts.method_not_found_error(request.method)
+        let error = @contracts.method_not_found_error(request.method_name)
         { id: request.id, result: None, error: Some(error) }
       }
   }

@@ -1,12 +1,11 @@
 ///|
 /// One bounded stream capture. `bytes`/`lines` count everything the child
-/// produced; `kept_bytes`/`kept_lines` count what is stored in `text`.
-struct Capture {
+/// produced; `kept_bytes` counts what is stored in `text`.
+priv struct Capture {
   text : String
   bytes : Int64
   lines : Int64
   kept_bytes : Int64
-  kept_lines : Int64
   truncated : Bool
 }
 
@@ -17,7 +16,6 @@ fn empty_capture() -> Capture {
     bytes: 0L,
     lines: 0L,
     kept_bytes: 0L,
-    kept_lines: 0L,
     truncated: false,
   }
 }
@@ -93,7 +91,7 @@ async fn capture_stream(
   if kept_bytes > 0L && !kept_ends_newline {
     kept_lines = kept_lines + 1L
   }
-  { text, bytes, lines, kept_bytes, kept_lines, truncated, }
+  { text, bytes, lines, kept_bytes, truncated, }
 }
 
 ///|

@@ -3,7 +3,7 @@
 /// `relative` is the normalised, workspace-relative spelling; `absolute` is a
 /// resolved real path (or, for a not-yet-created leaf, a real parent plus the
 /// leaf name) suitable for handing to git.
-struct RootedPath {
+priv struct RootedPath {
   absolute : String
   relative : String
 }
@@ -123,7 +123,7 @@ fn relative_input(root : String, input : String) -> Result[String, GitError] {
         ),
       )
     }
-    return normalize_relative(input.substring(start=root.length() + 1))
+    return normalize_relative(input[root.length() + 1:].to_owned())
   }
   normalize_relative(input)
 }
@@ -132,8 +132,8 @@ fn relative_input(root : String, input : String) -> Result[String, GitError] {
 fn split_relative(relative : String) -> (String, String) {
   match relative.rev_find("/") {
     Some(index) => (
-      relative.substring(start=0, end=index),
-      relative.substring(start=index + 1),
+      relative[0:index].to_owned(),
+      relative[index + 1:].to_owned(),
     )
     None => ("", relative)
   }
@@ -194,63 +194,6 @@ async fn resolve_any(
   if relative == "" {
     return Err(
       git_error(GitErrorKind::NotFound, what + " does not exist"),
-    )
-  }
-  let (parent_rel, leaf) = split_relative(relative)
-  let parent = root_join(root, parent_rel)
-  let parent_real = @fs.realpath(parent) catch {
-    _ =>
-      return Err(
-        git_error(
-          GitErrorKind::NotFound,
-          what + " has no existing parent directory under the workspace root",
-        ),
-      )
-  }
-  if !is_within(parent_real, root) {
-    return Err(
-      git_error(
-        GitErrorKind::OutsideRoot,
-        what + " resolves outside the workspace root",
-      ),
-    )
-  }
-  let kind = @fs.kind(parent_real) catch {
-    _ =>
-      return Err(
-        git_error(GitErrorKind::NotFound, what + " has no readable parent"),
-      )
-  }
-  if !(kind is @fs.FileKind::Directory) {
-    return Err(
-      git_error(GitErrorKind::InvalidArgument, what + " parent is not a directory"),
-    )
-  }
-  Ok({ absolute: root_join(parent_real, leaf), relative, })
-}
-
-///|
-/// Resolve the destination for a new worktree. The leaf must not exist yet
-/// and its parent must be a real directory under the root.
-async fn resolve_new(
-  root : String,
-  input : String,
-  what : String,
-) -> Result[RootedPath, GitError] {
-  let relative = match relative_input(root, input) {
-    Ok(value) => value
-    Err(error) => return Err(error)
-  }
-  if relative == "" {
-    return Err(
-      git_error(GitErrorKind::InvalidArgument, what + " may not be the root"),
-    )
-  }
-  let candidate = root_join(root, relative)
-  let exists = @fs.exists(candidate) catch { _ => false }
-  if exists {
-    return Err(
-      git_error(GitErrorKind::Conflict, what + " already exists"),
     )
   }
   let (parent_rel, leaf) = split_relative(relative)

@@ -139,12 +139,12 @@ fn skh_ref_params(
 ///|
 async fn skh_call(
   state : HostState,
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
 ) -> String {
   let request = @contracts.RpcRequest::new(
     "req-" + @contracts.new_id("t", @async.now()),
-    method,
+    method_name,
     params,
   )
   let sink = host_test_sink()
@@ -156,12 +156,10 @@ async fn skh_call(
 struct SkhFixture {
   dir : String
   source : String
-  key_path : String
   public_key : String
   name : String
   version : String
   content_hash : String
-  manifest : String
 }
 
 ///|
@@ -228,12 +226,10 @@ async fn skh_fixture(
   {
     dir,
     source,
-    key_path,
     public_key,
     name,
     version,
     content_hash: hash,
-    manifest,
   }
 }
 
@@ -678,7 +674,7 @@ async fn skh_fake_runtime(
     env=Map([]),
   )
   let process = match
-    @agent.spawn_agent(group, spec, async fn(_line) { () }) {
+    @agent.spawn_agent(group, spec, fn(_line) { () }) {
     Ok(value) => value
     Err(message) => fail("cannot spawn the fake agent process: " + message)
   }
@@ -1459,7 +1455,7 @@ async test "task-declared skills load only sessions created for that task" {
     fail("task.create did not return an id: " + created)
   }
   assert_true(created.contains("\"skills\""))
-  let read_back = skh_call(
+  let _read_back = skh_call(
     state,
     @contracts.METHOD_TASK_GET,
     Map([

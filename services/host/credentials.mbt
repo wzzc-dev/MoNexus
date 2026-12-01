@@ -881,7 +881,7 @@ async fn handle_credential_rpc(
     }
     None => ()
   }
-  let result = credential_dispatch(state, request.method, request.params)
+  let result = credential_dispatch(state, request.method_name, request.params)
   match result {
     Err(error) =>
       send_machine_error(state, sink, request, client_request_id, error)
@@ -889,7 +889,7 @@ async fn handle_credential_rpc(
       state.mutex.acquire()
       let recorded = state.store.record_credential_request(
         client_request_id,
-        request.method,
+        request.method_name,
         value.stringify(),
         @contracts.format_rfc3339(@async.now()),
       )
@@ -916,16 +916,16 @@ async fn handle_credential_rpc(
 ///|
 async fn credential_dispatch(
   state : HostState,
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
 ) -> Result[@json.Json, @contracts.RpcError] {
-  if method == @contracts.METHOD_CREDENTIAL_ENROLL {
+  if method_name == @contracts.METHOD_CREDENTIAL_ENROLL {
     return credential_enroll(state, params)
   }
-  if method == @contracts.METHOD_CREDENTIAL_BINDING_CREATE {
+  if method_name == @contracts.METHOD_CREDENTIAL_BINDING_CREATE {
     return credential_binding_create(state, params)
   }
-  if method == @contracts.METHOD_CREDENTIAL_BINDING_LIST {
+  if method_name == @contracts.METHOD_CREDENTIAL_BINDING_LIST {
     state.mutex.acquire()
     let result = state.store.list_credential_bindings()
     let credential_result = state.store.list_credentials()
@@ -957,26 +957,26 @@ async fn credential_dispatch(
       ]),
     )
   }
-  if method == @contracts.METHOD_CREDENTIAL_BINDING_UNBIND {
+  if method_name == @contracts.METHOD_CREDENTIAL_BINDING_UNBIND {
     return credential_binding_unbind(state, params)
   }
-  if method == @contracts.METHOD_CREDENTIAL_ROTATE {
+  if method_name == @contracts.METHOD_CREDENTIAL_ROTATE {
     return credential_rotate(state, params)
   }
-  if method == @contracts.METHOD_CREDENTIAL_REVOKE {
+  if method_name == @contracts.METHOD_CREDENTIAL_REVOKE {
     return credential_revoke(state, params)
   }
-  if method == @contracts.METHOD_CREDENTIAL_DELETE {
+  if method_name == @contracts.METHOD_CREDENTIAL_DELETE {
     return credential_delete(state, params)
   }
-  if method == @contracts.METHOD_CREDENTIAL_STATUS {
+  if method_name == @contracts.METHOD_CREDENTIAL_STATUS {
     let document = credential_status_document(state)
     return Ok(@contracts.json_object([("status", document)]))
   }
-  if method == @contracts.METHOD_CREDENTIAL_DOCTOR {
+  if method_name == @contracts.METHOD_CREDENTIAL_DOCTOR {
     return credential_doctor(state)
   }
-  Err(@contracts.method_not_found_error(method))
+  Err(@contracts.method_not_found_error(method_name))
 }
 
 // ---------------------------------------------------------------------------
@@ -1728,7 +1728,7 @@ async fn credential_revoke(
         }
       }
     }
-    let final = if delivered_all {
+    let final_record = if delivered_all {
       { ..updated, state: @contracts.CREDENTIAL_STATE_REVOKED, }
     } else {
       updated
@@ -1738,17 +1738,17 @@ async fn credential_revoke(
       ignore(
         state.record_credential_event(
           @contracts.EVENT_CREDENTIAL_DELIVERED,
-          "credential/" + final.id,
-          credential_event_payload(Some(final), None, [
+          "credential/" + final_record.id,
+          credential_event_payload(Some(final_record), None, [
             ("signal", @contracts.json_string("revoke")),
           ]),
-          Some(final),
+          Some(final_record),
           None,
         ),
       )
       state.mutex.release()
     }
-    return Ok(@contracts.json_object([("credential", final.to_json())]))
+    return Ok(@contracts.json_object([("credential", final_record.to_json())]))
   }
   // Host-owned: destroy the secret first, then record the metadata. A crash
   // between the two leaves the binding unusable (fail closed).

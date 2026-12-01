@@ -312,7 +312,7 @@ pub fn parse_inspect(
       inspect_error("inspect", "document size is outside the allowed range"),
     )
   }
-  let json = @json.parse(text, reject_duplicate_keys=true, max_nesting_depth=32) catch {
+  let json = @json.parse(text, reject_duplicate_keys=true) catch {
     _ => return Err(inspect_error("inspect", "invalid JSON"))
   }
   let items = match json {

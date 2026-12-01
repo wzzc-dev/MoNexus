@@ -614,7 +614,7 @@ fn search_snippet(text : String, query : String) -> String {
   let end = (at + needle.length() + 60).min(text.length())
   let prefix = if start > 0 { "…" } else { "" }
   let suffix = if end < text.length() { "…" } else { "" }
-  prefix + text.substring(start=start, end=end) + suffix
+  prefix + text[start:end].to_owned() + suffix
 }
 
 ///|
@@ -625,7 +625,7 @@ pub fn MachineStore::search_docs(
   query : String,
   limit : Int,
 ) -> Result[Array[@contracts.SearchHit], String] {
-  let trimmed = query.trim().to_string()
+  let trimmed = query.trim().to_owned()
   if trimmed == "" {
     return Ok([])
   }

@@ -306,7 +306,7 @@ async fn e2e_pipelined_requests(
 }
 
 ///|
-async fn e2e_expect_error(response : @contracts.RpcResponse, code : Int) -> String {
+fn e2e_expect_error(response : @contracts.RpcResponse, code : Int) -> String raise {
   match response.error {
     Some(error) => {
       assert_eq(error.code, code)
@@ -320,7 +320,7 @@ async fn e2e_expect_error(response : @contracts.RpcResponse, code : Int) -> Stri
 }
 
 ///|
-async fn e2e_result_object(response : @contracts.RpcResponse) -> Map[String, @json.Json] {
+fn e2e_result_object(response : @contracts.RpcResponse) -> Map[String, @json.Json] raise {
   match response.result {
     Some(value) =>
       match @contracts.as_object(value) {
@@ -338,7 +338,7 @@ async fn e2e_result_object(response : @contracts.RpcResponse) -> Map[String, @js
 }
 
 ///|
-async fn e2e_result_credential(response : @contracts.RpcResponse) -> String {
+fn e2e_result_credential(response : @contracts.RpcResponse) -> String raise {
   let object = e2e_result_object(response)
   let credential = @contracts.string_field_or(object, "credential", "")
   if !is_hex_of_length(credential, CREDENTIAL_HEX_LEN) {
@@ -421,7 +421,7 @@ async test "pairing, JSON-RPC session, rotation and revocation over pinned TLS" 
   defer @fs.rmdir(pki.dir, recursive=true)
   let calls : Ref[Int] = Ref(0)
   let handlers = HandlerRegistry::new()
-  let registered = handlers.register("demo.echo", async fn(request) {
+  let registered = handlers.register("demo.echo", fn(request) {
     calls.val = calls.val + 1
     let value = match request.params.get("value") {
       Some(value) => value
@@ -562,7 +562,7 @@ async test "pairing, JSON-RPC session, rotation and revocation over pinned TLS" 
         Ok(value) => value
         Err(_) => fail("ack is not a notification")
       }
-      assert_eq(ack.method, METHOD_ACK)
+      assert_eq(ack.method_name, METHOD_ACK)
       assert_eq(@contracts.int64_field_or(ack.params, "cursor", -1L), 0L)
       // Rotation issues a new credential and closes the old session.
       let rotate = e2e_request(
@@ -946,7 +946,7 @@ async test "heartbeat timeout, reconnect with cursor resume and drain" {
         },
       ]
       let outbox = OutboxPort::new(
-        pending=async fn(after_cursor, limit) {
+        pending=fn(after_cursor, limit) {
           let pending : Array[OutboxEvent] = []
           for event in events {
             if event.seq > after_cursor && pending.length() < limit {
@@ -955,7 +955,7 @@ async test "heartbeat timeout, reconnect with cursor resume and drain" {
           }
           Ok(pending)
         },
-        ack_through=async fn(cursor) {
+        ack_through=fn(cursor) {
           delivered.val = cursor
           Ok(())
         },
@@ -1026,7 +1026,7 @@ async test "heartbeat timeout, reconnect with cursor resume and drain" {
         assert_eq(@contracts.bool_field_or(resume_object, "gap", true), false)
         assert_true(probe.0[1].error is None)
         assert_eq(probe.1.length(), 1)
-        assert_eq(probe.1[0].method, METHOD_DRAIN)
+        assert_eq(probe.1[0].method_name, METHOD_DRAIN)
         resume_stream.close()
       })
       assert_eq(delivered.val, 3L)
@@ -1257,7 +1257,7 @@ async test "node stops on revocation and bounds reconnect attempts" {
     },
   )
   // An unreachable endpoint consumes the attempt budget and stops.
-  let unreachable = NodeConfig::new(
+  let unreachable_config = NodeConfig::new(
     runtime_id="rt-stop",
     tls=e2e_client_config(pki, 1, pki.leaf_sha),
     heartbeat_interval_ms=100L,
@@ -1268,7 +1268,7 @@ async test "node stops on revocation and bounds reconnect attempts" {
     max_attempts=2,
   )
   let outcome = node_run(
-    unreachable,
+    unreachable_config,
     "0000000000000000000000000000000000000000000000000000000000000000",
     OutboxPort::empty(),
   )

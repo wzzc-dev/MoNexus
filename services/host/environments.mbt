@@ -67,7 +67,7 @@ fn environment_disabled_error() -> @contracts.RpcError {
 }
 
 ///|
-async fn environment_local_home(state : HostState) -> String {
+fn environment_local_home(state : HostState) -> String {
   match @env.get_env_var("HOME") {
     Some(value) if @recipes.is_valid_host_path(value) => value
     _ => state.state_dir
@@ -897,7 +897,7 @@ async fn environment_target_root(
 ///|
 /// Secrets only ever enter through the env-file. A top-level secret-looking
 /// field is refused instead of being recorded or logged.
-async fn reject_inline_secret_fields(
+fn reject_inline_secret_fields(
   params : Map[String, @json.Json],
 ) -> Result[Unit, @contracts.RpcError] {
   for name, _ in params {
@@ -1768,7 +1768,7 @@ async fn cancel_environment_execs(
   while index < keys.length() {
     let key = keys[index]
     let exec_id = exec_ids[index]
-    if state.env_exec_cache.get(key).is_none() {
+    if state.env_exec_cache.get(key) is None {
       state.env_exec_cache.set(key, cancelled_exec_json(exec_id))
     }
     index = index + 1
@@ -2059,7 +2059,7 @@ async fn run_exec_task(
   state.mutex.acquire()
   // Cancellation may have already recorded a non-success result. Never let a
   // late completion overwrite it; a cancelled exec must never report success.
-  if state.env_exec_cache.get(key).is_none() {
+  if state.env_exec_cache.get(key) is None {
     state.env_exec_cache.set(key, result)
   }
   state.env_exec_tasks.remove(key)
@@ -2186,7 +2186,7 @@ async fn environment_exec_setup_locked(
   // A very fast exec may finish before this registration; drop the stale
   // entry so the map only tracks in-flight work.
   let finished = task.try_wait() catch { _ => Some(()) }
-  if finished.is_some() {
+  if finished is Some(_) {
     state.env_exec_tasks.remove(key)
   }
   state.mutex.release()
@@ -2196,7 +2196,7 @@ async fn environment_exec_setup_locked(
 ///|
 fn exec_result_is_error(result : @json.Json) -> Bool {
   match result {
-    @json.Json::Object(object) => object.get("__exec_error").is_some()
+    @json.Json::Object(object) => object.get("__exec_error") is Some(_)
     _ => false
   }
 }
@@ -2322,7 +2322,7 @@ pub async fn load_host_trust(state_dir : String) -> @recipes.TrustStore {
 ///|
 /// Mirror the owner trust file into `recipe_trust` rows for inspection. The
 /// file remains the authority; trust keys are never accepted from recipes.
-pub async fn persist_trust_rows(
+pub fn persist_trust_rows(
   store : @machines.MachineStore,
   trust : @recipes.TrustStore,
 ) -> Unit {
@@ -3406,8 +3406,8 @@ async fn handle_recipe_import(
       return
     }
   }
-  let ref = verified.recipe.identity()
-  let existing = match find_recipe_record(state, ref) {
+  let recipe_ref = verified.recipe.identity()
+  let existing = match find_recipe_record(state, recipe_ref) {
     Ok(value) => value
     Err(error) => {
       agent_io_error(state, sink, request, client_request_id, error)
@@ -3426,13 +3426,13 @@ async fn handle_recipe_import(
           environment_rpc_error(
             @contracts.ENVIRONMENT_ERR_UNTRUSTED_RECIPE,
             "recipe is revoked and cannot be re-imported",
-            detail=ref,
+            detail=recipe_ref,
           ),
         )
         return
       }
       if record.content_hash != verified.content_hash {
-        let reason = "recipe " + ref +
+        let reason = "recipe " + recipe_ref +
           " is already imported with different content"
         recipe_import_refused(state, source, reason)
         agent_io_error(
@@ -3503,11 +3503,11 @@ async fn handle_recipe_import(
     state,
     "recipe.import",
     "host",
-    "recipe/" + ref,
+    "recipe/" + recipe_ref,
     "imported",
     policy=@contracts.POLICY_ASK,
     risk=@contracts.RISK_HIGH,
-    detail=ref + " " + verified.content_hash,
+    detail=recipe_ref + " " + verified.content_hash,
   )
   send_machine_result(
     state,
@@ -3565,8 +3565,8 @@ async fn handle_recipe_show(
   request : @contracts.RpcRequest,
   client_request_id : String,
 ) -> Unit {
-  let ref = @contracts.string_field_or(request.params, "recipe", "")
-  let found = match find_recipe_record(state, ref) {
+  let recipe_ref = @contracts.string_field_or(request.params, "recipe", "")
+  let found = match find_recipe_record(state, recipe_ref) {
     Ok(value) => value
     Err(error) => {
       agent_io_error(state, sink, request, client_request_id, error)
@@ -3591,7 +3591,7 @@ async fn handle_recipe_show(
         environment_rpc_error(
           @contracts.ENVIRONMENT_ERR_NOT_FOUND,
           "recipe not found",
-          detail=ref,
+          detail=recipe_ref,
         ),
       )
   }
@@ -3604,8 +3604,8 @@ async fn handle_recipe_revoke(
   request : @contracts.RpcRequest,
   client_request_id : String,
 ) -> Unit {
-  let ref = @contracts.string_field_or(request.params, "recipe", "")
-  let found = match find_recipe_record(state, ref) {
+  let recipe_ref = @contracts.string_field_or(request.params, "recipe", "")
+  let found = match find_recipe_record(state, recipe_ref) {
     Ok(value) => value
     Err(error) => {
       agent_io_error(state, sink, request, client_request_id, error)
@@ -3623,7 +3623,7 @@ async fn handle_recipe_revoke(
         environment_rpc_error(
           @contracts.ENVIRONMENT_ERR_NOT_FOUND,
           "recipe not found",
-          detail=ref,
+          detail=recipe_ref,
         ),
       )
       return

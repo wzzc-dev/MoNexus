@@ -78,10 +78,10 @@ pub fn HandlerRegistry::lookup(
 }
 
 ///|
-pub fn method_not_found_error(method : String) -> @contracts.RpcError {
+pub fn method_not_found_error(method_name : String) -> @contracts.RpcError {
   @contracts.RpcError::new(
     @contracts.ERR_METHOD_NOT_FOUND,
-    "method not found: " + clamp_text(method, MAX_CAPABILITY_LEN),
+    "method not found: " + clamp_text(method_name, MAX_CAPABILITY_LEN),
   )
 }
 

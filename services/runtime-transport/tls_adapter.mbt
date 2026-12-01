@@ -187,7 +187,7 @@ pub async fn TlsServerConfig::listen(
 
 ///|
 pub fn ServerListener::port(self : ServerListener) -> Int32 {
-  self.server.addr().port()
+  self.server.addr.port()
 }
 
 ///|
@@ -256,6 +256,7 @@ async fn ServerListener::finish_handshake(
 /// non-Windows native targets. On Windows the function exists but always
 /// fails, so the package still builds and doctor reports unsupported.
 #cfg(not(platform="windows"))
+#warnings("-alert_internal")
 async fn tls_server_handshake(
   tcp : @socket.Tcp,
   config : TlsServerConfig,
@@ -399,7 +400,7 @@ pub fn DoctorReport::to_json(self : DoctorReport) -> @json.Json {
 /// Runtime doctor. Fails closed: any platform without a usable TLS server
 /// implementation reports `supported=false`, and a caller must not start the
 /// listener in that case.
-pub async fn doctor() -> DoctorReport {
+pub fn doctor() -> DoctorReport {
   let notes : Array[String] = [
     "TLS server entry point is upstream #internal(testing-only) in moonbitlang/async " +
     "0.22.7; it is isolated behind tls_adapter.mbt and the dependency is pinned.",
@@ -460,6 +461,7 @@ pub fn platform_supported() -> Bool {
 /// `rand_bytes` is also marked internal upstream; keeping the probe next to
 /// the server call site means the internal surface stays in one file.
 #cfg(not(platform="windows"))
+#warnings("-alert_internal")
 pub fn openssl_probe() -> Bool {
   let _ = @tls.rand_bytes(1) catch { _ => return false }
   true

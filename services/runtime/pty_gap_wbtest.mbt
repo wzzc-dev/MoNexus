@@ -54,7 +54,7 @@ async fn pty_gap_events_for(
 /// rather than the scheduling race the end-to-end test used to depend on.
 async test "pty drain publishes one gap event for an evicted range" {
   let root = @fs.tmpdir(prefix="rt-pty-gap")
-  defer pty_gap_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_gap_cleanup(root))
   let limits = @pty_runtime.PtyLimits::new(
     max_event_bytes=64,
     ring_events=2,

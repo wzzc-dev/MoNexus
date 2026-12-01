@@ -32,14 +32,14 @@ fn proxy_test_callbacks(
   authorize_ok : Ref[Bool],
 ) -> ProxyCallbacks {
   ProxyCallbacks::new(
-    authorize=async fn(_session) {
+    authorize=fn(_session) {
       if authorize_ok.val {
         Ok(())
       } else {
         Err(@contracts.CREDENTIAL_REASON_REVOKED)
       }
     },
-    secret=async fn(_session) {
+    secret=fn(_session) {
       secret_reads.val = secret_reads.val + 1
       Ok("sk-real-upstream-secret")
     },
@@ -98,7 +98,7 @@ async test "proxy swaps mxp token for the real credential and fails closed" {
     _ => fail("cannot parse the upstream bind address")
   }
   let upstream = @http.Server::Server(upstream_addr, reuse_addr=false)
-  let upstream_port = upstream.addr().port()
+  let upstream_port = upstream.addr.port()
   let seen_auth : Ref[String] = Ref("")
   let hits : Ref[Int32] = Ref(0)
   let audits : Array[String] = []

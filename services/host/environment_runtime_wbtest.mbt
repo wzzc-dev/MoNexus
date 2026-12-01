@@ -56,6 +56,7 @@ fn runtime_wbtest_noop_ops() -> @environment.RuntimeOps {
     timeout_s : Int,
     decision_id : String,
   ) -> Result[@environment.DockerOutput, @environment.EnvFailure] {
+    @async.pause()
     ignore(argv)
     ignore(timeout_s)
     ignore(decision_id)
@@ -65,6 +66,7 @@ fn runtime_wbtest_noop_ops() -> @environment.RuntimeOps {
     path : String,
     decision_id : String,
   ) -> Result[Unit, @environment.EnvFailure] {
+    @async.pause()
     ignore(path)
     ignore(decision_id)
     Ok(())
@@ -74,6 +76,7 @@ fn runtime_wbtest_noop_ops() -> @environment.RuntimeOps {
     variables : Array[@docker.EnvironmentVariable],
     decision_id : String,
   ) -> Result[Unit, @environment.EnvFailure] {
+    @async.pause()
     ignore(dir)
     ignore(variables)
     ignore(decision_id)
@@ -83,6 +86,7 @@ fn runtime_wbtest_noop_ops() -> @environment.RuntimeOps {
     path : String,
     decision_id : String,
   ) -> Result[Unit, @environment.EnvFailure] {
+    @async.pause()
     ignore(path)
     ignore(decision_id)
     Ok(())
@@ -91,6 +95,7 @@ fn runtime_wbtest_noop_ops() -> @environment.RuntimeOps {
     path : String,
     decision_id : String,
   ) -> Result[Unit, @environment.EnvFailure] {
+    @async.pause()
     ignore(path)
     ignore(decision_id)
     Ok(())
@@ -103,6 +108,7 @@ fn runtime_wbtest_noop_ops() -> @environment.RuntimeOps {
     output : @aqueue.Queue[@workspace.TerminalEvent],
     decision_id : String,
   ) -> Unit {
+    @async.pause()
     ignore(argv)
     ignore(rows)
     ignore(cols)
@@ -140,7 +146,7 @@ async test "a linked runtime machine builds a runtime runner, never a local one"
     Err(message) => abort("cannot store the runtime machine: " + message)
   }
   let home = @fs.tmpdir(prefix="monexus-runtime-link-home-")
-  defer runtime_wbtest_cleanup(home)
+  defer @async.protect_from_cancel(() => runtime_wbtest_cleanup(home))
   let primary = runtime_wbtest_primary()
   let machine = @provider_runtime.RuntimeMachine::new(primary, "rt-test")
   state.mutex.acquire()

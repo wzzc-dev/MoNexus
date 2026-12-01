@@ -74,7 +74,7 @@ fn bots_store_add_column(
   table : String,
   column : String,
   decl : String,
-) -> Unit raise @sqlite3.SqliteError {
+) -> Unit {
   let _ = try {
     exec_raise(
       conn,
@@ -2454,7 +2454,7 @@ pub fn MachineStore::append_chat_message(
 pub fn MachineStore::start_chat_agent_session(
   self : MachineStore,
   session : @contracts.AgentSession,
-  actor : String,
+  _actor : String,
   now : String,
 ) -> Result[@contracts.AgentSession, String] {
   if !@contracts.is_agent_session_id(session.id) {
@@ -2746,7 +2746,7 @@ pub fn MachineStore::add_project_membership(
 }
 
 ///|
-fn append_membership_added(
+fn MachineStore::append_membership_added(
   self : MachineStore,
   record : @contracts.ProjectMembership,
   actor : String,

@@ -59,10 +59,7 @@ async fn host_make_pki() -> HostPki {
 struct NodeHarness {
   host : NodeHost
   machine : @provider_runtime.RuntimeMachine
-  server : @transport.PrimaryServer
   state : @transport.PrimaryState
-  pki : HostPki
-  base : String
   workspace : String
   runtime_id : String
 }
@@ -371,10 +368,7 @@ async fn host_run_scenario(
     let harness : NodeHarness = {
       host,
       machine,
-      server,
       state,
-      pki,
-      base,
       workspace,
       runtime_id,
     }
@@ -1095,7 +1089,7 @@ async test "ACP session runs on the runtime node over process.* with permission 
           @agent.spawn_agent(
             group,
             spec,
-            async fn(_line) {},
+            fn(_line) {},
             launcher=@agent.ProcessLauncher::Runtime(launcher),
           ) {
           Ok(value) => value

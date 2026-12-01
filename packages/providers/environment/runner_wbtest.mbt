@@ -18,7 +18,7 @@ async fn env_verify_script_exit(dir : String) -> Int {
 ///|
 async test "ssh env-file verification enforces owner-only dir and file" {
   let root = @fs.tmpdir(prefix="env-ssh-verify")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let dir = root + "/envdir"
   @fs.mkdir(dir, permission=0o700) catch {
     _ => fail("cannot create the test directory")

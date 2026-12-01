@@ -90,7 +90,7 @@ pub fn source_host(peer : String) -> String {
       Some(index) => {
         let end = index + 1
         if end <= peer.length() {
-          peer.substring(start=0, end=end)
+          peer[0:end].to_owned()
         } else {
           peer
         }
@@ -99,7 +99,7 @@ pub fn source_host(peer : String) -> String {
     }
   } else {
     match peer.rev_find(":") {
-      Some(index) => peer.substring(start=0, end=index)
+      Some(index) => peer[0:index].to_owned()
       None => peer
     }
   }

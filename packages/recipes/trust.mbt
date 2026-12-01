@@ -154,7 +154,7 @@ pub fn parse_trust_store(text : String) -> Result[TrustStore, RecipeError] {
       ),
     )
   }
-  let json = @json.parse(text, reject_duplicate_keys=true, max_nesting_depth=16) catch {
+  let json = @json.parse(text, reject_duplicate_keys=true) catch {
     _ => return Err(RecipeError::new(TrustStoreInvalid).with_detail("invalid JSON"))
   }
   let object = match json {

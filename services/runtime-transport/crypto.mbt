@@ -40,7 +40,7 @@ pub fn is_hex_of_length(text : String, length : Int) -> Bool {
 ///|
 pub fn sha256_bytes(data : BytesView) -> Bytes {
   let digest = @crypto.sha256(data)
-  Bytes::from_fixedarray(digest)
+  Bytes::from_array(digest)
 }
 
 ///|

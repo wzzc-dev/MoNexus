@@ -186,7 +186,7 @@ fn looks_like_secret_arg(arg : String, next : String?) -> Bool {
   }
   match arg.find("=") {
     Some(index) => {
-      let name = arg[:index.to_int()].to_string()
+      let name = arg[:index.to_int()].to_owned()
       if @contracts.is_secret_key_name(name) {
         return true
       }
@@ -208,7 +208,7 @@ fn bounded_error(text : String) -> String {
   if redacted.length() <= 512 {
     redacted
   } else {
-    redacted[:512].to_string() + "...[truncated]"
+    redacted[:512].to_owned() + "...[truncated]"
   }
 }
 

@@ -8,6 +8,7 @@
 ///|
 /// Accept one TLS connection and answer exactly `count` requests through the
 /// protocol dispatcher. The connection is closed when the frames are done.
+#warnings("-alert_internal")
 pub async fn serve_frames(
   server : @socket.TcpServer,
   pki : @transport.TestPki,
@@ -31,10 +32,10 @@ pub async fn serve_frames(
 pub async fn rpc(
   tls : @tls.Tls,
   id : String,
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
 ) -> @contracts.RpcResponse raise {
-  let request = @contracts.RpcRequest::new(id, method, params)
+  let request = @contracts.RpcRequest::new(id, method_name, params)
   @transport.write_frame(tls, request.to_json())
   let reply = @transport.read_frame(tls)
   match @contracts.parse_response(reply) {

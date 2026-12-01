@@ -190,24 +190,24 @@ pub fn runtime_application_methods() -> Array[String] {
 /// worktrees/read_output) are allowed with no snapshot; writes, exec starts,
 /// directory creation/removal, PTY input/resize/close and git branch/worktree
 /// mutations fail closed.
-pub fn runtime_method_mutates(method : String) -> Bool {
-  method == METHOD_RUNTIME_EXEC_START ||
-  method == METHOD_RUNTIME_EXEC_CANCEL ||
-  method == METHOD_RUNTIME_FS_WRITE ||
-  method == METHOD_RUNTIME_FS_MKDIR ||
-  method == METHOD_RUNTIME_FS_REMOVE ||
-  method == METHOD_RUNTIME_PTY_OPEN ||
-  method == METHOD_RUNTIME_PTY_INPUT ||
-  method == METHOD_RUNTIME_PTY_RESIZE ||
-  method == METHOD_RUNTIME_PTY_CLOSE ||
-  method == METHOD_RUNTIME_PROCESS_START ||
-  method == METHOD_RUNTIME_PROCESS_STDIN ||
-  method == METHOD_RUNTIME_PROCESS_CANCEL ||
-  method == METHOD_RUNTIME_GIT_BRANCH_CREATE ||
-  method == METHOD_RUNTIME_GIT_CHECKOUT ||
-  method == METHOD_RUNTIME_GIT_WORKTREE_ADD ||
-  method == METHOD_RUNTIME_GIT_WORKTREE_REMOVE ||
-  method == METHOD_RUNTIME_SKILL_MIRROR ||
-  method == METHOD_RUNTIME_SKILL_INVOKE ||
-  method == METHOD_RUNTIME_SKILL_GC
+pub fn runtime_method_mutates(method_name : String) -> Bool {
+  method_name == METHOD_RUNTIME_EXEC_START ||
+  method_name == METHOD_RUNTIME_EXEC_CANCEL ||
+  method_name == METHOD_RUNTIME_FS_WRITE ||
+  method_name == METHOD_RUNTIME_FS_MKDIR ||
+  method_name == METHOD_RUNTIME_FS_REMOVE ||
+  method_name == METHOD_RUNTIME_PTY_OPEN ||
+  method_name == METHOD_RUNTIME_PTY_INPUT ||
+  method_name == METHOD_RUNTIME_PTY_RESIZE ||
+  method_name == METHOD_RUNTIME_PTY_CLOSE ||
+  method_name == METHOD_RUNTIME_PROCESS_START ||
+  method_name == METHOD_RUNTIME_PROCESS_STDIN ||
+  method_name == METHOD_RUNTIME_PROCESS_CANCEL ||
+  method_name == METHOD_RUNTIME_GIT_BRANCH_CREATE ||
+  method_name == METHOD_RUNTIME_GIT_CHECKOUT ||
+  method_name == METHOD_RUNTIME_GIT_WORKTREE_ADD ||
+  method_name == METHOD_RUNTIME_GIT_WORKTREE_REMOVE ||
+  method_name == METHOD_RUNTIME_SKILL_MIRROR ||
+  method_name == METHOD_RUNTIME_SKILL_INVOKE ||
+  method_name == METHOD_RUNTIME_SKILL_GC
 }

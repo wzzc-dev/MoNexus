@@ -198,7 +198,7 @@ pub fn ProcessChunk::to_json(self : ProcessChunk) -> @json.Json {
 }
 
 ///|
-struct RingChunk {
+priv struct RingChunk {
   offset : Int64
   data : Bytes
 }
@@ -207,7 +207,7 @@ struct RingChunk {
 /// Bounded byte ring for one stream. Bytes are retained verbatim; eviction
 /// advances `base` and sets `dropped`. No await happens inside append/read, so
 /// the pump and a reader cannot observe a partially appended chunk.
-struct OutputRing {
+priv struct OutputRing {
   chunks : Array[RingChunk]
   base : Ref[Int64]
   end : Ref[Int64]

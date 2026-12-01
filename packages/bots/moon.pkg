@@ -2,4 +2,6 @@ import {
   "monexus/contracts" @contracts,
 }
 
+warnings = "-test_unqualified_package"
+
 supported_targets = "native"

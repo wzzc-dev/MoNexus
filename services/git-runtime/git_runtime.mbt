@@ -650,7 +650,7 @@ pub async fn GitRuntime::checkout(
 // ---------------------------------------------------------------------------
 
 ///|
-struct RawWorktree {
+priv struct RawWorktree {
   path : String
   head : String
   branch_ref : String
@@ -679,12 +679,12 @@ fn parse_worktree_porcelain(raw : String) -> Array[RawWorktree] {
       continue
     }
     if line.has_prefix("worktree ") {
-      path = line.substring(start=9)
+      path = line[9:].to_owned()
       used = true
     } else if line.has_prefix("HEAD ") {
-      head = line.substring(start=5)
+      head = line[5:].to_owned()
     } else if line.has_prefix("branch ") {
-      branch_ref = line.substring(start=7)
+      branch_ref = line[7:].to_owned()
     } else if line == "detached" {
       detached = true
     }
@@ -696,11 +696,11 @@ fn parse_worktree_porcelain(raw : String) -> Array[RawWorktree] {
 }
 
 ///|
-fn branch_from_ref(ref : String) -> String {
-  if ref.has_prefix("refs/heads/") {
-    ref.substring(start=11)
+fn branch_from_ref(ref_name : String) -> String {
+  if ref_name.has_prefix("refs/heads/") {
+    ref_name[11:].to_owned()
   } else {
-    ref
+    ref_name
   }
 }
 
@@ -740,7 +740,7 @@ async fn collect_worktrees(
     let relative = if real == rt.root {
       ""
     } else {
-      real.substring(start=rt.root.length() + 1)
+      real[rt.root.length() + 1:].to_owned()
     }
     let branch = branch_from_ref(raw.branch_ref)
     let detached = raw.detached || raw.branch_ref == ""

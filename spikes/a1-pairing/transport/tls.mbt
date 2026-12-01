@@ -15,6 +15,7 @@ pub async fn tls_listen_localhost() -> @socket.TcpServer raise {
 ///|
 /// Note: `@tls.Tls::close` frees the TLS context but does not close the
 /// underlying `Tcp`; callers must close both (or use `close_stream`).
+#warnings("-alert_internal")
 pub async fn accept_tls(
   server : @socket.TcpServer,
   pki : TestPki,

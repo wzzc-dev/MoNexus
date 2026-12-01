@@ -739,7 +739,6 @@ pub fn parse_skill_manifest(text : String) -> SkillManifestResult {
   let json = @json.parse(
     text,
     reject_duplicate_keys=true,
-    max_nesting_depth=16,
   ) catch {
     _ =>
       return Err(

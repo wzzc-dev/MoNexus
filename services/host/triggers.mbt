@@ -98,7 +98,7 @@ fn trigger_rate_limited(message : String) -> @contracts.RpcError {
 fn trigger_short_detail(text : String) -> String {
   let redacted = @contracts.redact_secrets(text)
   if redacted.length() > TRIGGER_DETAIL_MAX {
-    redacted.substring(start=0, end=TRIGGER_DETAIL_MAX)
+    redacted[0:TRIGGER_DETAIL_MAX].to_owned()
   } else {
     redacted
   }
@@ -155,7 +155,7 @@ fn trigger_normalize_expiry(
   now_ms : Int64,
   required_future : Bool,
 ) -> Result[String, @contracts.RpcError] {
-  let trimmed = text.trim().to_string()
+  let trimmed = text.trim().to_owned()
   if trimmed == "" {
     return Ok("")
   }
@@ -375,7 +375,7 @@ fn trigger_validate_target(
   target : @contracts.TriggerTarget,
   agent_id_required : Bool,
 ) -> Result[@contracts.TriggerTarget, @contracts.RpcError] {
-  let title = target.title_template.trim().to_string()
+  let title = target.title_template.trim().to_owned()
   if title == "" {
     return Err(trigger_invalid("target.title_template is required"))
   }
@@ -613,7 +613,7 @@ fn trigger_prepare(
   let title = @contracts
     .render_template(target.title_template, vars, @contracts.TRIGGER_TITLE_MAX)
     .trim()
-    .to_string()
+    .to_owned()
   if title == "" {
     return Err({
       outcome: TRIGGER_ATTEMPT_INVALID_TARGET,
@@ -939,7 +939,7 @@ async fn trigger_start_run_for_fire(
   let sink : Sink = { queue, subscribed: Ref(false), closed: Ref(false) }
   let request : @contracts.RpcRequest = {
     id: client_request_id,
-    method: @contracts.METHOD_RUN_CREATE,
+    method_name: @contracts.METHOD_RUN_CREATE,
     params,
   }
   handle_run_create(state, sink, request, client_request_id)
@@ -1074,10 +1074,7 @@ fn trigger_event_vars(
             if value.length() > @contracts.TRIGGER_RENDER_VALUE_MAX {
               vars.set(
                 name,
-                value.substring(
-                  start=0,
-                  end=@contracts.TRIGGER_RENDER_VALUE_MAX,
-                ),
+                value[0:@contracts.TRIGGER_RENDER_VALUE_MAX].to_owned(),
               )
             } else {
               vars.set(name, value)
@@ -1389,20 +1386,12 @@ async fn trigger_loop(state : HostState) -> Unit {
 // ---------------------------------------------------------------------------
 
 ///|
-fn trigger_public_error(
-  kind : String,
-  message : String,
-) -> @contracts.RpcError {
-  @contracts.trigger_error(kind, message)
-}
-
-///|
 fn trigger_create_locked(
   state : HostState,
   params : Map[String, @json.Json],
   timezone_plan : TriggerTimezonePlan?,
 ) -> Result[@contracts.TriggerRecord, @contracts.RpcError] {
-  let name = @contracts.string_field_or(params, "name", "").trim().to_string()
+  let name = @contracts.string_field_or(params, "name", "").trim().to_owned()
   if !@contracts.trigger_name_valid(name) {
     return Err(
       trigger_invalid(
@@ -1608,7 +1597,7 @@ fn trigger_update_locked(
   }
   let now_ms = @async.now()
   let name = match @contracts.string_field(params, "name") {
-    Some(value) => value.trim().to_string()
+    Some(value) => value.trim().to_owned()
     None => current.name
   }
   if !@contracts.trigger_name_valid(name) {
@@ -1786,7 +1775,7 @@ fn trigger_update_locked(
     Ok(@contracts.TriggerVersionConflict) =>
       Err(trigger_conflict("trigger version conflict"))
     Ok(@contracts.TriggerNotFound) => Err(trigger_not_found("trigger not found"))
-    Ok(outcome) =>
+    Ok(_) =>
       Err(trigger_conflict("trigger update was rejected"))
     Err(message) => Err(trigger_conflict("cannot persist trigger: " + message))
   }
@@ -2225,7 +2214,7 @@ async fn handle_trigger_rpc(
     )
     return
   }
-  match request.method {
+  match request.method_name {
     @contracts.METHOD_TRIGGER_CREATE => {
       let plan = match trigger_schedule_plan_for_create(request.params) {
         Ok(value) => value
@@ -2380,7 +2369,7 @@ async fn handle_trigger_rpc(
         request,
         client_request_id,
         trigger_unsupported(
-          request.method + " is not implemented",
+          request.method_name + " is not implemented",
         ),
       )
   }

@@ -20,7 +20,7 @@ async fn credential_store_test_cleanup(root : String) -> Unit {
 ///|
 async test "file store is 0700/0600 and refuses a widened file" {
   let root = credential_store_test_root("monexus-cred-store")
-  defer credential_store_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_store_test_cleanup(root))
   let store = CredentialStore::open(root + "/credentials", requested="file")
   assert_eq(store.backend, @contracts.CREDENTIAL_STORAGE_FILE)
   assert_true(!store.unsupported)
@@ -94,7 +94,7 @@ async test "file store is 0700/0600 and refuses a widened file" {
 ///|
 async test "file store rejects invalid secret shapes without writing" {
   let root = credential_store_test_root("monexus-cred-store-invalid")
-  defer credential_store_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_store_test_cleanup(root))
   let store = CredentialStore::open(root + "/credentials", requested="file")
   match
     store.put(
@@ -129,7 +129,7 @@ async test "file store rejects invalid secret shapes without writing" {
 ///|
 async test "unsupported storage fails closed" {
   let root = credential_store_test_root("monexus-cred-store-unsupported")
-  defer credential_store_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_store_test_cleanup(root))
   let unknown = CredentialStore::open(root + "/credentials", requested="vault")
   assert_true(unknown.unsupported)
   match

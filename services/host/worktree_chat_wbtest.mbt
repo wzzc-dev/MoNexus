@@ -173,7 +173,7 @@ async fn wt_seed_worktree(
 ///|
 async fn wt_seed_chat(
   state : HostState,
-  workspace : @contracts.WorkspaceRecord,
+  _workspace : @contracts.WorkspaceRecord,
   seed : Int64,
   now : String,
   args : Array[String],

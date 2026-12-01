@@ -683,8 +683,8 @@ fn rpc_usage() -> String {
 ///|
 async fn rpc_command(args : Array[String]) -> (Int32, String) {
   let (pairs, _) = parse_pairs(args)
-  let method = pair_last(pairs, "--method", "")
-  if method == "" {
+  let method_name = pair_last(pairs, "--method", "")
+  if method_name == "" {
     return (2, "monexus-host: rpc needs --method\n" + rpc_usage())
   }
   let state_dir = pair_last(pairs, "--state-dir", @client.default_state_dir())
@@ -725,11 +725,11 @@ async fn rpc_command(args : Array[String]) -> (Int32, String) {
     Ok(value) => value
     Err(message) => return (1, "monexus-host: " + message)
   }
-  let result = match client.call_json(request_id("req"), method, params) {
+  let result = match client.call_json(request_id("req"), method_name, params) {
     Ok(value) => value
     Err(message) => {
       client.close()
-      return (1, "monexus-host: " + method + ": " + message)
+      return (1, "monexus-host: " + method_name + ": " + message)
     }
   }
   client.close()

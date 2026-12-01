@@ -1267,7 +1267,7 @@ test "membership removal uses the Bot org and reactivation clears access" {
     Err(message) => fail("add_project_membership failed: " + message)
   }
   assert_eq(membership.access.length(), 1)
-  let removed = match
+  let _removed = match
     store.remove_project_membership(
       project_id,
       bot.id,
@@ -1625,7 +1625,7 @@ test "suspended Bot cannot start a Chat AgentSession" {
 test "archived Chat rejects sessions and new messages" {
   let store = bots_test_open()
   let now = "2026-11-27T02:50:00Z"
-  let (bot, agent, chat) = bots_test_seed(store, now)
+  let (_bot, agent, chat) = bots_test_seed(store, now)
   let archived = { ..chat, state: @contracts.CHAT_STATE_ARCHIVED, updated_at: now }
   let payload = @contracts.chat_project_changed_payload(
     archived,

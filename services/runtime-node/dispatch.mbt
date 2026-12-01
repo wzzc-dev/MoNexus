@@ -55,7 +55,7 @@ fn fs_root_selector(
 ///|
 /// Resolve the rooted directory named by the selector. A node without a home
 /// has no environment root and refuses the request instead of guessing.
-async fn NodeHost::selected_root(
+fn NodeHost::selected_root(
   self : NodeHost,
   selector : String,
 ) -> Result[@runtime.RootedDir, @contracts.RpcError] {
@@ -119,7 +119,7 @@ async fn rooted_mkdir(
       }
       current = real
     } else {
-      if !recursive && index < parts.length() {
+      if !recursive && index < parts.count() {
         return Err("parent directory does not exist")
       }
       // Do not follow a symlink in the final component: create it directly.
@@ -498,7 +498,7 @@ fn runtime_info_json(info : @runtime.RunInfo) -> @json.Json {
 /// The result of the local risk check for one request. `decision` is the same
 /// `@policy.PolicyDecision` the primary derives; it is attached to results as
 /// bounded metadata (never argv values).
-struct PolicyCheckResult {
+priv struct PolicyCheckResult {
   decision : @policy.PolicyDecision
   approval_verified : Bool
   /// The cwd that will actually be used by the runtime core, already resolved
@@ -594,18 +594,18 @@ fn malformed_grant_error() -> @contracts.RpcError {
 /// idempotent `client_request_id`. Without a binding id the request cannot be
 /// approved safely, so it is refused as invalid input rather than guessing.
 fn approval_binding_id(
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
   client_request_id : String,
 ) -> Result[String, @contracts.RpcError] {
-  if method == @contracts.METHOD_RUNTIME_EXEC_START ||
-    method == @contracts.METHOD_RUNTIME_PROCESS_START {
+  if method_name == @contracts.METHOD_RUNTIME_EXEC_START ||
+    method_name == @contracts.METHOD_RUNTIME_PROCESS_START {
     return require_safe_id(params, "run_id")
   }
-  if method == @contracts.METHOD_RUNTIME_PTY_OPEN {
+  if method_name == @contracts.METHOD_RUNTIME_PTY_OPEN {
     return require_safe_id(params, "session_id")
   }
-  if method == @contracts.METHOD_RUNTIME_SKILL_INVOKE {
+  if method_name == @contracts.METHOD_RUNTIME_SKILL_INVOKE {
     return require_safe_id(params, "run_id")
   }
   if client_request_id == "" {
@@ -630,11 +630,11 @@ fn env_names_for_policy(
   for pair in env {
     names.push(pair.name)
   }
-  let inherit = match string_array_param(params, "inherit_env") {
+  let inherited_names = match string_array_param(params, "inherit_env") {
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  for name in inherit {
+  for name in inherited_names {
     names.push(name)
   }
   Ok(names)
@@ -720,7 +720,7 @@ async fn policy_cwd(
 /// flags. `None` means the method is a read-only method that cannot start new
 /// work; control continuations are classified rather than skipped.
 async fn execution_request_for(
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
   workspace_root : String,
 ) -> Result[(@policy.ExecutionRequest, String)?, @contracts.RpcError] {
@@ -730,9 +730,9 @@ async fn execution_request_for(
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  if method == @contracts.METHOD_RUNTIME_EXEC_START ||
-    method == @contracts.METHOD_RUNTIME_PTY_OPEN ||
-    method == @contracts.METHOD_RUNTIME_PROCESS_START {
+  if method_name == @contracts.METHOD_RUNTIME_EXEC_START ||
+    method_name == @contracts.METHOD_RUNTIME_PTY_OPEN ||
+    method_name == @contracts.METHOD_RUNTIME_PROCESS_START {
     let argv = match require_argv(params) {
       Ok(value) => value
       Err(error) => return Err(error)
@@ -746,8 +746,8 @@ async fn execution_request_for(
       Err(error) => return Err(error)
     }
     let stdin = optional_string(params, "stdin")
-    let operation = if method == @contracts.METHOD_RUNTIME_EXEC_START ||
-      method == @contracts.METHOD_RUNTIME_PROCESS_START {
+    let operation = if method_name == @contracts.METHOD_RUNTIME_EXEC_START ||
+      method_name == @contracts.METHOD_RUNTIME_PROCESS_START {
       @policy.PolicyOperation::Exec
     } else {
       @policy.PolicyOperation::Pty
@@ -767,7 +767,7 @@ async fn execution_request_for(
       )),
     )
   }
-  if method == @contracts.METHOD_RUNTIME_FS_WRITE {
+  if method_name == @contracts.METHOD_RUNTIME_FS_WRITE {
     let selector = match fs_root_selector(params) {
       Ok(value) => value
       Err(error) => return Err(error)
@@ -801,8 +801,8 @@ async fn execution_request_for(
       )),
     )
   }
-  if method == @contracts.METHOD_RUNTIME_FS_MKDIR ||
-    method == @contracts.METHOD_RUNTIME_FS_REMOVE {
+  if method_name == @contracts.METHOD_RUNTIME_FS_MKDIR ||
+    method_name == @contracts.METHOD_RUNTIME_FS_REMOVE {
     let selector = match fs_root_selector(params) {
       Ok(value) => value
       Err(error) => return Err(error)
@@ -817,7 +817,7 @@ async fn execution_request_for(
     } else {
       path
     }
-    let argv = if method == @contracts.METHOD_RUNTIME_FS_MKDIR {
+    let argv = if method_name == @contracts.METHOD_RUNTIME_FS_MKDIR {
       if recursive {
         ["mkdir", target, "recursive"]
       } else {
@@ -828,7 +828,7 @@ async fn execution_request_for(
     } else {
       ["remove", target]
     }
-    let operation = if method == @contracts.METHOD_RUNTIME_FS_MKDIR {
+    let operation = if method_name == @contracts.METHOD_RUNTIME_FS_MKDIR {
       @policy.PolicyOperation::FsWrite
     } else {
       @policy.PolicyOperation::FsDelete
@@ -840,7 +840,7 @@ async fn execution_request_for(
       )),
     )
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_BRANCH_CREATE {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_BRANCH_CREATE {
     let name = match require_string(params, "name") {
       Ok(value) => value
       Err(error) => return Err(error)
@@ -863,7 +863,7 @@ async fn execution_request_for(
       )),
     )
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_CHECKOUT {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_CHECKOUT {
     let branch = match require_string(params, "branch") {
       Ok(value) => value
       Err(error) => return Err(error)
@@ -885,7 +885,7 @@ async fn execution_request_for(
       )),
     )
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_WORKTREE_ADD {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_WORKTREE_ADD {
     let path = match require_string(params, "path") {
       Ok(value) => value
       Err(error) => return Err(error)
@@ -917,7 +917,7 @@ async fn execution_request_for(
       )),
     )
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_WORKTREE_REMOVE {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_WORKTREE_REMOVE {
     let path = match require_string(params, "path") {
       Ok(value) => value
       Err(error) => return Err(error)
@@ -950,7 +950,7 @@ async fn execution_request_for(
       )),
     )
   }
-  if method == @contracts.METHOD_RUNTIME_PROCESS_STDIN {
+  if method_name == @contracts.METHOD_RUNTIME_PROCESS_STDIN {
     let run_id = match require_safe_id(params, "run_id") {
       Ok(value) => value
       Err(error) => return Err(error)
@@ -975,12 +975,12 @@ async fn execution_request_for(
   // Control continuations mutate a run/session that already passed the
   // classifier. They are evaluated against the installed snapshot like any
   // other mutation and audited as such; they are not silently skipped.
-  let control_id = if method == @contracts.METHOD_RUNTIME_EXEC_CANCEL ||
-    method == @contracts.METHOD_RUNTIME_PROCESS_CANCEL {
+  let control_id = if method_name == @contracts.METHOD_RUNTIME_EXEC_CANCEL ||
+    method_name == @contracts.METHOD_RUNTIME_PROCESS_CANCEL {
     require_safe_id(params, "run_id")
-  } else if method == @contracts.METHOD_RUNTIME_PTY_INPUT ||
-    method == @contracts.METHOD_RUNTIME_PTY_RESIZE ||
-    method == @contracts.METHOD_RUNTIME_PTY_CLOSE {
+  } else if method_name == @contracts.METHOD_RUNTIME_PTY_INPUT ||
+    method_name == @contracts.METHOD_RUNTIME_PTY_RESIZE ||
+    method_name == @contracts.METHOD_RUNTIME_PTY_CLOSE {
     require_safe_id(params, "session_id")
   } else {
     return Ok(None)
@@ -989,13 +989,13 @@ async fn execution_request_for(
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  let label = if method == @contracts.METHOD_RUNTIME_EXEC_CANCEL {
+  let label = if method_name == @contracts.METHOD_RUNTIME_EXEC_CANCEL {
     "exec.cancel"
-  } else if method == @contracts.METHOD_RUNTIME_PROCESS_CANCEL {
+  } else if method_name == @contracts.METHOD_RUNTIME_PROCESS_CANCEL {
     "process.cancel"
-  } else if method == @contracts.METHOD_RUNTIME_PTY_INPUT {
+  } else if method_name == @contracts.METHOD_RUNTIME_PTY_INPUT {
     "pty.input"
-  } else if method == @contracts.METHOD_RUNTIME_PTY_RESIZE {
+  } else if method_name == @contracts.METHOD_RUNTIME_PTY_RESIZE {
     "pty.resize"
   } else {
     "pty.close"
@@ -1086,14 +1086,14 @@ async fn NodeHost::classify_policy(
   self : NodeHost,
   request : @transport.HandlerRequest,
 ) -> Result[PolicyCheckResult?, @contracts.RpcError] {
-  let method = request.rpc_method
+  let method_name = request.rpc_method
   // Mirror storage and GC move or delete mirrored files but never start work.
   // They are still classified under the installed policy as `control` (a Low
   // risk continuation), so they need a delivered snapshot like any mutation
   // and cannot be used to stage a bundle on an unverified node.
-  let mirrors_skill = method == @contracts.METHOD_RUNTIME_SKILL_MIRROR ||
-    method == @contracts.METHOD_RUNTIME_SKILL_GC
-  let invokes_skill = method == @contracts.METHOD_RUNTIME_SKILL_INVOKE
+  let mirrors_skill = method_name == @contracts.METHOD_RUNTIME_SKILL_MIRROR ||
+    method_name == @contracts.METHOD_RUNTIME_SKILL_GC
+  let invokes_skill = method_name == @contracts.METHOD_RUNTIME_SKILL_INVOKE
   let snapshot = match self.policy.verified_snapshot() {
     Some(value) => value
     None => {
@@ -1102,7 +1102,7 @@ async fn NodeHost::classify_policy(
           self,
           "policy.decision",
           "unverifiable",
-          "method=" + method + " reason=no_verified_snapshot",
+          "method=" + method_name + " reason=no_verified_snapshot",
         )
         return Err(
           @contracts.RpcError::new(
@@ -1115,14 +1115,14 @@ async fn NodeHost::classify_policy(
           ),
         )
       }
-      let override = @contracts.runtime_method_mutates(method)
-      let outcome = if override {
+      let mutating_override = @contracts.runtime_method_mutates(method_name)
+      let outcome = if mutating_override {
         "operator_override"
       } else {
         "read_unverified"
       }
       let detail = "method=" +
-        method +
+        method_name +
         " mode=" +
         self.policy.mode() +
         " outcome=" +
@@ -1141,7 +1141,7 @@ async fn NodeHost::classify_policy(
       Ok(value) => value
       Err(error) => return Err(error)
     }
-    let label = if method == @contracts.METHOD_RUNTIME_SKILL_MIRROR {
+    let label = if method_name == @contracts.METHOD_RUNTIME_SKILL_MIRROR {
       "skill.mirror"
     } else {
       "skill.gc"
@@ -1157,7 +1157,7 @@ async fn NodeHost::classify_policy(
     )
   } else {
     match
-      execution_request_for(method, request.params, self.workspace_root) {
+      execution_request_for(method_name, request.params, self.workspace_root) {
       Ok(Some(value)) => value
       Ok(None) => {
         node_audit(
@@ -1165,7 +1165,7 @@ async fn NodeHost::classify_policy(
           "policy.decision",
           "read_only",
           "method=" +
-          method +
+          method_name +
           " policy_version=" +
           snapshot.version +
           " outcome=control",
@@ -1183,7 +1183,7 @@ async fn NodeHost::classify_policy(
   let decision = @policy.evaluate(context, execution)
   let operation = execution.operation.label()
   let detail = "method=" +
-    method +
+    method_name +
     " operation=" +
     operation +
     " risk=" +
@@ -1209,7 +1209,7 @@ async fn NodeHost::classify_policy(
     }
     @policy.DecisionKind::ApprovalRequired => {
       let binding_run_id = match
-        approval_binding_id(method, request.params, request.client_request_id) {
+        approval_binding_id(method_name, request.params, request.client_request_id) {
         Ok(value) => value
         Err(error) => return Err(error)
       }
@@ -1324,7 +1324,7 @@ pub async fn NodeHost::dispatch(
   request : @transport.HandlerRequest,
   group : @async.TaskGroup[Unit],
 ) -> Result[@json.Json, @contracts.RpcError] {
-  let method = request.rpc_method
+  let method_name = request.rpc_method
   // The policy check runs before the idempotency cache so a revoked, stale or
   // rotated policy cannot be bypassed by replaying a cached mutating request.
   let check = match self.policy_gate(request) {
@@ -1332,20 +1332,20 @@ pub async fn NodeHost::dispatch(
     Err(error) => return Err(error)
   }
   let crid = request.client_request_id
-  match self.cache.lookup(method, crid) {
+  match self.cache.lookup(method_name, crid) {
     Some(value) => return Ok(restamp_policy_metadata(value, check))
     None => ()
   }
   // exec.start has its own durable run record and idempotent start path; every
   // other mutation gets a durable tombstone before it executes, so a lost
   // response followed by a node restart cannot execute it twice.
-  let durable_keyed = @contracts.runtime_method_mutates(method) &&
-    method != @contracts.METHOD_RUNTIME_EXEC_START && crid != ""
+  let durable_keyed = @contracts.runtime_method_mutates(method_name) &&
+    method_name != @contracts.METHOD_RUNTIME_EXEC_START && crid != ""
   if durable_keyed {
-    match self.durable.lookup(method, crid) {
+    match self.durable.lookup(method_name, crid) {
       DurableDone(value) => {
         let restamped = restamp_policy_metadata(value, check)
-        self.cache.remember(method, crid, restamped)
+        self.cache.remember(method_name, crid, restamped)
         return Ok(restamped)
       }
       DurablePending => {
@@ -1353,7 +1353,7 @@ pub async fn NodeHost::dispatch(
           self,
           "policy.idempotency",
           "rejected",
-          "method=" + method + " reason=in_flight_or_result_lost",
+          "method=" + method_name + " reason=in_flight_or_result_lost",
         )
         return Err(
           @contracts.RpcError::new(
@@ -1364,7 +1364,7 @@ pub async fn NodeHost::dispatch(
       }
       DurableMissing => ()
     }
-    match self.durable.begin(method, crid) {
+    match self.durable.begin(method_name, crid) {
       Ok(_) => ()
       Err(_) =>
         return Err(
@@ -1382,15 +1382,15 @@ pub async fn NodeHost::dispatch(
       if durable_keyed {
         // Nothing was reported as executed; drop the tombstone so a corrected
         // retry with the same client_request_id can run.
-        self.durable.abandon(method, crid)
+        self.durable.abandon(method_name, crid)
       }
       return Err(error)
     }
   }
   let stamped = restamp_policy_metadata(value, check)
-  self.cache.remember(method, crid, stamped)
+  self.cache.remember(method_name, crid, stamped)
   if durable_keyed {
-    match self.durable.finish(method, crid, stamped) {
+    match self.durable.finish(method_name, crid, stamped) {
       Ok(_) => ()
       Err(_) => {
         // The tombstone stays `pending` on disk: a restart refuses a second
@@ -1399,7 +1399,7 @@ pub async fn NodeHost::dispatch(
           self,
           "policy.idempotency",
           "degraded",
-          "method=" + method + " reason=result_not_persisted",
+          "method=" + method_name + " reason=result_not_persisted",
         )
       }
     }
@@ -1414,128 +1414,128 @@ async fn NodeHost::dispatch_inner(
   group : @async.TaskGroup[Unit],
   check : PolicyCheckResult?,
 ) -> Result[@json.Json, @contracts.RpcError] {
-  let method = request.rpc_method
-  if method == @contracts.METHOD_RUNTIME_EXEC_START {
+  let method_name = request.rpc_method
+  if method_name == @contracts.METHOD_RUNTIME_EXEC_START {
     return self.exec_start(request, group, check)
   }
-  if method == @contracts.METHOD_RUNTIME_EXEC_STATUS {
+  if method_name == @contracts.METHOD_RUNTIME_EXEC_STATUS {
     return self.exec_status(request)
   }
-  if method == @contracts.METHOD_RUNTIME_EXEC_READ {
+  if method_name == @contracts.METHOD_RUNTIME_EXEC_READ {
     return self.exec_read(request)
   }
-  if method == @contracts.METHOD_RUNTIME_EXEC_CANCEL {
+  if method_name == @contracts.METHOD_RUNTIME_EXEC_CANCEL {
     return self.exec_cancel(request)
   }
-  if method == @contracts.METHOD_RUNTIME_PROCESS_START {
+  if method_name == @contracts.METHOD_RUNTIME_PROCESS_START {
     return self.process_start(request, group, check)
   }
-  if method == @contracts.METHOD_RUNTIME_CREDENTIAL_STATUS {
+  if method_name == @contracts.METHOD_RUNTIME_CREDENTIAL_STATUS {
     return self.credential_status(request)
   }
-  if method == @contracts.METHOD_RUNTIME_CREDENTIAL_LEASE {
+  if method_name == @contracts.METHOD_RUNTIME_CREDENTIAL_LEASE {
     return self.credential_lease(request)
   }
-  if method == @contracts.METHOD_RUNTIME_CREDENTIAL_REVOKE {
+  if method_name == @contracts.METHOD_RUNTIME_CREDENTIAL_REVOKE {
     return self.credential_revoke(request)
   }
-  if method == @contracts.METHOD_RUNTIME_PROCESS_STDIN {
+  if method_name == @contracts.METHOD_RUNTIME_PROCESS_STDIN {
     return self.process_stdin(request)
   }
-  if method == @contracts.METHOD_RUNTIME_PROCESS_STDOUT {
+  if method_name == @contracts.METHOD_RUNTIME_PROCESS_STDOUT {
     return self.process_read(request, "stdout")
   }
-  if method == @contracts.METHOD_RUNTIME_PROCESS_STDERR {
+  if method_name == @contracts.METHOD_RUNTIME_PROCESS_STDERR {
     return self.process_read(request, "stderr")
   }
-  if method == @contracts.METHOD_RUNTIME_PROCESS_EXIT {
+  if method_name == @contracts.METHOD_RUNTIME_PROCESS_EXIT {
     return self.process_exit(request)
   }
-  if method == @contracts.METHOD_RUNTIME_PROCESS_CANCEL {
+  if method_name == @contracts.METHOD_RUNTIME_PROCESS_CANCEL {
     return self.process_cancel(request)
   }
-  if method == @contracts.METHOD_RUNTIME_FS_READ {
+  if method_name == @contracts.METHOD_RUNTIME_FS_READ {
     return self.fs_read(request)
   }
-  if method == @contracts.METHOD_RUNTIME_FS_WRITE {
+  if method_name == @contracts.METHOD_RUNTIME_FS_WRITE {
     return self.fs_write(request)
   }
-  if method == @contracts.METHOD_RUNTIME_FS_MKDIR {
+  if method_name == @contracts.METHOD_RUNTIME_FS_MKDIR {
     return self.fs_mkdir(request)
   }
-  if method == @contracts.METHOD_RUNTIME_FS_REMOVE {
+  if method_name == @contracts.METHOD_RUNTIME_FS_REMOVE {
     return self.fs_remove(request)
   }
-  if method == @contracts.METHOD_RUNTIME_FS_LIST {
+  if method_name == @contracts.METHOD_RUNTIME_FS_LIST {
     return self.fs_list(request)
   }
-  if method == @contracts.METHOD_RUNTIME_FS_STAT {
+  if method_name == @contracts.METHOD_RUNTIME_FS_STAT {
     return self.fs_stat(request)
   }
-  if method == @contracts.METHOD_RUNTIME_PTY_OPEN {
+  if method_name == @contracts.METHOD_RUNTIME_PTY_OPEN {
     return self.pty_open(request, group, check)
   }
-  if method == @contracts.METHOD_RUNTIME_PTY_INPUT {
+  if method_name == @contracts.METHOD_RUNTIME_PTY_INPUT {
     return self.pty_input(request)
   }
-  if method == @contracts.METHOD_RUNTIME_PTY_RESIZE {
+  if method_name == @contracts.METHOD_RUNTIME_PTY_RESIZE {
     return self.pty_resize(request)
   }
-  if method == @contracts.METHOD_RUNTIME_PTY_CLOSE {
+  if method_name == @contracts.METHOD_RUNTIME_PTY_CLOSE {
     return self.pty_close(request)
   }
-  if method == @contracts.METHOD_RUNTIME_PTY_STATUS {
+  if method_name == @contracts.METHOD_RUNTIME_PTY_STATUS {
     return self.pty_status(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_STATUS {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_STATUS {
     return self.git_status(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_DIFF {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_DIFF {
     return self.git_diff(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_LOG {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_LOG {
     return self.git_log(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_SHOW {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_SHOW {
     return self.git_show(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_BRANCHES {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_BRANCHES {
     return self.git_branches(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_BRANCH_CREATE {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_BRANCH_CREATE {
     return self.git_branch_create(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_CHECKOUT {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_CHECKOUT {
     return self.git_checkout(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_WORKTREES {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_WORKTREES {
     return self.git_worktrees(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_WORKTREE_ADD {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_WORKTREE_ADD {
     return self.git_worktree_add(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_WORKTREE_REMOVE {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_WORKTREE_REMOVE {
     return self.git_worktree_remove(request)
   }
-  if method == @contracts.METHOD_RUNTIME_GIT_READ_OUTPUT {
+  if method_name == @contracts.METHOD_RUNTIME_GIT_READ_OUTPUT {
     return self.git_read_output(request)
   }
-  if method == @contracts.METHOD_RUNTIME_SKILL_MIRROR {
+  if method_name == @contracts.METHOD_RUNTIME_SKILL_MIRROR {
     return self.skill_mirror(request.params)
   }
-  if method == @contracts.METHOD_RUNTIME_SKILL_LIST {
+  if method_name == @contracts.METHOD_RUNTIME_SKILL_LIST {
     return self.skill_list(request.params)
   }
-  if method == @contracts.METHOD_RUNTIME_SKILL_INVOKE {
+  if method_name == @contracts.METHOD_RUNTIME_SKILL_INVOKE {
     return self.skill_invoke(request.params)
   }
-  if method == @contracts.METHOD_RUNTIME_SKILL_GC {
+  if method_name == @contracts.METHOD_RUNTIME_SKILL_GC {
     return self.skill_gc(request.params)
   }
   Err(
     @contracts.RpcError::new(
       @contracts.ERR_METHOD_NOT_FOUND,
-      "method not found: " + method,
+      "method not found: " + method_name,
     ),
   )
 }
@@ -1618,7 +1618,7 @@ async fn NodeHost::exec_start(
 }
 
 ///|
-async fn NodeHost::exec_status(
+fn NodeHost::exec_status(
   self : NodeHost,
   request : @transport.HandlerRequest,
 ) -> Result[@json.Json, @contracts.RpcError] {
@@ -1870,7 +1870,7 @@ async fn NodeHost::credential_status(
 ///|
 fn node_credential_reason_of(message : String) -> String {
   let head = match message.find(":") {
-    Some(index) => message[:index.to_int()].to_string()
+    Some(index) => message[:index.to_int()].to_owned()
     None => message
   }
   if head.has_prefix("credential_") {
@@ -2021,7 +2021,7 @@ async fn NodeHost::process_stdin(
 }
 
 ///|
-async fn NodeHost::process_read(
+fn NodeHost::process_read(
   self : NodeHost,
   request : @transport.HandlerRequest,
   stream : String,
@@ -2064,7 +2064,7 @@ fn stop_process_credential_proxy(host : NodeHost, run_id : String) -> Unit {
 }
 
 ///|
-async fn NodeHost::process_exit(
+fn NodeHost::process_exit(
   self : NodeHost,
   request : @transport.HandlerRequest,
 ) -> Result[@json.Json, @contracts.RpcError] {
@@ -2199,7 +2199,7 @@ async fn NodeHost::exec_read(
       got = got + count
     }
     read_bytes = got.to_int64()
-    @utf8.decode_lossy(Bytes::from_fixedarray(buffer, len=got)[:], ignore_bom=false)
+    @utf8.decode_lossy(Bytes::from_array(buffer[:got])[:], ignore_bom=false)
   }
   Ok(
     @contracts.json_object([
@@ -2245,7 +2245,7 @@ async fn NodeHost::fs_read(
   }
   let truncated = text.length() > limit
   let data = if truncated {
-    text[:limit].to_string()
+    text[:limit].to_owned()
   } else {
     text
   }

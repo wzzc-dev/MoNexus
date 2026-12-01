@@ -45,14 +45,6 @@ fn pty_event_string(event : StoredEvent, name : String) -> String {
 }
 
 ///|
-fn pty_event_int(event : StoredEvent, name : String) -> Int {
-  match @contracts.as_object(event.payload) {
-    Some(object) => @contracts.int_field_or(object, name, 0)
-    None => 0
-  }
-}
-
-///|
 fn pty_event_int64(event : StoredEvent, name : String) -> Int64 {
   match @contracts.as_object(event.payload) {
     Some(object) => @contracts.int64_field_or(object, name, 0L)
@@ -177,7 +169,7 @@ async fn pty_open_shell(
 ///|
 async test "pty open, input, resize and close are published through the outbox" {
   let root = @fs.tmpdir(prefix="rt-pty-basic")
-  defer pty_test_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_test_cleanup(root))
   let executor = pty_open_executor(root, "rt-pty-basic")
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let opened = pty_open_shell(
@@ -244,7 +236,7 @@ async test "pty open, input, resize and close are published through the outbox" 
 ///|
 async test "duplicate pty open never spawns a second process" {
   let root = @fs.tmpdir(prefix="rt-pty-idem")
-  defer pty_test_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_test_cleanup(root))
   let executor = pty_open_executor(root, "rt-pty-idem")
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let first = pty_open_shell(
@@ -304,7 +296,7 @@ async test "duplicate pty open never spawns a second process" {
 ///|
 async test "pty transcript replay covers ring eviction with no seq gap" {
   let root = @fs.tmpdir(prefix="rt-pty-gap")
-  defer pty_test_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_test_cleanup(root))
   let limits = @pty_runtime.PtyLimits::new(
     max_event_bytes=64,
     ring_events=1,
@@ -410,7 +402,7 @@ async test "pty transcript replay covers ring eviction with no seq gap" {
 ///|
 async test "pty timeout terminates the process group and never succeeds" {
   let root = @fs.tmpdir(prefix="rt-pty-timeout")
-  defer pty_test_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_test_cleanup(root))
   let executor = pty_open_executor(root, "rt-pty-timeout")
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let opened = pty_open_shell(
@@ -446,7 +438,7 @@ async test "pty timeout terminates the process group and never succeeds" {
 ///|
 async test "pty close kills a long-running session and records cancellation" {
   let root = @fs.tmpdir(prefix="rt-pty-close")
-  defer pty_test_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_test_cleanup(root))
   let executor = pty_open_executor(root, "rt-pty-close")
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let opened = pty_open_shell(
@@ -477,7 +469,7 @@ async test "pty close kills a long-running session and records cancellation" {
 ///|
 async test "pty_close_all finalizes every session at shutdown" {
   let root = @fs.tmpdir(prefix="rt-pty-closeall")
-  defer pty_test_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_test_cleanup(root))
   let executor = pty_open_executor(root, "rt-pty-closeall")
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let _ = pty_open_shell(
@@ -520,7 +512,7 @@ async test "pty_close_all finalizes every session at shutdown" {
 ///|
 async test "pty transcript and events redact secret-named env values" {
   let root = @fs.tmpdir(prefix="rt-pty-redact")
-  defer pty_test_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_test_cleanup(root))
   let executor = pty_open_executor(root, "rt-pty-redact")
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let args : Array[String] = [
@@ -575,7 +567,7 @@ async test "pty transcript and events redact secret-named env values" {
 ///|
 async test "ack and restart do not redeliver pty events" {
   let root = @fs.tmpdir(prefix="rt-pty-ack")
-  defer pty_test_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_test_cleanup(root))
   let executor = pty_open_executor(root, "rt-pty-ack")
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let _ = pty_open_shell(

@@ -353,7 +353,7 @@ async fn local_remove_dir(path : String) -> Result[Unit, EnvFailure] {
 }
 
 ///|
-pub async fn local_runner(
+pub fn local_runner(
   machine_id~ : String,
   home~ : String,
 ) -> DockerRunner {

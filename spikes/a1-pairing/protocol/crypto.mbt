@@ -51,7 +51,7 @@ pub fn is_hex_of_length(text : String, length : Int) -> Bool {
 /// SHA-256 digest as raw bytes.
 pub fn sha256_bytes(data : BytesView) -> Bytes {
   let digest = @crypto.sha256(data)
-  Bytes::from_fixedarray(digest)
+  Bytes::from_array(digest)
 }
 
 ///|
@@ -70,7 +70,7 @@ pub fn sha256_text(text : String) -> String {
 /// HMAC-SHA256. Used for the challenge-response machine credential proof.
 pub fn hmac_sha256(key : BytesView, message : BytesView) -> Bytes {
   let mac = @crypto.hmac(@crypto.SHA256::new(), key, message)
-  Bytes::from_fixedarray(mac)
+  Bytes::from_array(mac)
 }
 
 ///|

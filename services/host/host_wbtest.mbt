@@ -626,7 +626,7 @@ async test "runtime machine requires a registered paired launcher, never SSH" {
     Err(error) =>
       assert_true(error.message.contains("paired transport"))
   }
-  let launcher = @agent.RemoteLauncher::new(start=async fn(_spec) {
+  let launcher = @agent.RemoteLauncher::new(start=fn(_spec) {
     Err("unused in registry test")
   })
   state.register_runtime_agent_launcher(machine_id, launcher)

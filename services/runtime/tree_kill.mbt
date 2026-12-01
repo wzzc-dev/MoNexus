@@ -37,7 +37,7 @@ async fn ps_table() -> Array[(Int, Int)] {
     let parts : Array[String] = []
     for piece in line.split(" ") {
       if piece != "" {
-        parts.push(piece.to_string())
+        parts.push(piece.to_owned())
       }
     }
     if parts.length() >= 2 {

@@ -126,7 +126,7 @@ fn trigger_webhook_config_rate(
 
 ///|
 fn trigger_webhook_content_type_ok(value : String) -> Bool {
-  let lower = value.trim().to_string().to_lower()
+  let lower = value.trim().to_owned().to_lower()
   lower == "application/json" ||
   lower.has_prefix("application/json;") ||
   lower.has_prefix("application/json ")
@@ -139,7 +139,7 @@ fn trigger_webhook_content_length(
   match headers.get(@http.CaseInsensitiveString("Content-Length")) {
     None => Ok(None)
     Some(value) => {
-      let text = value.trim().to_string()
+      let text = value.trim().to_owned()
       if text == "" {
         return Err("Content-Length is empty")
       }
@@ -171,7 +171,7 @@ fn trigger_webhook_concat_bytes(parts : Array[Bytes], total : Int) -> Bytes {
     }
     cursor = cursor + part.length()
   }
-  Bytes::from_fixedarray(out)
+  Bytes::from_array(out)
 }
 
 ///|
@@ -1076,7 +1076,6 @@ async fn trigger_webhook_process(
   }
   let json = @json.parse(
     text,
-    max_nesting_depth=8,
     reject_duplicate_keys=true,
   ) catch {
     _ =>

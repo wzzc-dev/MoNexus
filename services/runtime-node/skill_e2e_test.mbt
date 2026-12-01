@@ -675,7 +675,7 @@ async test "paired node serves skills only through owner Decisions and GC" {
       )
       // A read-only entry executes directly under the current policy; the
       // owner port must never be asked to decide it.
-      let abort_port : @provider_runtime.ApprovalPort = async fn(_request) {
+      let abort_port : @provider_runtime.ApprovalPort = fn(_request) {
         abort("a read-only skill invocation must not create a Decision")
       }
       let read_approval = @provider_runtime.ApprovalContext::new(
@@ -725,7 +725,7 @@ async test "paired node serves skills only through owner Decisions and GC" {
         Err(error) => abort("paired write mirror failed: " + error.message)
       }
       let seen : Ref[Array[@provider_runtime.ApprovalRequest]] = Ref([])
-      let approve_port : @provider_runtime.ApprovalPort = async fn(request) {
+      let approve_port : @provider_runtime.ApprovalPort = fn(request) {
         seen.val.push(request)
         @provider_runtime.ApprovalOutcome::Approved("dec-skill-approve")
       }
@@ -764,7 +764,7 @@ async test "paired node serves skills only through owner Decisions and GC" {
       assert_true(!h.host.audit_text().contains("release 1.0.0"))
       assert_eq(host_audit_count(h.state, "policy.approval_used"), 1)
       // A denied Decision never executes the mirrored write entry.
-      let deny_port : @provider_runtime.ApprovalPort = async fn(request) {
+      let deny_port : @provider_runtime.ApprovalPort = fn(request) {
         let _ = request
         @provider_runtime.ApprovalOutcome::Denied("dec-skill-deny")
       }

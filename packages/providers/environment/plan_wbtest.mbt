@@ -11,7 +11,7 @@ test "plan digest is deterministic and binds the environment id" {
     first.scratch_dir,
     workspace + DEFAULT_SCRATCH_SUFFIX + "env_01ARYZ6S41",
   )
-  assert_true(first.env_file.is_some())
+  assert_true(first.env_file is Some(_))
   assert_eq(first.env_names.length(), 2)
   assert_eq(first.network, "none")
   assert_eq(first.user, "1000:1000")

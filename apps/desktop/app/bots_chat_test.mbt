@@ -1486,7 +1486,7 @@ test "Agent lifecycle uses bot.agent RPC commands and name-only creation" {
     mutated.bot_agents[0].state,
     @contracts.AGENT_LIFECYCLE_SUSPENDED,
   )
-  let (retired, retire_commands) = update_full(
+  let (_retired, retire_commands) = update_full(
     mutated,
     RetireBotAgent("agent_1"),
   )

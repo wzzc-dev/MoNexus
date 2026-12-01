@@ -765,7 +765,7 @@ pub fn trigger_is_expired_at(expires_at : String, now_ms : Int64) -> Bool {
 /// `+00:00`). A3.0 triggers persist UTC only, so the parser rejects other
 /// offsets instead of silently shifting them. Returns Unix milliseconds.
 pub fn trigger_parse_rfc3339_ms(text : String) -> Int64? {
-  let trimmed = text.trim().to_string()
+  let trimmed = text.trim().to_owned()
   let length = trimmed.length()
   if length < 20 {
     return None
@@ -838,7 +838,7 @@ fn parse_fixed_int(text : String, start : Int, width : Int) -> Int? {
   if start + width > text.length() {
     return None
   }
-  let piece = text.substring(start=start, end=start + width)
+  let piece = text[start:start + width].to_owned()
   let value = @string.parse_int(piece) catch { _ => return None }
   Some(value)
 }
@@ -983,7 +983,7 @@ pub fn trigger_event_type_valid(pattern : String) -> Bool {
     return false
   }
   if pattern.has_suffix(".*") {
-    let prefix = pattern.substring(start=0, end=pattern.length() - 2)
+    let prefix = pattern[0:pattern.length() - 2].to_owned()
     if prefix == "" {
       return false
     }
@@ -1038,18 +1038,20 @@ pub fn trigger_verify_is_subset(
 // ---------------------------------------------------------------------------
 
 ///|
+#derive(Eq, Debug)
 pub(all) enum TriggerMatchDecision {
   TriggerMatch
   TriggerNoMatch
   TriggerIgnoreSelf
   TriggerCascadeDepth
-} derive(Eq, Show, Debug)
+}
 
 ///|
 /// Transactional write outcome shared by the trigger store and the host.
 /// `TriggerVersionConflict` and `TriggerNotFound` come from the update CAS;
 /// `TriggerDisabled` / `TriggerExpired` are the re-check inside the fire
 /// transaction (ADR-0014 §6.3).
+#derive(Eq, Debug)
 pub(all) enum TriggerWriteOutcome {
   TriggerApplied
   TriggerVersionConflict
@@ -1057,7 +1059,7 @@ pub(all) enum TriggerWriteOutcome {
   TriggerDuplicate
   TriggerDisabled
   TriggerExpired
-} derive(Eq, Show, Debug)
+}
 
 ///|
 pub fn trigger_write_created(outcome : TriggerWriteOutcome) -> Bool {
@@ -1106,7 +1108,7 @@ pub fn match_event_trigger(
 ///|
 fn trigger_event_type_matches(pattern : String, event_type : String) -> Bool {
   if pattern.has_suffix(".*") {
-    let prefix = pattern.substring(start=0, end=pattern.length() - 1)
+    let prefix = pattern[0:pattern.length() - 1].to_owned()
     return event_type.has_prefix(prefix)
   }
   pattern == event_type
@@ -1169,11 +1171,11 @@ pub fn render_template(
         cursor = cursor + 1
       }
       if close >= 0 {
-        let key = template.substring(start=index + 2, end=close)
+        let key = template[index + 2:close].to_owned()
         let value = match vars.get(key) {
           Some(found) =>
             if found.length() > TRIGGER_RENDER_VALUE_MAX {
-              found.substring(start=0, end=TRIGGER_RENDER_VALUE_MAX)
+              found[0:TRIGGER_RENDER_VALUE_MAX].to_owned()
             } else {
               found
             }
@@ -1191,7 +1193,7 @@ pub fn render_template(
     index = index + 1
   }
   if out.length() > max_len {
-    out.substring(start=0, end=max_len)
+    out[0:max_len].to_owned()
   } else {
     out
   }

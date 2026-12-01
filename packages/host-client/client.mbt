@@ -70,10 +70,10 @@ async fn RpcClient::recv_json(
 pub async fn RpcClient::request(
   self : RpcClient,
   id : String,
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
 ) -> Result[@contracts.RpcResponse, String] {
-  let frame = @contracts.RpcRequest::new(id, method, params).to_json()
+  let frame = @contracts.RpcRequest::new(id, method_name, params).to_json()
   self.conn.send_text(frame.stringify()) catch {
     error => return Err("cannot send request: " + error.to_string())
   }
@@ -162,14 +162,14 @@ pub async fn RpcClient::subscribe(
 pub async fn RpcClient::call_json(
   self : RpcClient,
   client_request_id : String,
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
 ) -> Result[@json.Json, String] {
   // Every request must carry the host's mandatory idempotency key. Injecting it
   // here keeps callers from building a params map that fails with
   // "missing client_request_id" (as events.list did).
   let params = @contracts.with_client_request_id(params, client_request_id)
-  let response = match self.request(client_request_id, method, params) {
+  let response = match self.request(client_request_id, method_name, params) {
     Ok(value) => value
     Err(message) => return Err(message)
   }
@@ -179,7 +179,7 @@ pub async fn RpcClient::call_json(
   }
   match response.result {
     Some(value) => Ok(value)
-    None => Err(method + " returned no result")
+    None => Err(method_name + " returned no result")
   }
 }
 
@@ -190,10 +190,10 @@ pub async fn RpcClient::call_json(
 async fn RpcClient::machine_call(
   self : RpcClient,
   client_request_id : String,
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
 ) -> Result[@json.Json, String] {
-  let response = match self.request(client_request_id, method, params) {
+  let response = match self.request(client_request_id, method_name, params) {
     Ok(value) => value
     Err(message) => return Err(message)
   }
@@ -203,7 +203,7 @@ async fn RpcClient::machine_call(
   }
   match response.result {
     Some(value) => Ok(value)
-    None => Err(method + " returned no result")
+    None => Err(method_name + " returned no result")
   }
 }
 
@@ -319,7 +319,7 @@ pub async fn RpcClient::wait_event(
     }
     match @contracts.parse_notification(json) {
       Ok(notification) =>
-        if notification.method == @contracts.NOTIFICATION_EVENTS_EVENT {
+        if notification.method_name == @contracts.NOTIFICATION_EVENTS_EVENT {
           let payload = match notification.params.get("event") {
             Some(value) => value
             None => return Err("events.event notification has no event field")

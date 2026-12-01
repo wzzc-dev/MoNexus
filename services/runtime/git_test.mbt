@@ -107,22 +107,6 @@ fn git_event_string(event : StoredEvent, name : String) -> String {
 }
 
 ///|
-fn git_event_int(event : StoredEvent, name : String) -> Int {
-  match @contracts.as_object(event.payload) {
-    Some(object) => @contracts.int_field_or(object, name, 0)
-    None => 0
-  }
-}
-
-///|
-fn git_event_int64(event : StoredEvent, name : String) -> Int64 {
-  match @contracts.as_object(event.payload) {
-    Some(object) => @contracts.int64_field_or(object, name, 0L)
-    None => 0L
-  }
-}
-
-///|
 fn git_event_bool(event : StoredEvent, name : String) -> Bool {
   match @contracts.as_object(event.payload) {
     Some(object) => @contracts.bool_field_or(object, name, false)
@@ -168,7 +152,7 @@ async fn git_file_mode(path : String) -> String {
 ///|
 async test "git status, diff, log and show publish durable events and logs" {
   let (dir, root, state_root) = git_setup_repo("rt-git-basic")
-  defer git_test_cleanup(dir)
+  defer @async.protect_from_cancel(() => git_test_cleanup(dir))
   let executor = git_open_executor(state_root, root)
   let status = match executor.git_status() {
     Ok(value) => value
@@ -259,7 +243,7 @@ async test "git status, diff, log and show publish durable events and logs" {
 ///|
 async test "git rejects parent, absolute, symlink and .ssh path escapes" {
   let (dir, root, state_root) = git_setup_repo("rt-git-escape")
-  defer git_test_cleanup(dir)
+  defer @async.protect_from_cancel(() => git_test_cleanup(dir))
   let executor = git_open_executor(state_root, root)
   @fs.mkdir(dir + "/outside", permission=0o700, recursive=true, allow_exist=true)
   @fs.symlink(target=dir + "/outside", root + "/escape")
@@ -325,7 +309,7 @@ async test "git rejects parent, absolute, symlink and .ssh path escapes" {
 ///|
 async test "git worktree add and remove expose lease metadata and never adopt" {
   let (dir, root, state_root) = git_setup_repo("rt-git-worktree")
-  defer git_test_cleanup(dir)
+  defer @async.protect_from_cancel(() => git_test_cleanup(dir))
   let executor = git_open_executor(state_root, root)
   let added = match
     executor.git_worktree_add(
@@ -441,7 +425,7 @@ async test "git worktree add and remove expose lease metadata and never adopt" {
 ///|
 async test "git output is bounded, redacted and readable through the runtime" {
   let (dir, root, state_root) = git_setup_repo("rt-git-bounded")
-  defer git_test_cleanup(dir)
+  defer @async.protect_from_cancel(() => git_test_cleanup(dir))
   let mut big_initial = ""
   let mut big_modified = ""
   let mut index = 0
@@ -547,7 +531,7 @@ async test "git output is bounded, redacted and readable through the runtime" {
 ///|
 async test "git ack and restart do not redeliver events" {
   let (dir, root, state_root) = git_setup_repo("rt-git-ack")
-  defer git_test_cleanup(dir)
+  defer @async.protect_from_cancel(() => git_test_cleanup(dir))
   let executor = git_open_executor(state_root, root)
   let status = match executor.git_status() {
     Ok(value) => value

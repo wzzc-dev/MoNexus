@@ -91,8 +91,6 @@ pub suberror AuthFailure {
   AuthUnauthorized
   AuthRevoked
   AuthRateLimited
-  AuthUnsupportedVersion(Int)
-  AuthMalformed(String)
   AuthStorage(String)
 }
 
@@ -437,6 +435,7 @@ pub async fn PrimaryState::create_pairing_code(
 }
 
 ///|
+#warnings("-result_error_return")
 async fn PrimaryState::pair_locked(
   self : PrimaryState,
   code : String,
@@ -562,6 +561,7 @@ async fn PrimaryState::pair_locked(
 /// Exchange a one-time pairing code for a machine credential. Unknown,
 /// expired, already-used and rate-limited attempts all surface as the same
 /// uniform rejection on the wire; only the audit entry names the reason.
+#warnings("-result_error_return")
 pub async fn PrimaryState::pair(
   self : PrimaryState,
   code : String,
@@ -602,6 +602,7 @@ fn PrimaryState::reject_auth(
 }
 
 ///|
+#warnings("-result_error_return")
 async fn PrimaryState::authenticate_locked(
   self : PrimaryState,
   runtime_id : String,
@@ -714,6 +715,7 @@ async fn PrimaryState::authenticate_locked(
 /// Bearer authentication. Returns `revoked` only when the presented token
 /// matches a revoked credential, so a node holding a revoked token stops
 /// retrying while a wrong token stays a uniform `unauthorized`.
+#warnings("-result_error_return")
 pub async fn PrimaryState::authenticate(
   self : PrimaryState,
   runtime_id : String,
@@ -726,6 +728,7 @@ pub async fn PrimaryState::authenticate(
 }
 
 ///|
+#warnings("-result_error_return")
 async fn PrimaryState::issue_session_locked(
   self : PrimaryState,
   runtime_id : String,
@@ -792,6 +795,7 @@ async fn PrimaryState::issue_session_locked(
 /// Authenticate and open a session. `last_ack_cursor` is the node's durable
 /// outbox cursor; the primary reports its own cursor and whether the node is
 /// ahead of it (a `cursor_gap` diagnostic, never a silent rewind).
+#warnings("-result_error_return")
 pub async fn PrimaryState::open_session(
   self : PrimaryState,
   runtime_id : String,
@@ -813,6 +817,7 @@ pub async fn PrimaryState::open_session(
 ///|
 /// Update session liveness and re-check the credential behind it. A revoked or
 /// expired credential closes the session with `revoked`.
+#warnings("-result_error_return")
 pub async fn PrimaryState::heartbeat(
   self : PrimaryState,
   session_id : String,
@@ -926,6 +931,7 @@ pub async fn PrimaryState::revoke(
 /// one with generation+1. Sessions bound to the old credential are closed, so
 /// the node reconnects with the new token. The plaintext token is returned
 /// once and never logged.
+#warnings("-result_error_return")
 pub async fn PrimaryState::rotate(
   self : PrimaryState,
   runtime_id : String,
@@ -990,6 +996,7 @@ fn PrimaryState::seen_event_index(self : PrimaryState, key : String) -> Int? {
 /// `(runtime_id, run_id, run_seq)`; the ack cursor advances to the outbox
 /// global `seq` and is persisted before it is reported. A duplicate returns
 /// the current cursor without re-appending or re-persisting.
+#warnings("-result_error_return")
 pub async fn PrimaryState::accept_event(
   self : PrimaryState,
   runtime_id : String,

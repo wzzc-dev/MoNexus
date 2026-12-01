@@ -314,8 +314,7 @@ async fn CredentialStore::credential_check_dir(
 }
 
 ///|
-async fn CredentialStore::credential_check_file(
-  self : CredentialStore,
+async fn credential_check_file(
   path : String,
 ) -> Result[Unit, CredentialFailure] {
   let mode = match credential_mode(path) {
@@ -568,7 +567,7 @@ pub async fn CredentialStore::put(
   @fs.chmod(path, 0o600) catch {
     _ => ()
   }
-  match self.credential_check_file(path) {
+  match credential_check_file(path) {
     Ok(_) => Ok(())
     Err(error) => Err(error)
   }
@@ -593,7 +592,7 @@ pub async fn CredentialStore::get(
     return credential_keychain_get(credential_id)
   }
   let path = self.credential_path(credential_id)
-  match self.credential_check_file(path) {
+  match credential_check_file(path) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }

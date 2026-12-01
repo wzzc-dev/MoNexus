@@ -120,7 +120,7 @@ pub fn normalize_relative(path : String) -> Result[String, String] {
 fn absolute_path(root : String, relative : String) -> String {
   if relative == "" {
     root
-  } else if root.ends_with("/") {
+  } else if root.has_suffix("/") {
     root + relative
   } else {
     root + "/" + relative
@@ -130,7 +130,7 @@ fn absolute_path(root : String, relative : String) -> String {
 ///|
 pub fn WorkspaceProvider::root(self : WorkspaceProvider) -> String {
   match self {
-    Local(local) => local.root
+    Local(local_view) => local_view.root
     Ssh(remote) => remote.root
   }
 }
@@ -138,7 +138,7 @@ pub fn WorkspaceProvider::root(self : WorkspaceProvider) -> String {
 ///|
 pub fn WorkspaceProvider::git_root(self : WorkspaceProvider) -> String {
   match self {
-    Local(local) => local.git_root
+    Local(local_view) => local_view.git_root
     Ssh(remote) => remote.git_root
   }
 }
@@ -146,7 +146,7 @@ pub fn WorkspaceProvider::git_root(self : WorkspaceProvider) -> String {
 ///|
 pub fn WorkspaceProvider::is_git(self : WorkspaceProvider) -> Bool {
   match self {
-    Local(local) => local.is_git
+    Local(local_view) => local_view.is_git
     Ssh(remote) => remote.is_git
   }
 }
@@ -156,7 +156,7 @@ pub fn WorkspaceProvider::is_git(self : WorkspaceProvider) -> Bool {
 // ---------------------------------------------------------------------------
 
 ///|
-async fn fs_error(action : String, error : Error) -> @error.ProviderError {
+fn fs_error(action : String, error : Error) -> @error.ProviderError {
   let text = error.to_string()
   let lower = text.to_lower()
   if lower.contains("no such file") || lower.contains("not found") {
@@ -181,7 +181,7 @@ fn kind_label(kind : @fs.FileKind) -> String {
 }
 
 ///|
-struct CmdResult {
+priv struct CmdResult {
   exit_code : Int
   stdout : String
   stderr : String
@@ -472,7 +472,7 @@ pub async fn WorkspaceProvider::list(
       return Err(ws_error(@error.ProviderErrorKind::Internal, message))
   }
   match self {
-    Local(local) => local_list(local, relative)
+    Local(local_view) => local_list(local_view, relative)
     Ssh(remote) => {
       let base = absolute_path(remote.root, relative)
       let script = [
@@ -543,7 +543,7 @@ pub async fn WorkspaceProvider::stat(
       return Err(ws_error(@error.ProviderErrorKind::Internal, message))
   }
   match self {
-    Local(local) => local_stat(local, relative)
+    Local(local_view) => local_stat(local_view, relative)
     Ssh(remote) => {
       let abs = absolute_path(remote.root, relative)
       let script = [
@@ -601,8 +601,8 @@ pub async fn WorkspaceProvider::read_text(
     )
   }
   match self {
-    Local(local) => {
-      let abs = absolute_path(local.root, relative)
+    Local(local_view) => {
+      let abs = absolute_path(local_view.root, relative)
       let data = @fs.read_file(abs) catch {
         error => return Err(fs_error("cannot read file", error))
       }
@@ -651,8 +651,8 @@ pub async fn WorkspaceProvider::write_text(
     )
   }
   match self {
-    Local(local) => {
-      let abs = absolute_path(local.root, relative)
+    Local(local_view) => {
+      let abs = absolute_path(local_view.root, relative)
       let suffix = @random.Rand::chacha8().int(limit=1_000_000_000)
       let temp = abs + ".monexus-tmp-" + suffix.to_string()
       @fs.write_file(
@@ -702,7 +702,7 @@ pub async fn WorkspaceProvider::write_text(
 }
 
 ///|
-pub async fn WorkspaceProvider::move(
+pub async fn WorkspaceProvider::move_path(
   self : WorkspaceProvider,
   from_path : String,
   to_path : String,
@@ -723,9 +723,9 @@ pub async fn WorkspaceProvider::move(
     )
   }
   match self {
-    Local(local) => {
-      let from = absolute_path(local.root, from_rel)
-      let to = absolute_path(local.root, to_rel)
+    Local(local_view) => {
+      let from = absolute_path(local_view.root, from_rel)
+      let to = absolute_path(local_view.root, to_rel)
       @fs.rename(from, to, replace=false) catch {
         error => return Err(fs_error("cannot move path", error))
       }
@@ -770,8 +770,8 @@ pub async fn WorkspaceProvider::remove(
     )
   }
   match self {
-    Local(local) => {
-      let abs = absolute_path(local.root, relative)
+    Local(local_view) => {
+      let abs = absolute_path(local_view.root, relative)
       let kind = @fs.kind(abs, follow_symlink=false) catch {
         error => return Err(fs_error("cannot stat path", error))
       }
@@ -826,7 +826,7 @@ async fn run_git(
     git_args.push(arg)
   }
   match provider {
-    Local(local) => run_local(git_args, local.root, timeout_seconds)
+    Local(local_view) => run_local(git_args, local_view.root, timeout_seconds)
     Ssh(remote) =>
       match
         @ssh.run(
@@ -859,7 +859,7 @@ pub fn parse_git_status(raw : String, is_git : Bool) -> GitStatusInfo {
       continue
     }
     if line.has_prefix("## ") {
-      let header = line.substring(start=3)
+      let header = line[3:].to_owned()
       let tracked = match header.split_once("...") {
         Some((local_branch, rest)) => {
           upstream = match rest.split_once(" ") {
@@ -878,16 +878,16 @@ pub fn parse_git_status(raw : String, is_git : Bool) -> GitStatusInfo {
           match close {
             Some(end) =>
               if end > index {
-                let details = line.substring(start=index + 1, end=end)
+                let details = line[index + 1:end].to_owned()
                 for part in details.split(",") {
                   let piece = part.trim().to_owned()
                   if piece.has_prefix("ahead ") {
-                    ahead = @string.parse_int(piece.substring(start=6)) catch {
+                    ahead = @string.parse_int(piece[6:].to_owned()) catch {
                       _ => 0
                     }
                   }
                   if piece.has_prefix("behind ") {
-                    behind = @string.parse_int(piece.substring(start=7)) catch {
+                    behind = @string.parse_int(piece[7:].to_owned()) catch {
                       _ => 0
                     }
                   }
@@ -903,9 +903,9 @@ pub fn parse_git_status(raw : String, is_git : Bool) -> GitStatusInfo {
     if line.length() < 3 {
       continue
     }
-    let index_status = line.substring(start=0, end=1)
-    let worktree_status = line.substring(start=1, end=2)
-    let path_text = line.substring(start=3)
+    let index_status = line[0:1].to_owned()
+    let worktree_status = line[1:2].to_owned()
+    let path_text = line[3:].to_owned()
     let path = match path_text.split_once(" -> ") {
       Some((_, new_path)) => new_path.to_owned()
       None => path_text
@@ -1413,8 +1413,8 @@ pub async fn WorkspaceProvider::run_terminal(
   output : @aqueue.Queue[TerminalEvent],
 ) -> Unit {
   match self {
-    Local(local) =>
-      run_local_terminal(local, command, rows, cols, input, output)
+    Local(local_view) =>
+      run_local_terminal(local_view, command, rows, cols, input, output)
     Ssh(remote) =>
       run_ssh_terminal(remote, session_name, command, rows, cols, input, output)
   }
@@ -1595,13 +1595,13 @@ fn parse_durable_poll(text : String) -> DurablePoll {
       alive = true
     } else if line.has_prefix("__EXIT__") {
       exited = true
-      let code = @string.parse_int(line.substring(start=8).trim()) catch {
+      let code = @string.parse_int(line[8:].to_owned().trim()) catch {
         _ => -1
       }
       exit_code = code
     } else if line.has_prefix("__DEAD__") {
       dead = true
-      let code = @string.parse_int(line.substring(start=8).trim()) catch {
+      let code = @string.parse_int(line[8:].to_owned().trim()) catch {
         _ => -1
       }
       dead_status = code
@@ -1616,7 +1616,7 @@ fn parse_durable_poll(text : String) -> DurablePoll {
 ///|
 fn replace_home_prefix(path : String, home : String) -> String {
   if path.has_prefix("$HOME") {
-    home + path.substring(start=5)
+    home + path[5:].to_owned()
   } else {
     path
   }
@@ -1696,9 +1696,9 @@ pub async fn WorkspaceProvider::durable_start(
   let mut resolved_log = log_path
   let mut resolved_exit = exit_path
   for line in result.stdout.split("\n") {
-    let line = line.to_string()
+    let line = line.to_owned()
     if line.has_prefix("__HOME__") {
-      let home = line.substring(start=8).trim_end(chars="\r").to_owned()
+      let home = line[8:].to_owned().trim_end(chars="\r").to_owned()
       if home != "" && home != "~" {
         resolved_log = replace_home_prefix(log_path, home)
         resolved_exit = replace_home_prefix(exit_path, home)

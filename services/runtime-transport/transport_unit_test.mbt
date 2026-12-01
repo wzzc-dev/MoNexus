@@ -22,8 +22,6 @@ fn test_auth_label(result : Result[AuthGrant, AuthFailure]) -> String {
     Err(AuthUnauthorized) => "unauthorized"
     Err(AuthRevoked) => "revoked"
     Err(AuthRateLimited) => "rate_limited"
-    Err(AuthUnsupportedVersion(_)) => "unsupported_version"
-    Err(AuthMalformed(reason)) => "malformed:" + reason
     Err(AuthStorage(reason)) => "storage:" + reason
   }
 }
@@ -435,15 +433,15 @@ test "source hosts are normalized for rate limiting" {
 ///|
 test "handler registry refuses reserved and duplicate methods" {
   let registry = HandlerRegistry::new()
-  match registry.register(METHOD_HEARTBEAT, async fn(_request) { Ok(@contracts.json_string("ok")) }) {
+  match registry.register(METHOD_HEARTBEAT, fn(_request) { Ok(@contracts.json_string("ok")) }) {
     Ok(_) => assert_true(false)
     Err(message) => assert_true(message.contains("reserved"))
   }
-  match registry.register("demo.echo", async fn(_request) { Ok(@contracts.json_string("ok")) }) {
+  match registry.register("demo.echo", fn(_request) { Ok(@contracts.json_string("ok")) }) {
     Ok(_) => assert_true(true)
     Err(_) => assert_true(false)
   }
-  match registry.register("demo.echo", async fn(_request) { Ok(@contracts.json_string("ok")) }) {
+  match registry.register("demo.echo", fn(_request) { Ok(@contracts.json_string("ok")) }) {
     Ok(_) => assert_true(false)
     Err(message) => assert_true(message.contains("already"))
   }
@@ -612,7 +610,7 @@ test "state snapshot json round-trips and rejects unknown versions" {
 }
 
 ///|
-async fn test_doctor_reports_support_and_limitations() -> Unit {
+fn test_doctor_reports_support_and_limitations() -> Unit raise {
   let report = doctor()
   assert_true(report.supported == doctor_supported())
   assert_true(report.openssl_available)

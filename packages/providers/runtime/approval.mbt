@@ -249,8 +249,7 @@ pub fn ApprovalRequest::detail(self : ApprovalRequest) -> String {
 }
 
 ///|
-struct ApprovalBinding {
-  operation : String
+priv struct ApprovalBinding {
   run_id : String
   digest : String
   policy_version : String
@@ -280,7 +279,6 @@ fn approval_binding_from_error(
     return None
   }
   Some({
-    operation: @contracts.string_field_or(object, "operation", ""),
     run_id: @contracts.string_field_or(object, "run_id", ""),
     digest,
     policy_version: @contracts.string_field_or(

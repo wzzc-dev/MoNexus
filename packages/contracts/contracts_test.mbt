@@ -21,13 +21,13 @@ test "rfc3339 formatting is UTC with milliseconds" {
 
 ///|
 test "rpc request round-trips and carries client_request_id" {
-  let params = status_params("cid-1")
+  let params = @contracts.status_params("cid-1")
   let request = RpcRequest::new("r1", METHOD_HOST_STATUS, params)
   let parsed = @json.parse(request.to_json().stringify())
   match parse_request(parsed) {
     Ok(value) => {
       assert_eq(value.id, "r1")
-      assert_eq(value.method, METHOD_HOST_STATUS)
+      assert_eq(value.method_name, METHOD_HOST_STATUS)
       assert_eq(client_request_id(value.params), Some("cid-1"))
     }
     Err(message) => fail("parse_request failed: " + message)
@@ -43,7 +43,7 @@ test "rpc notifications and error responses decode" {
   let parsed = @json.parse(notification.to_json().stringify())
   assert_eq(is_notification(parsed), true)
   match parse_notification(parsed) {
-    Ok(value) => assert_eq(value.method, NOTIFICATION_EVENTS_EVENT)
+    Ok(value) => assert_eq(value.method_name, NOTIFICATION_EVENTS_EVENT)
     Err(message) => fail("parse_notification failed: " + message)
   }
   let error = RpcError::new(ERR_INVALID_PARAMS, "bad params")
@@ -176,9 +176,9 @@ test "new ids are unique within one millisecond" {
 test "workspace params use the wire target and local default" {
   let remote = workspace_open_params("cid", "mch_1", "/tmp/project")
   assert_eq(workspace_open_target(remote), "mch_1")
-  let local = workspace_open_params("cid", "", "/tmp/project")
-  assert_eq(workspace_open_target(local), "")
-  match workspace_root_param(local) {
+  let local_params = workspace_open_params("cid", "", "/tmp/project")
+  assert_eq(workspace_open_target(local_params), "")
+  match workspace_root_param(local_params) {
     Ok(root) => assert_eq(root, "/tmp/project")
     Err(message) => fail("workspace_root_param failed: " + message)
   }

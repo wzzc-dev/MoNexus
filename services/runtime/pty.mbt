@@ -185,12 +185,9 @@ struct PtyRecovered {
   started_at : String
   mut terminal : Bool
   mut status : String
-  mut stop_reason : String
   mut success : Bool
   mut cancelled : Bool
   mut timed_out : Bool
-  mut exit_code : Int
-  mut signal : Int
   mut output_seq : Int64
   mut output_dropped : Bool
   mut log_bytes : Int64
@@ -370,7 +367,7 @@ async fn RuntimeExecutor::resolve_pty_cwd(
     if requested == root {
       ""
     } else if requested.has_prefix(root + "/") {
-      match normalize_rooted_path(requested.substring(start=root.length() + 1)) {
+      match normalize_rooted_path(requested[root.length() + 1:].to_owned()) {
         Ok(value) => value
         Err(message) => return Err(runtime_invalid("path_denied", message))
       }
@@ -386,7 +383,7 @@ async fn RuntimeExecutor::resolve_pty_cwd(
       if real == root {
         ""
       } else if real.has_prefix(root + "/") {
-        match normalize_rooted_path(real.substring(start=root.length() + 1)) {
+        match normalize_rooted_path(real[root.length() + 1:].to_owned()) {
           Ok(value) => value
           Err(message) => return Err(runtime_invalid("path_denied", message))
         }
@@ -533,12 +530,9 @@ fn pty_recovered_from_opened(event : StoredEvent) -> PtyRecovered {
     started_at,
     terminal: false,
     status: "",
-    stop_reason: "",
     success: false,
     cancelled: false,
     timed_out: false,
-    exit_code: -1,
-    signal: 0,
     output_seq: 0L,
     output_dropped: false,
     log_bytes: 0L,
@@ -563,12 +557,9 @@ fn pty_recovered_apply_terminal(record : PtyRecovered, event : StoredEvent) -> U
     "status",
     @contracts.RUN_STATUS_LOST,
   )
-  record.stop_reason = @contracts.string_field_or(payload, "stop_reason", "")
   record.success = @contracts.bool_field_or(payload, "success", false)
   record.cancelled = @contracts.bool_field_or(payload, "cancelled", false)
   record.timed_out = @contracts.bool_field_or(payload, "timed_out", false)
-  record.exit_code = @contracts.int_field_or(payload, "exit_code", -1)
-  record.signal = @contracts.int_field_or(payload, "signal", 0)
   record.output_seq = @contracts.int64_field_or(
     payload,
     "output_seq",
@@ -633,7 +624,6 @@ async fn RuntimeExecutor::recover_pty(
       }
       record.terminal = true
       record.status = @contracts.RUN_STATUS_LOST
-      record.stop_reason = STOP_REASON_HOST_RESTARTED
       record.success = false
       record.cancelled = false
       record.timed_out = false
@@ -652,7 +642,7 @@ fn RuntimeExecutor::state_relative(self : RuntimeExecutor, path : String) -> Str
   if path == root {
     ""
   } else if path.has_prefix(root + "/") {
-    path.substring(start=root.length() + 1)
+    path[root.length() + 1:].to_owned()
   } else {
     ""
   }
@@ -673,7 +663,7 @@ async fn RuntimeExecutor::pty_publish_output(
     return Ok(())
   }
   let preview = if event.data.length() > PREVIEW_CHARS.to_int() {
-    event.data[:PREVIEW_CHARS.to_int()].to_string()
+    event.data[:PREVIEW_CHARS.to_int()].to_owned()
   } else {
     event.data
   }
@@ -1527,7 +1517,7 @@ async fn RuntimeExecutor::pty_read_recovered_log(
     }
     got = got + count
   }
-  let bytes = Bytes::from_fixedarray(buffer, len=got)
+  let bytes = Bytes::from_array(buffer[:got])
   Ok({
     session_id: record.session_id,
     offset,

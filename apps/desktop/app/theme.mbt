@@ -79,7 +79,6 @@ priv struct Palette {
   on_ink : @core.Color
   accent : @core.Color
   accent_soft : @core.Color
-  on_accent : @core.Color
   success : @core.Color
   warning : @core.Color
   danger : @core.Color
@@ -87,7 +86,6 @@ priv struct Palette {
   code_bg : @core.Color
   /// The one elevation shadow used by floating layers. Kept in the palette so
   /// light and dark resolve to the same structure without a glow.
-  shadow : @core.Color
   is_dark : Bool
 }
 
@@ -115,13 +113,11 @@ fn palette_for(mode : ThemeMode) -> Palette {
         on_ink: rgb8(23, 22, 16),
         accent: rgb8(128, 153, 170),
         accent_soft: rgb8(128, 153, 170).mix(surface, 0.82),
-        on_accent: rgb8(16, 16, 13),
         success: rgb8(127, 161, 132),
         warning: rgb8(195, 154, 91),
         danger: rgb8(193, 120, 107),
         info: rgb8(128, 153, 170),
         code_bg: rgb8(20, 19, 15),
-        shadow: rgb8(0, 0, 0).multiply_alpha(0.52),
         is_dark: true,
       }
     }
@@ -146,13 +142,11 @@ fn palette_for(mode : ThemeMode) -> Palette {
         on_ink: rgb8(255, 254, 251),
         accent: rgb8(90, 113, 131),
         accent_soft: rgb8(90, 113, 131).mix(paper, 0.88),
-        on_accent: rgb8(255, 254, 251),
         success: rgb8(75, 115, 86),
         warning: rgb8(152, 107, 36),
         danger: rgb8(154, 71, 60),
         info: rgb8(90, 113, 131),
         code_bg: rgb8(247, 244, 238),
-        shadow: rgb8(0, 0, 0).multiply_alpha(0.16),
         is_dark: false,
       }
     }
@@ -255,10 +249,6 @@ fn ui_accent_soft() -> @core.Color {
   palette_state.val.accent_soft
 }
 
-///|
-fn ui_on_accent() -> @core.Color {
-  palette_state.val.on_accent
-}
 
 ///|
 fn ui_success() -> @core.Color {
@@ -285,10 +275,6 @@ fn ui_code_bg() -> @core.Color {
   palette_state.val.code_bg
 }
 
-///|
-fn ui_shadow() -> @core.Color {
-  palette_state.val.shadow
-}
 
 ///|
 fn ui_family() -> @core.FontFamilyStack {

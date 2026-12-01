@@ -52,7 +52,7 @@ async fn pty_proc_list() -> Array[ProcStat] {
     let parts : Array[String] = []
     for piece in line.split(" ") {
       if piece != "" {
-        parts.push(piece.to_string())
+        parts.push(piece.to_owned())
       }
     }
     if parts.length() < 3 {

@@ -288,7 +288,7 @@ pub fn bots_permission_set_hash(values : Array[String]) -> String {
 /// Bound an inline Chat transcript body to `CHAT_MESSAGE_BODY_CAP`.
 pub fn chat_message_body_bounded(text : String) -> String {
   if text.length() > CHAT_MESSAGE_BODY_CAP {
-    text.substring(start=0, end=CHAT_MESSAGE_BODY_CAP)
+    text[0:CHAT_MESSAGE_BODY_CAP].to_owned()
   } else {
     text
   }

@@ -264,7 +264,7 @@ pub struct RuntimeExecutor {
 
 ///|
 /// Rebuild one run's state from the replay of its events.
-struct RecoveredRun {
+priv struct RecoveredRun {
   mut info : RunInfo
   mut has_terminal : Bool
   mut stdout_bytes : Int64
@@ -833,7 +833,7 @@ fn bounded_message(text : String) -> String {
   if redacted.length() <= 400 {
     redacted
   } else {
-    redacted[:400].to_string() + "...[truncated]"
+    redacted[:400].to_owned() + "...[truncated]"
   }
 }
 
@@ -1168,8 +1168,8 @@ async fn RuntimeExecutor::record_chunk(
   match split_at {
     Some(index) => {
       let cut = index.to_int() + 1
-      complete = combined[:cut].to_string()
-      rest = combined[cut:].to_string()
+      complete = combined[:cut].to_owned()
+      rest = combined[cut:].to_owned()
     }
     None => ()
   }
@@ -1178,11 +1178,11 @@ async fn RuntimeExecutor::record_chunk(
     // tail so memory and latency stay bounded.
     let keep = 1_024
     let cut = rest.length() - keep
-    complete = complete + rest[:cut].to_string() + "\n"
-    rest = rest[cut:].to_string()
+    complete = complete + rest[:cut].to_owned() + "\n"
+    rest = rest[cut:].to_owned()
   }
   set_carry(slot, stream, rest)
-  let logged = self.redact_buffer(slot, stream, complete)
+  let logged = redact_buffer(slot, stream, complete)
   if logged != "" {
     self.append_stream_text(slot, run_id, stream, logged)
   }
@@ -1206,7 +1206,7 @@ async fn RuntimeExecutor::flush_carry(
     return
   }
   set_carry(slot, stream, "")
-  let logged = self.redact_buffer(slot, stream, carry)
+  let logged = redact_buffer(slot, stream, carry)
   if logged != "" {
     self.append_stream_text(slot, run_id, stream, logged)
   }
@@ -1214,8 +1214,7 @@ async fn RuntimeExecutor::flush_carry(
 
 ///|
 /// Redact a multi-line buffer, mutating the per-stream PEM state.
-fn RuntimeExecutor::redact_buffer(
-  self : RuntimeExecutor,
+fn redact_buffer(
   slot : RunSlot,
   stream : String,
   text : String,
@@ -1223,7 +1222,7 @@ fn RuntimeExecutor::redact_buffer(
   let mut in_pem = in_pem_of(slot, stream)
   let mut out = ""
   for raw in text.split("\n") {
-    let line = raw.to_string()
+    let line = raw.to_owned()
     if line == "" {
       continue
     }
@@ -1259,7 +1258,7 @@ async fn RuntimeExecutor::append_stream_text(
   let mut to_write = text
   let mut truncated_now = false
   if text.length().to_int64() > budget {
-    to_write = text[:budget.to_int()].to_string()
+    to_write = text[:budget.to_int()].to_owned()
     truncated_now = true
   }
   let path = stream_path(slot, stream)
@@ -1298,7 +1297,7 @@ async fn RuntimeExecutor::append_stream_text(
       EVENT_EXEC_STDERR
     }
     let preview = if to_write.length() > PREVIEW_CHARS {
-      to_write[:PREVIEW_CHARS].to_string()
+      to_write[:PREVIEW_CHARS].to_owned()
     } else {
       to_write
     }
@@ -1459,8 +1458,7 @@ async fn RuntimeExecutor::finalize(
 }
 
 ///|
-async fn RuntimeExecutor::wait_finished(
-  self : RuntimeExecutor,
+async fn wait_finished(
   slot : RunSlot,
   timeout_ms : Int64,
 ) -> Bool {
@@ -1491,7 +1489,7 @@ pub async fn RuntimeExecutor::cancel(
     Some(proc) => proc.cancel()
     None => ()
   }
-  if self.wait_finished(slot, CANCEL_WAIT_TIMEOUT_MS) {
+  if wait_finished(slot, CANCEL_WAIT_TIMEOUT_MS) {
     return Ok(slot.info.val)
   }
   // The supervisor did not finalize in time. Do not claim success; record a
@@ -1528,7 +1526,7 @@ pub async fn RuntimeExecutor::wait_for_terminal(
     Some(value) => value
     None => return None
   }
-  if self.wait_finished(slot, timeout_ms) {
+  if wait_finished(slot, timeout_ms) {
     Some(slot.info.val)
   } else {
     None

@@ -66,24 +66,24 @@ pub async fn read_frame(tls : @tls.Tls) -> @json.Json raise {
   }
   let value = @json.parse(
     text,
-    max_nesting_depth=MAX_JSON_DEPTH,
     reject_duplicate_keys=true,
   ) catch {
     _ => raise FrameMalformed("frame is not valid JSON")
   }
-  match value.as_object() {
-    Some(_) => value
-    None => raise FrameNotObject
+  match value {
+    @json.Json::Object(_) => value
+    _ => raise FrameNotObject
   }
 }
 
 ///|
 /// Encode one frame to bytes without writing it. Bounded by the same 64 KiB
 /// cap; used by tests and by callers that need the exact wire bytes.
+#warnings("-result_error_return")
 pub fn encode_frame(value : @json.Json) -> Result[Bytes, FrameError] {
-  match value.as_object() {
-    Some(_) => ()
-    None => return Err(FrameNotObject)
+  match value {
+    @json.Json::Object(_) => ()
+    _ => return Err(FrameNotObject)
   }
   let body = @utf8.encode(value.stringify())
   if body.length() == 0 {

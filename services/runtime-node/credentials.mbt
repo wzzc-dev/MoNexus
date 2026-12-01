@@ -694,7 +694,7 @@ pub fn node_random_token() -> String {
   for index in 0..<32 {
     bytes.set(index, rand.int(limit=256).to_byte())
   }
-  @hex.encode(Bytes::from_fixedarray(bytes).exact_view())
+  @hex.encode(Bytes::from_array(bytes).exact_view())
 }
 
 ///|

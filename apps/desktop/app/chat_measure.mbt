@@ -30,7 +30,7 @@ pub fn chat_publish_measured_content(
 /// Passthrough wrapper that records the measured height of the Chat
 /// transcript. It has no visual effect; the scroll view above it owns clipping
 /// and the viewport offset.
-struct ChatThreadMeasure {
+priv struct ChatThreadMeasure {
   chat_id : String
 }
 

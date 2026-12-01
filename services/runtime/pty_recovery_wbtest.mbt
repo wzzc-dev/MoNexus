@@ -51,7 +51,7 @@ async fn pty_recovery_terminal_field(
 ///|
 async test "restart finalizes an interrupted pty session as lost exactly once" {
   let root = @fs.tmpdir(prefix="rt-pty-recovery")
-  defer pty_recovery_cleanup(root)
+  defer @async.protect_from_cancel(() => pty_recovery_cleanup(root))
   let state = match RuntimeState::open(root) {
     Ok(value) => value
     Err(message) => fail("cannot open state: " + message)

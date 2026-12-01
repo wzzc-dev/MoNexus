@@ -74,17 +74,17 @@ pub fn RpcError::from_json(json : @json.Json) -> RpcError? {
 ///|
 pub(all) struct RpcRequest {
   id : String
-  method : String
+  method_name : String
   params : Map[String, @json.Json]
 }
 
 ///|
 pub fn RpcRequest::new(
   id : String,
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
 ) -> RpcRequest {
-  { id, method, params, }
+  { id, method_name, params, }
 }
 
 ///|
@@ -92,30 +92,30 @@ pub fn RpcRequest::to_json(self : RpcRequest) -> @json.Json {
   json_object([
     ("jsonrpc", json_string(JSONRPC_VERSION)),
     ("id", json_string(self.id)),
-    ("method", json_string(self.method)),
+    ("method", json_string(self.method_name)),
     ("params", @json.Json::object(self.params)),
   ])
 }
 
 ///|
 pub(all) struct RpcNotification {
-  method : String
+  method_name : String
   params : Map[String, @json.Json]
 }
 
 ///|
 pub fn RpcNotification::new(
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
 ) -> RpcNotification {
-  { method, params, }
+  { method_name, params, }
 }
 
 ///|
 pub fn RpcNotification::to_json(self : RpcNotification) -> @json.Json {
   json_object([
     ("jsonrpc", json_string(JSONRPC_VERSION)),
-    ("method", json_string(self.method)),
+    ("method", json_string(self.method_name)),
     ("params", @json.Json::object(self.params)),
   ])
 }
@@ -161,7 +161,7 @@ pub fn parse_request(json : @json.Json) -> Result[RpcRequest, String] {
     Some(value) => value
     None => return Err("request id must be a string")
   }
-  let method = match string_field(object, "method") {
+  let method_name = match string_field(object, "method") {
     Some(value) => value
     None => return Err("missing method")
   }
@@ -169,7 +169,7 @@ pub fn parse_request(json : @json.Json) -> Result[RpcRequest, String] {
     Some(value) => value
     None => return Err("params must be an object")
   }
-  Ok({ id, method, params, })
+  Ok({ id, method_name, params, })
 }
 
 ///|
@@ -186,7 +186,7 @@ pub fn parse_notification(json : @json.Json) -> Result[RpcNotification, String] 
   if object.contains("id") {
     return Err("notification must not carry an id")
   }
-  let method = match string_field(object, "method") {
+  let method_name = match string_field(object, "method") {
     Some(value) => value
     None => return Err("missing method")
   }
@@ -194,7 +194,7 @@ pub fn parse_notification(json : @json.Json) -> Result[RpcNotification, String] 
     Some(value) => value
     None => return Err("params must be an object")
   }
-  Ok({ method, params, })
+  Ok({ method_name, params, })
 }
 
 ///|
@@ -265,8 +265,8 @@ pub fn with_client_request_id(
 }
 
 ///|
-pub fn method_not_found_error(method : String) -> RpcError {
-  RpcError::new(ERR_METHOD_NOT_FOUND, "method not found: " + method)
+pub fn method_not_found_error(method_name : String) -> RpcError {
+  RpcError::new(ERR_METHOD_NOT_FOUND, "method not found: " + method_name)
 }
 
 ///|

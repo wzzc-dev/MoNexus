@@ -1,7 +1,7 @@
 ///|
 async test "create runs pinned argv, removes the secret env file and keeps 0700 dirs" {
   let root = @fs.tmpdir(prefix="env-create")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -67,7 +67,7 @@ async test "create runs pinned argv, removes the secret env file and keeps 0700 
 ///|
 async test "pull failure cleans up and never reaches create" {
   let root = @fs.tmpdir(prefix="env-pull-fail")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -96,7 +96,7 @@ async test "pull failure cleans up and never reaches create" {
 ///|
 async test "pull timeout reports timeout after a clean reverse cleanup" {
   let root = @fs.tmpdir(prefix="env-pull-timeout")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -118,7 +118,7 @@ async test "pull timeout reports timeout after a clean reverse cleanup" {
 ///|
 async test "docker unreachable mid-create is reported as an unverified orphan" {
   let root = @fs.tmpdir(prefix="env-unreachable")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -150,7 +150,7 @@ async test "docker unreachable mid-create is reported as an unverified orphan" {
 ///|
 async test "a same-named container with foreign labels is never removed" {
   let root = @fs.tmpdir(prefix="env-foreign")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -180,7 +180,7 @@ async test "a same-named container with foreign labels is never removed" {
 ///|
 async test "start adopts a labelled container and refuses a foreign one" {
   let root = @fs.tmpdir(prefix="env-start")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -227,7 +227,7 @@ async test "start adopts a labelled container and refuses a foreign one" {
 ///|
 async test "stop keeps the container and refuses a foreign name" {
   let root = @fs.tmpdir(prefix="env-stop")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -266,7 +266,7 @@ async test "stop keeps the container and refuses a foreign name" {
 ///|
 async test "destroy is idempotent, removes only the managed name and redacts output" {
   let root = @fs.tmpdir(prefix="env-destroy")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -319,7 +319,7 @@ async test "destroy is idempotent, removes only the managed name and redacts out
 ///|
 async test "exec verifies ownership, keeps argv separate and never fakes success" {
   let root = @fs.tmpdir(prefix="env-exec")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -397,7 +397,7 @@ async test "exec verifies ownership, keeps argv separate and never fakes success
 ///|
 async test "exec timeout and cancellation TERM the container process group" {
   let root = @fs.tmpdir(prefix="env-exec-group")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
@@ -508,7 +508,7 @@ async test "exec timeout and cancellation TERM the container process group" {
 ///|
 async test "doctor is read-only and reports missing containers as unhealthy" {
   let root = @fs.tmpdir(prefix="env-doctor")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }

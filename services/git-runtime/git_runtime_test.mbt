@@ -323,7 +323,7 @@ async test "output and the operation log are bounded" {
     let _ = status_of(rt)
   }
   let log_status = rt.log_status()
-  assert_true(log_status.path.starts_with(state + "/"))
+  assert_true(log_status.path.has_prefix(state + "/"))
   assert_true(log_status.bytes <= 1_024L)
   assert_true(log_status.truncated)
 }
@@ -414,7 +414,7 @@ async test "worktrees expose lease metadata and never adopt an existing path" {
   assert_true(first.registered)
   assert_true(first.branch == "wt-branch")
   assert_true(first.head != "")
-  assert_true(first.path.starts_with(root + "/"))
+  assert_true(first.path.has_prefix(root + "/"))
   let listed = match rt.worktrees() {
     Ok(value) => value
     Err(_) => {

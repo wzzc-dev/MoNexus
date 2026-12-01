@@ -13,6 +13,8 @@ import {
   "moonbitlang/core/env",
 } for "test"
 
+warnings = "-test_unqualified_package"
+
 supported_targets = "native"
 
 options(

@@ -82,6 +82,6 @@ fn bounded_runtime_message(text : String) -> String {
   if redacted.length() <= 512 {
     redacted
   } else {
-    redacted[:512].to_string() + "...[truncated]"
+    redacted[:512].to_owned() + "...[truncated]"
   }
 }

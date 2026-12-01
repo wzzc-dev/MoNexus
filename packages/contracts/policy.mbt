@@ -293,7 +293,7 @@ fn redact_line(line : String) -> String {
   }
   // Keep only the prefix before the credential-bearing token and redact the
   // rest of the line: over-redaction is preferable to leaking a value.
-  let head = if first_at > 0 { line.substring(start=0, end=first_at) } else { "" }
+  let head = if first_at > 0 { line[0:first_at].to_owned() } else { "" }
   head + "[redacted]"
 }
 
@@ -309,7 +309,7 @@ pub fn redact_secrets(text : String) -> String {
   let lines : Array[String] = []
   let mut in_private_key = false
   for raw in text.split("\n") {
-    let line = raw.to_string()
+    let line = raw.to_owned()
     let lower = line.to_lower()
     if lower.contains("-----begin") && lower.contains("private key") {
       in_private_key = true
@@ -350,11 +350,11 @@ fn redact_prefixed_tokens(line : String, prefix : String) -> String {
   let plen = wanted.length()
   while index < line.length() {
     let matches_prefix = index + plen <= line.length() &&
-      lower.substring(start=index, end=index + plen) == wanted
+      lower[index:index + plen].to_owned() == wanted
     if matches_prefix {
       let mut cursor = index + plen
       while cursor < line.length() {
-        let ch = line.substring(start=cursor, end=cursor + 1)
+        let ch = line[cursor:cursor + 1].to_owned()
         if ch == " " || ch == "\t" || ch == "\"" || ch == "'" || ch == "," ||
           ch == ")" || ch == "]" {
           break
@@ -364,7 +364,7 @@ fn redact_prefixed_tokens(line : String, prefix : String) -> String {
       out = out + prefix + "[redacted]"
       index = cursor
     } else {
-      out = out + line.substring(start=index, end=index + 1)
+      out = out + line[index:index + 1].to_owned()
       index = index + 1
     }
   }
@@ -379,7 +379,7 @@ fn redact_sk_tokens(line : String) -> String {  if !line.to_lower().contains("sk
   let mut index = 0
   while index < line.length() {
     let matches_sk = index + 3 <= line.length() &&
-      lower.substring(start=index, end=index + 3) == "sk-"
+      lower[index:index + 3].to_owned() == "sk-"
     if matches_sk {
       let mut cursor = index + 3
       while cursor < line.length() {
@@ -398,7 +398,7 @@ fn redact_sk_tokens(line : String) -> String {  if !line.to_lower().contains("sk
       if cursor - index >= 11 {
         out = out + "sk-[redacted]"
       } else {
-        out = out + line.substring(start=index, end=cursor)
+        out = out + line[index:cursor].to_owned()
       }
       index = cursor
     } else {

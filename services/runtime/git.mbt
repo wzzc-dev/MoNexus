@@ -157,7 +157,7 @@ fn git_reject_ssh_path(path : String, label : String) -> Result[Unit, RuntimeErr
 fn git_preview(text : String) -> String {
   let redacted = @contracts.redact_secrets(text)
   if redacted.length() > GIT_PREVIEW_CHARS.to_int() {
-    redacted[:GIT_PREVIEW_CHARS.to_int()].to_string()
+    redacted[:GIT_PREVIEW_CHARS.to_int()].to_owned()
   } else {
     redacted
   }
@@ -173,7 +173,7 @@ fn git_op_id(git : @git_runtime.GitRuntime, seq : Int64) -> String {
 }
 
 ///|
-async fn RuntimeExecutor::require_git(
+fn RuntimeExecutor::require_git(
   self : RuntimeExecutor,
 ) -> Result[@git_runtime.GitRuntime, RuntimeError] {
   match self.require_open() {
@@ -334,38 +334,6 @@ fn git_worktree_entries(
     ("registered", @contracts.json_bool(info.registered)),
     ("request_id", @contracts.json_string(info.request_id)),
   ]
-}
-
-///|
-fn git_worktree_to_json(info : @git_runtime.WorktreeInfo) -> @json.Json {
-  @contracts.json_object(git_worktree_entries(info))
-}
-
-///|
-fn git_branch_to_json(branch : @git_runtime.GitBranch) -> @json.Json {
-  @contracts.json_object([
-    ("name", @contracts.json_string(branch.name)),
-    ("head", @contracts.json_string(branch.head)),
-    ("current", @contracts.json_bool(branch.current)),
-  ])
-}
-
-///|
-fn git_worktrees_json(infos : Array[@git_runtime.WorktreeInfo]) -> @json.Json {
-  let items : Array[@json.Json] = []
-  for info in infos {
-    items.push(git_worktree_to_json(info))
-  }
-  @contracts.json_array(items)
-}
-
-///|
-fn git_branches_json(branches : Array[@git_runtime.GitBranch]) -> @json.Json {
-  let items : Array[@json.Json] = []
-  for branch in branches {
-    items.push(git_branch_to_json(branch))
-  }
-  @contracts.json_array(items)
 }
 
 ///|
@@ -907,7 +875,7 @@ pub async fn RuntimeExecutor::git_read_output(
     }
     got = got + count
   }
-  let bytes = Bytes::from_fixedarray(buffer, len=got)
+  let bytes = Bytes::from_array(buffer[:got])
   Ok({
     op_id,
     stream,

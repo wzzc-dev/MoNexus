@@ -46,7 +46,7 @@ fn policy_hash_text_ok(hash : String) -> Bool {
   }
   for ch in hash {
     let code = ch.to_int()
-    let lower_hex = code >= 48 && code <= 57 || code >= 97 && code <= 102
+    let lower_hex = (code >= 48 && code <= 57) || (code >= 97 && code <= 102)
     if !lower_hex {
       return false
     }

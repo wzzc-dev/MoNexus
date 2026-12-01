@@ -142,24 +142,30 @@ pub fn rotate_params(
 
 ///|
 fn parse_auth_mode(json : @json.Json) -> AuthMode? {
-  match json.as_string() {
-    Some("bearer") => Some(Bearer)
-    Some("hmac-sha256") => Some(ChallengeResponse)
+  match json {
+    @json.Json::String(value) =>
+      if value == "bearer" {
+        Some(Bearer)
+      } else if value == "hmac-sha256" {
+        Some(ChallengeResponse)
+      } else {
+        None
+      }
     _ => None
   }
 }
 
 ///|
 fn parse_scopes(json : @json.Json) -> Array[String]? {
-  let items = match json.as_array() {
-    Some(value) => value
-    None => return None
+  let items = match json {
+    @json.Json::Array(value) => value
+    _ => return None
   }
   let scopes : Array[String] = []
   for item in items {
-    match item.as_string() {
-      Some(value) => scopes.push(value)
-      None => return None
+    match item {
+      @json.Json::String(value) => scopes.push(value)
+      _ => return None
     }
   }
   Some(scopes)
@@ -167,9 +173,9 @@ fn parse_scopes(json : @json.Json) -> Array[String]? {
 
 ///|
 pub fn parse_pair_grant(json : @json.Json) -> PairGrant? {
-  let object = match json.as_object() {
-    Some(value) => value
-    None => return None
+  let object = match json {
+    @json.Json::Object(value) => value
+    _ => return None
   }
   let runtime_id = match @contracts.string_field(object, "runtime_id") {
     Some(value) => value
@@ -223,9 +229,9 @@ pub fn parse_pair_grant(json : @json.Json) -> PairGrant? {
 
 ///|
 pub fn parse_challenge(json : @json.Json) -> Challenge? {
-  let object = match json.as_object() {
-    Some(value) => value
-    None => return None
+  let object = match json {
+    @json.Json::Object(value) => value
+    _ => return None
   }
   let challenge_id = match @contracts.string_field(object, "challenge_id") {
     Some(value) => value
@@ -244,9 +250,9 @@ pub fn parse_challenge(json : @json.Json) -> Challenge? {
 
 ///|
 pub fn parse_session_grant(json : @json.Json) -> SessionGrant? {
-  let object = match json.as_object() {
-    Some(value) => value
-    None => return None
+  let object = match json {
+    @json.Json::Object(value) => value
+    _ => return None
   }
   let session_id = match @contracts.string_field(object, "session_id") {
     Some(value) => value
@@ -272,9 +278,9 @@ pub fn parse_session_grant(json : @json.Json) -> SessionGrant? {
 
 ///|
 pub fn parse_heartbeat_ack(json : @json.Json) -> HeartbeatAck? {
-  let object = match json.as_object() {
-    Some(value) => value
-    None => return None
+  let object = match json {
+    @json.Json::Object(value) => value
+    _ => return None
   }
   let session_id = match @contracts.string_field(object, "session_id") {
     Some(value) => value
@@ -289,9 +295,10 @@ pub fn parse_heartbeat_ack(json : @json.Json) -> HeartbeatAck? {
     None => return None
   }
   let duplicate = match object.get("duplicate") {
-    Some(value) => match value.as_bool() {
-      Some(flag) => flag
-      None => return None
+    Some(value) => match value {
+      @json.Json::True => true
+      @json.Json::False => false
+      _ => return None
     }
     None => false
   }

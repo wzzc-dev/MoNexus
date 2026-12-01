@@ -103,7 +103,7 @@ pub async fn resolve_command(command : String) -> String? {
       if dir == "" {
         continue
       }
-      let candidate = if dir.ends_with("/") {
+      let candidate = if dir.has_suffix("/") {
         dir.to_owned() + name
       } else {
         dir.to_owned() + "/" + name
@@ -157,7 +157,7 @@ pub struct AgentProcess {
 /// a newline so a UTF-8 sequence split across chunks is never decoded
 /// mid-codepoint; an evicted ring range (`gap`/`dropped`) or an oversized line
 /// is a permanent protocol error, never silently skipped.
-struct RemoteByteReader {
+priv struct RemoteByteReader {
   offset : Ref[Int64]
   buffer : Array[Byte]
   eof : Ref[Bool]
@@ -358,7 +358,7 @@ pub async fn AgentProcess::next_message(self : AgentProcess) -> RuntimeMessage {
       } nobreak {
         RuntimeMessage::Eof
       }
-    AgentTransport::Remote(remote) => self.remote_next_message(remote)
+    AgentTransport::Remote(remote) => remote_next_message(remote)
   }
 }
 
@@ -377,10 +377,7 @@ fn parse_agent_line(text : String) -> RuntimeMessage? {
 }
 
 ///|
-async fn AgentProcess::remote_next_message(
-  self : AgentProcess,
-  remote : RemoteProcess,
-) -> RuntimeMessage {
+async fn remote_next_message(remote : RemoteProcess) -> RuntimeMessage {
   while true {
     match remote_take_line(remote.stdout) {
       Some(text) =>
@@ -834,7 +831,6 @@ pub async fn acp_new_session_with(
         if attempt >= 4 || !is_transient_acp_session_error(message) {
           break
         }
-      _ => ()
     }
     attempt = attempt + 1
     @async.sleep(50)
@@ -1134,7 +1130,7 @@ async fn probe_handshake(
 async fn probe_acp(base : @contracts.AgentReadiness, spec : AgentSpec) -> @contracts.AgentReadiness {
   let timeout_ms = agent_timeout_ms()
   @async.with_task_group(async fn(group) {
-    let process = match spawn_agent(group, spec, async fn(_line) { () }) {
+    let process = match spawn_agent(group, spec, fn(_line) { () }) {
       Ok(value) => value
       Err(message) =>
         return readiness_failure(base, "SpawnFailed", "unknown", message)

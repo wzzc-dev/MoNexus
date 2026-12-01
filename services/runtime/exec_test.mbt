@@ -119,7 +119,7 @@ fn option_int(value : Int32?) -> Int32 {
 ///|
 async test "same client_request_id starts exactly one process" {
   let root = @fs.tmpdir(prefix="rt-idem")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let spec = CommandSpec::new(argv=[
@@ -156,7 +156,7 @@ async test "same client_request_id starts exactly one process" {
 ///|
 async test "stdout and stderr stay split and seq is monotonic" {
   let root = @fs.tmpdir(prefix="rt-streams")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let spec = CommandSpec::new(argv=[
@@ -200,7 +200,7 @@ async test "stdout and stderr stay split and seq is monotonic" {
 ///|
 async test "stdin is passed to the child and closed" {
   let root = @fs.tmpdir(prefix="rt-stdin")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let spec = CommandSpec::new(argv=["/bin/cat"], stdin=Some("hello-stdin\n"))
@@ -216,7 +216,7 @@ async test "stdin is passed to the child and closed" {
 ///|
 async test "output is bounded and truncation is reported once" {
   let root = @fs.tmpdir(prefix="rt-bounded")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let spec = CommandSpec::new(
@@ -249,7 +249,7 @@ async test "output is bounded and truncation is reported once" {
 ///|
 async test "cancel terminates the process tree and never reports success" {
   let root = @fs.tmpdir(prefix="rt-cancel")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   let pid_path = executor.state_root() + "/work/cancel.pid"
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -284,7 +284,7 @@ async test "cancel terminates the process tree and never reports success" {
 ///|
 async test "timeout is reported as cancelled, never success" {
   let root = @fs.tmpdir(prefix="rt-timeout")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   let pid_path = executor.state_root() + "/work/timeout.pid"
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -311,7 +311,7 @@ async test "timeout is reported as cancelled, never success" {
 ///|
 async test "secrets are redacted in logs and events" {
   let root = @fs.tmpdir(prefix="rt-secrets")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let rooted = match RootedDir::open(executor.state_root() + "/work") {
@@ -346,7 +346,7 @@ async test "secrets are redacted in logs and events" {
 ///|
 async test "unexecutable program is recorded as failed, never success" {
   let root = @fs.tmpdir(prefix="rt-spawnfail")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   let not_executable = executor.state_root() + "/work/not-executable.txt"
   @fs.write_file(not_executable, "not a program", permission=0o644) catch {
@@ -385,7 +385,7 @@ async test "unexecutable program is recorded as failed, never success" {
 ///|
 async test "restart resumes from the acked cursor without redelivery" {
   let root = @fs.tmpdir(prefix="rt-restart")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let first = open_test_executor(root)
   let max_seq = Ref(0L)
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -437,7 +437,7 @@ async test "restart resumes from the acked cursor without redelivery" {
 ///|
 async test "state root, run log dir and stream logs have private modes" {
   let root = @fs.tmpdir(prefix="rt-modes")
-  defer test_cleanup(root)
+  defer @async.protect_from_cancel(() => test_cleanup(root))
   let executor = open_test_executor(root)
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
     let spec = CommandSpec::new(argv=["/usr/bin/true"])

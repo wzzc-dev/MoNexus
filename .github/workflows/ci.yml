@@ -71,6 +71,11 @@ jobs:
           # Non-root sshd still needs the privilege-separation directory.
           sudo mkdir -p /run/sshd
 
+      # Keep product sources warning-free. Test files are exempt because the
+      # suite still carries deprecation and implicit-import warnings.
+      - name: Production warnings
+        run: python3 scripts/check_production_warnings.py
+
       # A root-wide native build also compiles macos_skia's AppKit/Foundation
       # stubs on Linux, which fails before tests run.
       - name: Build

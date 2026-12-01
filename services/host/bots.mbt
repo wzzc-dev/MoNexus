@@ -58,7 +58,7 @@ async fn handle_bots_rpc(
   request : @contracts.RpcRequest,
   client_request_id : String,
 ) -> Unit {
-  match request.method {
+  match request.method_name {
     @contracts.METHOD_BOT_LIST => handle_bot_list(state, sink, request, client_request_id)
     @contracts.METHOD_BOT_GET => handle_bot_get(state, sink, request, client_request_id)
     @contracts.METHOD_BOT_CREATE =>
@@ -119,7 +119,7 @@ async fn handle_bots_rpc(
         sink,
         request,
         client_request_id,
-        @contracts.method_not_found_error(request.method),
+        @contracts.method_not_found_error(request.method_name),
       )
   }
 }
@@ -868,7 +868,7 @@ async fn handle_chat_list(
   }
   let details : Array[@contracts.ChatDetail] = []
   for chat in chats {
-    let include = if bot_filter == "" {
+    let include_chat = if bot_filter == "" {
       true
     } else {
       match state.store.get_chat_participant(chat.id, bot_filter) {
@@ -877,7 +877,7 @@ async fn handle_chat_list(
         _ => false
       }
     }
-    if include {
+    if include_chat {
       match state.chat_detail_locked(chat) {
         Ok(detail) => details.push(detail)
         Err(message) => {
@@ -1081,7 +1081,7 @@ fn chat_agent_launch_binding(
   }
   let executable = command.trim().to_lower()
   if binding.args.is_empty() &&
-    (executable == "dsh" || executable.ends_with("/dsh")) {
+    (executable == "dsh" || executable.has_suffix("/dsh")) {
     (command, ["--profile", "acp"])
   } else {
     (command, binding.args)
@@ -1919,7 +1919,7 @@ async fn handle_chat_read(
       }
       if from < end {
         let offset = (from - start).to_int()
-        text = value.text.substring(start=offset)
+        text = value.text[offset:].to_owned()
       }
       // Match agent.read: the returned cursor is the end of the runtime
       // transcript, so a poll loop advances even when it receives no text.
@@ -1941,7 +1941,7 @@ async fn handle_chat_read(
   }
   let session_state = match runtime_entry {
     Some(runtime) =>
-      if runtime.pending.size() > 0 {
+      if runtime.pending.length() > 0 {
         @contracts.AGENT_SESSION_STATE_WAITING
       } else {
         current.state
@@ -2124,7 +2124,7 @@ async fn bot_runtime_start(
   let sink : Sink = { queue, subscribed: Ref(false), closed: Ref(false), }
   let request : @contracts.RpcRequest = {
     id: "chat-start-" + session_id,
-    method: @contracts.METHOD_AGENT_START,
+    method_name: @contracts.METHOD_AGENT_START,
     params,
   }
   handle_agent_start(
@@ -2176,7 +2176,7 @@ async fn bot_runtime_send(
   let params = @contracts.agent_send_params(request_id, runtime_session_id, text)
   let request : @contracts.RpcRequest = {
     id: request_id,
-    method: @contracts.METHOD_AGENT_SEND,
+    method_name: @contracts.METHOD_AGENT_SEND,
     params,
   }
   handle_agent_send(state, sink, request, request_id)
@@ -2210,7 +2210,7 @@ async fn bot_runtime_stop(
   let params = @contracts.agent_stop_params(request_id, runtime_session_id)
   let request : @contracts.RpcRequest = {
     id: request_id,
-    method: @contracts.METHOD_AGENT_STOP,
+    method_name: @contracts.METHOD_AGENT_STOP,
     params,
   }
   handle_agent_stop(state, sink, request, request_id)

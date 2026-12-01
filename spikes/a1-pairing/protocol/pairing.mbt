@@ -98,26 +98,26 @@ pub fn parse_hello(
   }
   let capabilities = match params.get("capabilities") {
     Some(value) =>
-      match value.as_array() {
-        Some(items) =>
+      match value {
+        @json.Json::Array(items) =>
           if items.length().to_int() > MAX_CAPABILITIES {
             return Err("too many capabilities")
           } else {
             let capabilities : Array[String] = []
             for item in items {
-              match item.as_string() {
-                Some(text) =>
+              match item {
+                @json.Json::String(text) =>
                   if is_safe_token(text, MAX_CAPABILITY_LEN) {
                     capabilities.push(text)
                   } else {
                     return Err("invalid capability entry")
                   }
-                None => return Err("invalid capability entry")
+                _ => return Err("invalid capability entry")
               }
             }
             capabilities
           }
-        None => return Err("capabilities must be an array")
+        _ => return Err("capabilities must be an array")
       }
     None => return Err("missing capabilities")
   }

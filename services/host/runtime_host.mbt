@@ -243,19 +243,6 @@ fn runtime_approval_context(
 // ---------------------------------------------------------------------------
 
 ///|
-fn runtime_primary_state(
-  state : HostState,
-) -> Result[@transport.PrimaryState, String] {
-  match state.runtime_primary.val {
-    Some(value) => Ok(value)
-    None =>
-      Err(
-        "runtime listener is disabled; start the host with --runtime-listen, --runtime-cert and --runtime-key",
-      )
-  }
-}
-
-///|
 /// Open the pinned TLS primary when configured. There is no plaintext
 /// fallback: a missing certificate, key or policy decode error refuses to
 /// start the runtime listener rather than accepting unverifiable traffic.

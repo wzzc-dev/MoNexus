@@ -103,10 +103,10 @@ pub async fn inspect_container(
 /// Ownership classes for the deterministic container name. Only an `Owned`
 /// container may be stopped, removed, exec'd or attached to; a container with
 /// the same name but different managed labels is never touched.
-enum ContainerOwnership {
+priv enum ContainerOwnership {
   Owned(@docker.ContainerInspect)
   Absent
-  Foreign(@docker.ContainerInspect)
+  Foreign
 }
 
 ///|
@@ -119,7 +119,7 @@ async fn container_ownership(
       if @docker.inspect_matches_identity(value, identity) {
         Ok(Owned(value))
       } else {
-        Ok(Foreign(value))
+        Ok(Foreign)
       }
     Ok(None) => Ok(Absent)
     Err(error) => Err(error)
@@ -283,7 +283,7 @@ pub async fn cleanup_environment(
       cleanup_line(log, "container: absent")
       remove_scratch = true
     }
-    Ok(Foreign(_)) => {
+    Ok(Foreign) => {
       // The deterministic name is held by a container with different managed
       // labels. It is not ours; leave it untouched.
       cleanup_line(log, "container labels do not match; left untouched")
@@ -602,7 +602,7 @@ pub async fn stop_container(
   match container_ownership(runner, identity) {
     Ok(Owned(_)) => ()
     Ok(Absent) => return Ok(())
-    Ok(Foreign(_)) =>
+    Ok(Foreign) =>
       return Err(
         EnvFailure::new(
           @contracts.ENVIRONMENT_ERR_CONFLICT,
@@ -670,7 +670,7 @@ pub async fn destroy_container(
       cleanup_line(log, "container: absent")
       remove_scratch = true
     }
-    Ok(Foreign(_)) => {
+    Ok(Foreign) => {
       ok = false
       cleanup_line(log, "container labels do not match; left untouched")
     }
@@ -791,7 +791,7 @@ pub async fn exec_in_container(
           "environment container is missing; run environment.doctor",
         ),
       )
-    Ok(Foreign(_)) =>
+    Ok(Foreign) =>
       return Err(
         EnvFailure::new(
           @contracts.ENVIRONMENT_ERR_CONFLICT,

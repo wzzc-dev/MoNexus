@@ -17,7 +17,7 @@ fn HostState::cache_response(
   key : String,
   text : String,
 ) -> Unit {
-  if self.cache.size() >= CACHE_CAPACITY {
+  if self.cache.length() >= CACHE_CAPACITY {
     self.cache.clear()
   }
   self.cache.set(key, text)
@@ -51,7 +51,7 @@ async fn handle_request(
     }
     None => ()
   }
-  match request.method {
+  match request.method_name {
     @contracts.METHOD_HOST_STATUS => {
       let status = state.status()
       let response : @contracts.RpcResponse = {
@@ -509,7 +509,7 @@ async fn handle_request(
     _ => {
       let text = error_response_text(
         request.id,
-        @contracts.method_not_found_error(request.method),
+        @contracts.method_not_found_error(request.method_name),
       )
       state.cache_response(client_request_id, text)
       state.mutex.release()

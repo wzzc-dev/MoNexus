@@ -49,7 +49,7 @@ pub struct SessionChannel {
   /// Revoked: outstanding requests fail and no new requests may be issued, but
   /// the connection may still write a final error frame so the peer learns why
   /// it was dropped. A sealed channel is never returned by `channel_for`.
-  sealed : Ref[Bool]
+  sealed_flag : Ref[Bool]
 }
 
 ///|
@@ -66,7 +66,7 @@ pub fn SessionChannel::new(
     pending: Map([]),
     next_id: Ref(0),
     closed: Ref(false),
-    sealed: Ref(false),
+    sealed_flag: Ref(false),
   }
 }
 
@@ -87,7 +87,7 @@ pub fn SessionChannel::is_closed(self : SessionChannel) -> Bool {
 
 ///|
 pub fn SessionChannel::is_sealed(self : SessionChannel) -> Bool {
-  self.sealed.val || self.closed.val
+  self.sealed_flag.val || self.closed.val
 }
 
 ///|
@@ -131,7 +131,7 @@ async fn SessionChannel::request_with_timeout(
   params : Map[String, @json.Json],
   timeout_ms : Int64,
 ) -> Result[@json.Json, @contracts.RpcError] {
-  if self.closed.val || self.sealed.val {
+  if self.closed.val || self.sealed_flag.val {
     return Err(channel_closed_error())
   }
   if self.pending.length() >= MAX_PENDING_REQUESTS {
@@ -251,10 +251,10 @@ pub fn SessionChannel::deliver(
 /// Idempotent. The connection loop observes `is_closed` and closes the TLS
 /// stream from its own task.
 pub fn SessionChannel::seal(self : SessionChannel) -> Unit {
-  if self.sealed.val {
+  if self.sealed_flag.val {
     return
   }
-  self.sealed.val = true
+  self.sealed_flag.val = true
   for _id, queue in self.pending {
     queue.close(error=ChannelClosed)
   }

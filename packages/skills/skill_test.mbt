@@ -11,7 +11,7 @@ const SKT_SIG : String = "U1NIU0lHAAAAdGVzdC1zaWduYXR1cmUtcGxhY2Vob2xkZXI="
 
 ///|
 fn skt_base_fields() -> String {
-  #|"schema_version":1,
+  let fields = #|"schema_version":1,
   #|"name":"repo-health",
   #|"version":"1.0.0",
   #|"description":"Report repository health.",
@@ -20,6 +20,7 @@ fn skt_base_fields() -> String {
   #|"resources":[{"path":"notes/README.md","description":"notes"}],
   #|"commands":[{"id":"status","argv":["git","status","--porcelain"],"mode":"read_only","timeout_ms":5000,"max_output_bytes":8192}],
   #|"source":{"kind":"local_directory","path":"/srv/skills/repo-health","author":"ops","created_at":"2026-01-01T00:00:00Z"}
+  fields
 }
 
 ///|

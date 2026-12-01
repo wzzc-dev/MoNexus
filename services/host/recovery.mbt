@@ -424,7 +424,6 @@ async fn apply_stop_policy(
 async fn monitor_durable_run(
   state : HostState,
   run_id : String,
-  cwd : String,
   provider : @workspace.WorkspaceProvider,
   handle : @workspace.DurableHandle,
   timeout_seconds : Int,
@@ -591,7 +590,7 @@ async fn execute_command_run(
     Ok(value) => value
     Err(error) => return Err(error.message)
   }
-  let short = run.id.substring(start=(run.id.length() - 12).max(0))
+  let short = run.id[(run.id.length() - 12).max(0):].to_owned()
   let session = "monexus-run-" + short
   let handle = match
     provider.durable_start(
@@ -639,7 +638,6 @@ async fn execute_command_run(
     let step = monitor_durable_run(
       state,
       run.id,
-      cwd,
       provider,
       handle,
       RUN_DEFAULT_TIMEOUT_S,
@@ -932,7 +930,6 @@ pub async fn reconcile_runs(state : HostState) -> Unit {
             let step = monitor_durable_run(
               state,
               run.id,
-              cwd,
               provider,
               handle,
               RUN_DEFAULT_TIMEOUT_S,

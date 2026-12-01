@@ -5,4 +5,6 @@ import {
   "monexus/providers/error" @error,
 }
 
+warnings = "-test_unqualified_package"
+
 supported_targets = "native"

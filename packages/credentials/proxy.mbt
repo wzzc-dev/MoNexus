@@ -126,7 +126,7 @@ pub async fn start_credential_proxy(
   let proxy = {
     session,
     profile,
-    port: server.addr().port(),
+    port: server.addr.port(),
     server,
     closed: Ref(false),
     callbacks,
@@ -220,15 +220,15 @@ fn proxy_is_loopback_host(host : String) -> Bool {
     // Bracketed IPv6 with a port: keep the address part, including `]`.
     return match lower.find("]") {
       Some(index) => {
-        let address = lower.substring(start=0, end=index.to_int() + 1)
-        let rest = lower.substring(start=index.to_int() + 1, end=lower.length())
+        let address = lower[0:index.to_int() + 1].to_owned()
+        let rest = lower[index.to_int() + 1:lower.length()].to_owned()
         address == "[::1]" && rest.has_prefix(":")
       }
       None => false
     }
   }
   let without_port = match lower.find(":") {
-    Some(index) => lower.substring(start=0, end=index.to_int())
+    Some(index) => lower[0:index.to_int()].to_owned()
     None => lower
   }
   without_port == "127.0.0.1" || without_port == "localhost"
@@ -244,7 +244,7 @@ fn proxy_path_join(base_path : String, path : String) -> String {
     base = "/" + base
   }
   if base != "" && base.has_suffix("/") {
-    base = base.substring(start=0, end=base.length() - 1)
+    base = base[0:base.length() - 1].to_owned()
   }
   if base != "" && path.has_prefix(base) {
     return path
@@ -265,7 +265,7 @@ fn proxy_path_is_safe(path : String) -> Bool {
     return false
   }
   let path_only = match lower.find("?") {
-    Some(index) => lower.substring(start=0, end=index.to_int())
+    Some(index) => lower[0:index.to_int()].to_owned()
     None => lower
   }
   for segment in path_only.split("/") {
@@ -346,7 +346,7 @@ fn proxy_concat(parts : Array[Bytes], total : Int32) -> Bytes {
     }
     cursor = cursor + part.length()
   }
-  Bytes::from_fixedarray(out)
+  Bytes::from_array(out)
 }
 
 ///|
@@ -407,7 +407,7 @@ async fn proxy_handle_request(
     Some(value) => {
       let trimmed = value.trim().to_owned()
       if trimmed.has_prefix("Bearer ") {
-        trimmed.substring(start=7, end=trimmed.length())
+        trimmed[7:trimmed.length()].to_owned()
       } else {
         ""
       }

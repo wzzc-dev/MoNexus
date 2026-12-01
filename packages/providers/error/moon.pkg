@@ -1,1 +1,3 @@
+warnings = "-test_unqualified_package"
+
 supported_targets = "native"

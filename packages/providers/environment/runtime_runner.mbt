@@ -43,7 +43,7 @@ pub(all) struct RuntimeOps {
 /// Build a `DockerRunner` whose operations execute on a paired runtime node.
 /// `home` is the node home reported by `runtime.probe`; the lifecycle's
 /// `environment_dir` therefore stays `~/.monexus/environments/<id>`.
-pub async fn runtime_runner(
+pub fn runtime_runner(
   machine_id~ : String,
   home~ : String,
   ops~ : RuntimeOps,

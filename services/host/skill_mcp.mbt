@@ -125,8 +125,8 @@ async fn mcp_handle_line(
     Some(value) => value
     None => return
   }
-  let method = @contracts.string_field_or(object, "method", "")
-  match method {
+  let method_name = @contracts.string_field_or(object, "method", "")
+  match method_name {
     "initialize" => {
       let capabilities = @contracts.json_object([
         ("tools", @contracts.json_object([])),
@@ -182,7 +182,7 @@ async fn mcp_handle_line(
         mcp_write(mcp_response(id, result))
       }
     }
-    _ => mcp_write(mcp_error(id, -32601, "method not found: " + method))
+    _ => mcp_write(mcp_error(id, -32601, "method not found: " + method_name))
   }
 }
 

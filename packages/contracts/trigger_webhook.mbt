@@ -128,7 +128,7 @@ pub fn trigger_webhook_path_trigger_id(path : String) -> Result[String, String] 
   if !path.has_prefix(TRIGGER_WEBHOOK_PATH_PREFIX) {
     return Err("not a webhook path")
   }
-  let trigger_id = path.substring(start=TRIGGER_WEBHOOK_PATH_PREFIX.length())
+  let trigger_id = path[TRIGGER_WEBHOOK_PATH_PREFIX.length():].to_owned()
   if trigger_id.length() == 0 || trigger_id.length() > 64 {
     return Err("invalid webhook path")
   }
@@ -420,7 +420,7 @@ pub fn webhook_signing_bytes(
   for index in 0..<raw_body.length() {
     out[encoded.length() + index] = raw_body[index]
   }
-  Bytes::from_fixedarray(out)
+  Bytes::from_array(out)
 }
 
 ///|
@@ -428,7 +428,7 @@ pub fn webhook_signing_bytes(
 pub fn webhook_signature_hex(secret : BytesView, signing : BytesView) -> String {
   let digest = @crypto.hmac(@crypto.SHA256::new(), secret, signing)
   TRIGGER_WEBHOOK_SIGNATURE_PREFIX +
-  @hex.encode(Bytes::from_fixedarray(digest).exact_view())
+  @hex.encode(Bytes::from_array(digest).exact_view())
 }
 
 ///|
@@ -479,9 +479,7 @@ fn webhook_signature_hex_part(signature : String) -> String? {
   if !signature.has_prefix(TRIGGER_WEBHOOK_SIGNATURE_PREFIX) {
     return None
   }
-  let hex = signature.substring(
-    start=TRIGGER_WEBHOOK_SIGNATURE_PREFIX.length(),
-  )
+  let hex = signature[TRIGGER_WEBHOOK_SIGNATURE_PREFIX.length():].to_owned()
   if !webhook_is_hex(hex, TRIGGER_WEBHOOK_SIGNATURE_HEX_LENGTH) {
     return None
   }
@@ -681,7 +679,7 @@ pub fn webhook_payload_vars(
         }
     }
     let bounded = if text.length() > TRIGGER_WEBHOOK_PAYLOAD_VALUE_MAX {
-      text.substring(start=0, end=TRIGGER_WEBHOOK_PAYLOAD_VALUE_MAX)
+      text[0:TRIGGER_WEBHOOK_PAYLOAD_VALUE_MAX].to_owned()
     } else {
       text
     }

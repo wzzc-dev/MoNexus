@@ -701,7 +701,7 @@ async fn handle_workspace_move(
       return
     }
   }
-  match provider.move(from_path, to_path) {
+  match provider.move_path(from_path, to_path) {
     Ok(_) => ()
     Err(error) => {
       workspace_io_error(
@@ -1769,7 +1769,7 @@ async fn handle_terminal_read(
       let text = if cursor >= length {
         ""
       } else {
-        full.substring(start=cursor)
+        full[cursor:].to_owned()
       }
       value.cursor.val = length
       let read : @contracts.TerminalRead = {

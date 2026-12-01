@@ -55,7 +55,7 @@ async fn e2e_nginx_digest() -> (String, String)? {
       }
     }
   }
-  if image_ref == "" || !image_digest.starts_with("sha256:") {
+  if image_ref == "" || !image_digest.has_prefix("sha256:") {
     e2e_skip("nginx:alpine image has no usable repo digest")
     return None
   }
@@ -69,7 +69,7 @@ async test "real docker create, exec and destroy when a daemon is present" {
     None => return
   }
   let root = @fs.tmpdir(prefix="monexus-env-e2e")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true, permission=0o755) catch { _ => () }
@@ -82,7 +82,6 @@ async test "real docker create, exec and destroy when a daemon is present" {
   let recipe = {
     ..base,
     image: {
-      ..base.image,
       reference: image_ref,
       digest: image_digest,
     },
@@ -158,7 +157,7 @@ async test "real docker cancelled exec stops mutating the workspace" {
     None => return
   }
   let root = @fs.tmpdir(prefix="monexus-env-e2e-cancel")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true, permission=0o755) catch { _ => () }
@@ -171,7 +170,6 @@ async test "real docker cancelled exec stops mutating the workspace" {
   let recipe = {
     ..base,
     image: {
-      ..base.image,
       reference: image_ref,
       digest: image_digest,
     },

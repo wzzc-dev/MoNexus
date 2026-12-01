@@ -297,7 +297,7 @@ fn bot_initial(name : String) -> String {
   if chars.is_empty() {
     "?"
   } else {
-    @string.from_array(chars[0:1])
+    String::from_array(chars[0:1])
   }
 }
 
@@ -1385,120 +1385,6 @@ fn status_bar(model : Model) -> @moui.View[Msg] {
 ///|
 // MARK: - Home
 
-fn home_page(model : Model) -> @moui.View[Msg] {
-  let host = model.host
-  let stats = row(
-    [
-      ui_stat_card(
-        tr(model.lang, "Machines", "机器"),
-        model.machines.length().to_string(),
-        if model.machines.is_empty() {
-          tr(model.lang, "none registered", "未注册")
-        } else {
-          tr(model.lang, "registered", "已注册")
-        },
-        322.0,
-      ),
-      ui_stat_card(
-        tr(model.lang, "Decisions", "决策"),
-        model.inbox.decisions.length().to_string(),
-        if model.inbox.decisions.is_empty() {
-          tr(model.lang, "inbox empty", "收件箱为空")
-        } else {
-          tr(model.lang, "in the inbox", "位于收件箱")
-        },
-        322.0,
-      ),
-      ui_stat_card(
-        tr(model.lang, "Tasks", "任务"),
-        model.task.tasks.length().to_string(),
-        if model.task.tasks.is_empty() {
-          tr(model.lang, "board empty", "看板为空")
-        } else {
-          tr(model.lang, "on the board", "位于看板")
-        },
-        322.0,
-      ),
-    ],
-    spacing=12.0,
-  ).frame(width=992.0)
-  let connection : Array[@moui.View[Msg]] = [
-    ui_section(tr(model.lang, "Connection", "连接")),
-    ui_kv(
-      tr(model.lang, "state", "状态"),
-      host.link.label_in(model.lang),
-      960.0,
-    ),
-    ui_kv(
-      tr(model.lang, "host id", "主机 ID"),
-      if host.host_id == "" {
-        tr(model.lang, "(not connected)", "（未连接）")
-      } else {
-        host.host_id
-      },
-      960.0,
-    ),
-    ui_kv(
-      tr(model.lang, "endpoint", "端点"),
-      if host.ws_url == "" {
-        tr(model.lang, "(waiting for host.json)", "（等待 host.json）")
-      } else {
-        host.ws_url
-      },
-      960.0,
-    ),
-    ui_kv(
-      tr(model.lang, "version", "版本"),
-      if host.version == "" {
-        tr(model.lang, "(not connected)", "（未连接）")
-      } else {
-        host.version
-      },
-      960.0,
-    ),
-    ui_kv(
-      tr(model.lang, "events", "事件"),
-      if host.event_count == 0 {
-        tr(model.lang, "none yet", "暂无")
-      } else {
-        host.event_count.to_string() +
-        tr(model.lang, " · last ", " · 最近 ") +
-        host.last_event +
-        " @" +
-        host.event_seq.to_string()
-      },
-      960.0,
-    ),
-  ]
-  if host.last_error != "" {
-    connection.push(
-      text(
-        tr(model.lang, "reason: ", "原因：") + host.last_error,
-        width=960.0,
-        align=@core.TextAlign::TextStart,
-        wrap=true,
-      )
-      .font(ui_font(11.0, 400))
-      .foreground(ui_danger()),
-    )
-  }
-  column(
-    [
-      ui_hero(tr(model.lang, "Welcome to MoNexus", "欢迎使用 MoNexus")),
-      ui_muted_wrapped(
-        tr(
-          model.lang,
-          "A local-first desktop shell for machines, tasks and agent sessions.",
-          "面向机器、任务和智能体会话的本地优先桌面外壳。",
-        ),
-        620.0,
-      ),
-      stats,
-      ui_card(connection, width=992.0),
-    ],
-    spacing=16.0,
-  )
-}
 
 ///|
 // MARK: - Machines

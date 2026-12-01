@@ -779,7 +779,7 @@ async test "node risk check matches local evaluate for a command vector" {
     let mut index = 0
     for command in cases {
       let argv = command.1
-      let local = pa_local_decision(
+      let local_decision = pa_local_decision(
         snapshot,
         pa_local_exec_request(workspace, argv),
       )
@@ -789,10 +789,10 @@ async test "node risk check matches local evaluate for a command vector" {
         pa_exec_params("parity-" + index.to_string(), argv, ""),
         "parity-crid-" + index.to_string(),
       )
-      assert_eq(pa_remote_kind(remote), local.kind.label())
-      assert_eq(pa_decision_field(remote, "digest"), local.digest)
-      assert_eq(pa_decision_field(remote, "policy_version"), local.policy_version)
-      assert_eq(pa_decision_field(remote, "policy_hash"), local.policy_hash)
+      assert_eq(pa_remote_kind(remote), local_decision.kind.label())
+      assert_eq(pa_decision_field(remote, "digest"), local_decision.digest)
+      assert_eq(pa_decision_field(remote, "policy_version"), local_decision.policy_version)
+      assert_eq(pa_decision_field(remote, "policy_hash"), local_decision.policy_hash)
       index = index + 1
     }
     // fs.write is explicitly allowed by this snapshot while it is fresh.
@@ -943,7 +943,7 @@ async test "high-risk command runs once under a Decision-bound grant" {
 
 ///|
 async test "a grant cannot authorize another command, run, or policy version" {
-  pa_with_override_node("mn-pa-mismatch", async fn(host, _base, workspace) {
+  pa_with_override_node("mn-pa-mismatch", async fn(host, _base, _workspace) {
     let v1 = pa_fresh_snapshot("pol-v1")
     match host.install_policy_announcement(pa_announcement(v1)) {
       Ok(_) => ()
@@ -1241,7 +1241,7 @@ async test "cwd resolves once against the work root and the digest binds it" {
     let sub = @fs.realpath(workspace + "/sub") catch {
       _ => abort("cannot resolve the sub directory")
     }
-    let local = @policy.ExecutionRequest::new(
+    let local_decision = @policy.ExecutionRequest::new(
       operation=@policy.PolicyOperation::Exec,
       argv=["pwd"],
       cwd=sub,
@@ -1257,7 +1257,7 @@ async test "cwd resolves once against the work root and the digest binds it" {
       "cwd-rel",
     )
     assert_eq(pa_decision_field(relative, "kind"), "allow")
-    assert_eq(pa_decision_field(relative, "digest"), local.digest())
+    assert_eq(pa_decision_field(relative, "digest"), local_decision.digest())
     // The absolute form of the same directory produces the same digest.
     let absolute = pa_dispatch(
       host,
@@ -1265,7 +1265,7 @@ async test "cwd resolves once against the work root and the digest binds it" {
       pa_exec_params("run-cwd-abs", ["pwd"], "", cwd=sub),
       "cwd-abs",
     )
-    assert_eq(pa_decision_field(absolute, "digest"), local.digest())
+    assert_eq(pa_decision_field(absolute, "digest"), local_decision.digest())
     // Absolute and relative escapes are invalid input, never clamped.
     let escape = pa_error(
       pa_dispatch(
@@ -1469,7 +1469,7 @@ async test "exec approval binds environment values and stdin" {
     assert_true(first.digest != stdin_binding.digest)
     assert_true(env_binding.digest != stdin_binding.digest)
     // The node's digest is exactly the local request the primary signs.
-    let local = @policy.ExecutionRequest::new(
+    let local_decision = @policy.ExecutionRequest::new(
       operation=@policy.PolicyOperation::Exec,
       argv~,
       cwd=workspace,
@@ -1478,7 +1478,7 @@ async test "exec approval binds environment values and stdin" {
       env_values=[("PATH", "/bin")],
       stdin="one",
     )
-    assert_eq(first.digest, local.digest())
+    assert_eq(first.digest, local_decision.digest())
     assert_eq(first.policy_hash, snapshot.content_hash)
   })
 }

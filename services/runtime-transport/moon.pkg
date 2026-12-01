@@ -4,7 +4,6 @@ import {
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/async/fs",
-  "moonbitlang/async/io",
   "moonbitlang/async/socket",
   "moonbitlang/async/tls",
   "moonbitlang/core/encoding/hex",
@@ -13,6 +12,8 @@ import {
   "moonbitlang/core/json",
   "moonbitlang/x/crypto",
 }
+
+warnings = "-test_unqualified_package"
 
 supported_targets = "native"
 

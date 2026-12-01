@@ -57,7 +57,7 @@ async fn e2e_env_image() -> (String, String)? {
       }
     }
   }
-  if image_ref == "" || !image_digest.starts_with("sha256:") {
+  if image_ref == "" || !image_digest.has_prefix("sha256:") {
     println("runtime environment e2e skipped: nginx:alpine has no usable digest")
     return None
   }

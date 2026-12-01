@@ -22,7 +22,7 @@ async fn open_work_root(root : String) -> RootedDir {
 ///|
 async test "rooted write, read, list and stat stay inside the root" {
   let root = @fs.tmpdir(prefix="rt-fs")
-  defer fs_cleanup(root)
+  defer @async.protect_from_cancel(() => fs_cleanup(root))
   let dir = open_work_root(root)
   assert_eq(
     match dir.write_text("notes.txt", "hello") {
@@ -62,7 +62,7 @@ async test "rooted write, read, list and stat stay inside the root" {
 ///|
 async test "rooted write is atomic and leaves no temp files" {
   let root = @fs.tmpdir(prefix="rt-fs-atomic")
-  defer fs_cleanup(root)
+  defer @async.protect_from_cancel(() => fs_cleanup(root))
   let dir = open_work_root(root)
   let _ = dir.write_text("note.txt", "first version") catch {
     _ => fail("initial write failed")
@@ -101,7 +101,7 @@ async test "rooted write is atomic and leaves no temp files" {
 ///|
 async test "rooted paths reject traversal and absolute escapes" {
   let root = @fs.tmpdir(prefix="rt-fs-escape")
-  defer fs_cleanup(root)
+  defer @async.protect_from_cancel(() => fs_cleanup(root))
   let dir = open_work_root(root)
   assert_true(
     match dir.read_text("../etc/passwd") {
@@ -146,9 +146,9 @@ async test "rooted paths reject traversal and absolute escapes" {
 ///|
 async test "symlinks pointing outside the root are rejected" {
   let root = @fs.tmpdir(prefix="rt-fs-symlink")
-  defer fs_cleanup(root)
+  defer @async.protect_from_cancel(() => fs_cleanup(root))
   let outside = @fs.tmpdir(prefix="rt-fs-outside")
-  defer fs_cleanup(outside)
+  defer @async.protect_from_cancel(() => fs_cleanup(outside))
   let outside_file = outside + "/secret.txt"
   @fs.write_file(outside_file, "outside content", permission=0o600) catch {
     _ => fail("cannot write outside fixture")
@@ -206,7 +206,7 @@ async test "symlinks pointing outside the root are rejected" {
 ///|
 async test "rooted operations reject missing paths and directories" {
   let root = @fs.tmpdir(prefix="rt-fs-missing")
-  defer fs_cleanup(root)
+  defer @async.protect_from_cancel(() => fs_cleanup(root))
   let dir = open_work_root(root)
   assert_true(
     match dir.read_text("missing.txt") {

@@ -258,7 +258,7 @@ pub async fn serve(options : HostOptions) -> Result[Unit, String] {
     }
   }
   let server = @http.Server::Server(addr, reuse_addr=false)
-  let state = HostState::new(options, server.addr().port(), store, trust, verifier)
+  let state = HostState::new(options, server.addr.port(), store, trust, verifier)
   if options.trigger_enabled {
     match state.store.reconcile_trigger_projection() {
       Ok(count) =>

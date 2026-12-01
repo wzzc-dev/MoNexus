@@ -235,19 +235,19 @@ pub const METHOD_POLICY_ACK : String = "runtime.policy.ack"
 
 ///|
 /// Transport-owned methods cannot be replaced through the handler registry.
-pub fn reserved_method(method : String) -> Bool {
-  method == METHOD_PAIR ||
-  method == METHOD_HELLO ||
-  method == METHOD_HEARTBEAT ||
-  method == METHOD_ROTATE ||
-  method == METHOD_PROBE ||
-  method == METHOD_BYE ||
-  method == METHOD_EVENT ||
-  method == METHOD_ACK ||
-  method == METHOD_DRAIN ||
-  method == METHOD_REPLAY_GAP ||
-  method == METHOD_POLICY_UPDATE ||
-  method == METHOD_POLICY_ACK
+pub fn reserved_method(method_name : String) -> Bool {
+  method_name == METHOD_PAIR ||
+  method_name == METHOD_HELLO ||
+  method_name == METHOD_HEARTBEAT ||
+  method_name == METHOD_ROTATE ||
+  method_name == METHOD_PROBE ||
+  method_name == METHOD_BYE ||
+  method_name == METHOD_EVENT ||
+  method_name == METHOD_ACK ||
+  method_name == METHOD_DRAIN ||
+  method_name == METHOD_REPLAY_GAP ||
+  method_name == METHOD_POLICY_UPDATE ||
+  method_name == METHOD_POLICY_ACK
 }
 
 ///|

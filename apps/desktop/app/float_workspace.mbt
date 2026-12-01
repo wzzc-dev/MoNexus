@@ -786,7 +786,7 @@ pub async fn read_float_restore_in(
               let stem = name[:name.length() - 3].to_owned()
               if stem.has_prefix("note-n") {
                 let sequence = @string.parse_int(
-                  stem.substring(start=6),
+                  stem[6:].to_owned(),
                 ) catch {
                   _ => 0
                 }

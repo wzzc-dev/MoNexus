@@ -827,7 +827,7 @@ pub fn verify_list_param(
     Some(@json.Json::String(value)) => {
       let out : Array[String] = []
       for piece in value.split("\n") {
-        let line = piece.to_string()
+        let line = piece.to_owned()
         if line.trim() != "" {
           out.push(line)
         }

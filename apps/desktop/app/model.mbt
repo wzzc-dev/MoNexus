@@ -2559,12 +2559,6 @@ fn composer_agent_id(model : Model) -> String {
   }
 }
 
-///|
-fn active_session_of_detail(
-  detail : @contracts.ChatDetail,
-) -> @contracts.AgentSession? {
-  detail.active_agent_session
-}
 
 ///|
 fn chat_project_label(model : Model, project_id : String) -> String {
@@ -3404,7 +3398,7 @@ fn agent_launch_defaults(
     command
   }
   let executable = resolved.trim().to_lower()
-  if args.is_empty() && (executable == "dsh" || executable.ends_with("/dsh")) {
+  if args.is_empty() && (executable == "dsh" || executable.has_suffix("/dsh")) {
     (resolved, ["--profile", "acp"])
   } else {
     (resolved, args)
@@ -4072,7 +4066,6 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         ""
       }
       let draft = {
-        ..model.chat_draft,
         title: "",
         bot_id,
         project_id,

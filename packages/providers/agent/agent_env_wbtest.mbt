@@ -21,7 +21,7 @@ async test "agent child receives scoped proxy env and no host secret" {
   let root = @fs.tmpdir(prefix="monexus-agent-env") catch {
     _ => fail("cannot create the agent env test root")
   }
-  defer agent_env_test_cleanup(root)
+  defer @async.protect_from_cancel(() => agent_env_test_cleanup(root))
   @env.set_env_var("ANTHROPIC_API_KEY", "sk-host-secret-value")
   @env.set_env_var("MONEXUS_TEST_API_KEY", "sk-host-other-secret")
   defer agent_env_test_unset()
@@ -37,7 +37,7 @@ async test "agent child receives scoped proxy env and no host secret" {
       args=["-c", "env > " + env_path + "; sleep 30"],
       env=spec_env,
     )
-    let process = match spawn_agent(group, spec, async fn(_line) { () }) {
+    let process = match spawn_agent(group, spec, fn(_line) { () }) {
       Ok(value) => value
       Err(message) => fail("cannot spawn the env agent: " + message)
     }

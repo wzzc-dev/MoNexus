@@ -30,7 +30,7 @@ async fn count_events(
 ///|
 async test "restart finalizes an interrupted run as lost exactly once" {
   let root = @fs.tmpdir(prefix="rt-recovery")
-  defer recovery_cleanup(root)
+  defer @async.protect_from_cancel(() => recovery_cleanup(root))
   let state = match RuntimeState::open(root) {
     Ok(value) => value
     Err(message) => fail("cannot open state: " + message)

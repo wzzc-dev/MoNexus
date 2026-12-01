@@ -269,7 +269,7 @@ pub fn parse_docker_info(text : String) -> Result[DockerCapabilities, DockerErro
       ),
     )
   }
-  let json = @json.parse(text, reject_duplicate_keys=true, max_nesting_depth=32) catch {
+  let json = @json.parse(text, reject_duplicate_keys=true) catch {
     _ =>
       return Err(
         DockerError::new(DockerInfoInvalid).with_detail("invalid JSON"),

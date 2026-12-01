@@ -111,7 +111,7 @@ fn truncate_output(text : String, cap : Int) -> String {
   if text.length() <= cap {
     text
   } else {
-    text.substring(start=0, end=cap) + "\n... (truncated)"
+    text[0:cap].to_owned() + "\n... (truncated)"
   }
 }
 
@@ -399,7 +399,7 @@ async fn probe_local_capabilities() -> (String, String, Map[String, String]) {
   let tools : Map[String, String] = Map([])
   let lines : Array[String] = []
   for piece in text.split("\n") {
-    let line = piece.to_string().trim().to_string()
+    let line = piece.to_owned().trim().to_owned()
     if line != "" {
       lines.push(line)
     }
@@ -565,7 +565,7 @@ async fn resolve_run_cwd(
     Ok(value) => value
     Err(error) => return Err(error.message)
   }
-  let short = run.id.substring(start=run.id.length() - 8)
+  let short = run.id[run.id.length() - 8:].to_owned()
   let path = workspace.root + "-monexus-" + short
   let branch = "monexus/" + short
   match provider.create_worktree(path, branch, "") {
@@ -807,7 +807,7 @@ async fn run_agent_step(
   )
   let request : @contracts.RpcRequest = {
     id: "run:" + run.id + ":agent-start",
-    method: @contracts.METHOD_AGENT_START,
+    method_name: @contracts.METHOD_AGENT_START,
     params: request_params,
   }
   handle_agent_start(state, sink, request, "run:" + run.id + ":agent-start")
@@ -920,7 +920,7 @@ async fn stop_internal_session(state : HostState, session_id : String) -> Unit {
   let params = @contracts.agent_stop_params("run-stop-" + session_id, session_id)
   let request : @contracts.RpcRequest = {
     id: "run-stop-" + session_id,
-    method: @contracts.METHOD_AGENT_STOP,
+    method_name: @contracts.METHOD_AGENT_STOP,
     params,
   }
   handle_agent_stop(state, sink, request, "run-stop-" + session_id)
@@ -1275,8 +1275,8 @@ async fn handle_verify_decision_respond(
     )
     return
   }
-  let run = match state.load_run(run_id) {
-    Ok(value) => value
+  match state.load_run(run_id) {
+    Ok(_) => ()
     Err(message) => {
       task_io_error(state, sink, request, client_request_id, task_not_found(message))
       return
@@ -1750,7 +1750,7 @@ async fn handle_project_create(
   request : @contracts.RpcRequest,
   client_request_id : String,
 ) -> Unit {
-  let name = @contracts.string_field_or(request.params, "name", "").trim().to_string()
+  let name = @contracts.string_field_or(request.params, "name", "").trim().to_owned()
   if name == "" {
     task_io_error(
       state,
@@ -1846,7 +1846,7 @@ async fn handle_task_create(
   request : @contracts.RpcRequest,
   client_request_id : String,
 ) -> Unit {
-  let title = @contracts.string_field_or(request.params, "title", "").trim().to_string()
+  let title = @contracts.string_field_or(request.params, "title", "").trim().to_owned()
   if title == "" {
     task_io_error(
       state,
@@ -2863,7 +2863,7 @@ async fn handle_artifact_read(
   }
   let truncated = text.length() > ARTIFACT_READ_CAP
   let body = if truncated {
-    text.substring(start=0, end=ARTIFACT_READ_CAP)
+    text[0:ARTIFACT_READ_CAP].to_owned()
   } else {
     text
   }

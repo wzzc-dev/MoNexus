@@ -194,6 +194,19 @@ fn store_test_sqlite_text(error : Error) -> String {
 /// written by a newer build is refused instead of being silently operated on.
 test "schema version is stamped and a newer database is refused" {
   let path = "/tmp/monexus-schema-version-" + @contracts.new_id("test", 0L) + ".db"
+  // The previous run deliberately leaves the stamp at version 2. Reset it
+  // before opening through MachineStore so the test always starts fresh.
+  let existing = @sqlite3.Connection::open(path) catch {
+    error => fail("cannot open test database: " + store_test_sqlite_text(error))
+  }
+  try {
+    let stmt = existing.prepare("DROP TABLE IF EXISTS meta")
+    let _ = stmt.step()
+    stmt.finalize()
+  } catch {
+    error => fail("cannot reset schema stamp: " + store_test_sqlite_text(error))
+  }
+  existing.close()
   let store = match @machines.MachineStore::open(path) {
     Ok(value) => value
     Err(message) => fail("cannot open file store: " + message)

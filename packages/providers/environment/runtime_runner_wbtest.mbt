@@ -18,6 +18,7 @@ fn runtime_fake_ops(trace : RuntimeFakeOpsTrace) -> RuntimeOps {
     timeout_s : Int,
     decision_id : String,
   ) -> Result[DockerOutput, EnvFailure] {
+    @async.pause()
     ignore(timeout_s)
     trace.decisions.val.push(decision_id)
     trace.calls.val.push("invoke " + argv.join(" "))
@@ -27,6 +28,7 @@ fn runtime_fake_ops(trace : RuntimeFakeOpsTrace) -> RuntimeOps {
     path : String,
     decision_id : String,
   ) -> Result[Unit, EnvFailure] {
+    @async.pause()
     trace.decisions.val.push(decision_id)
     trace.calls.val.push("mkdir " + path)
     Ok(())
@@ -36,6 +38,7 @@ fn runtime_fake_ops(trace : RuntimeFakeOpsTrace) -> RuntimeOps {
     variables : Array[@docker.EnvironmentVariable],
     decision_id : String,
   ) -> Result[Unit, EnvFailure] {
+    @async.pause()
     ignore(variables)
     trace.decisions.val.push(decision_id)
     trace.calls.val.push("write_env " + dir)
@@ -45,6 +48,7 @@ fn runtime_fake_ops(trace : RuntimeFakeOpsTrace) -> RuntimeOps {
     path : String,
     decision_id : String,
   ) -> Result[Unit, EnvFailure] {
+    @async.pause()
     trace.decisions.val.push(decision_id)
     trace.calls.val.push("remove_file " + path)
     Ok(())
@@ -53,6 +57,7 @@ fn runtime_fake_ops(trace : RuntimeFakeOpsTrace) -> RuntimeOps {
     path : String,
     decision_id : String,
   ) -> Result[Unit, EnvFailure] {
+    @async.pause()
     trace.decisions.val.push(decision_id)
     trace.calls.val.push("remove_dir " + path)
     Ok(())
@@ -65,6 +70,7 @@ fn runtime_fake_ops(trace : RuntimeFakeOpsTrace) -> RuntimeOps {
     output : @aqueue.Queue[@workspace.TerminalEvent],
     decision_id : String,
   ) -> Unit {
+    @async.pause()
     ignore(rows)
     ignore(cols)
     ignore(input)
@@ -161,14 +167,14 @@ fn runtime_parity_normalize_marker(text : String, marker : String) -> String {
         break
       }
     }
-    out.write_string(rest.substring(start=0, end=index + marker.length()))
-    let tail = rest.substring(start=index + marker.length())
+    out.write_string(rest[:index + marker.length()].to_owned())
+    let tail = rest[index + marker.length():].to_owned()
     let cut = match tail.find(".pid") {
       Some(value) => value
       None => tail.length()
     }
     out.write_string("<id>")
-    rest = tail.substring(start=cut)
+    rest = tail[cut:].to_owned()
   }
   out.to_string()
 }
@@ -255,14 +261,14 @@ fn runtime_parity_ops(backing : DockerRunner) -> RuntimeOps {
 ///|
 async test "local and runtime runners run the same lifecycle vector the same way" {
   let root = @fs.tmpdir(prefix="env-runtime-parity")
-  defer cleanup_root(root)
+  defer @async.protect_from_cancel(() => cleanup_root(root))
   let home = root + "/home"
   let workspace = root + "/workspace"
   @fs.mkdir(home, recursive=true) catch { _ => () }
   @fs.mkdir(workspace, recursive=true) catch { _ => () }
   let plan = test_plan(home, workspace, "env_01ARYZ6S41")
   let local_fake = fake_docker()
-  let local = fake_runner(local_fake, home, plan.identity)
+  let local_runner = fake_runner(local_fake, home, plan.identity)
   let runtime_fake = fake_docker()
   let backing = fake_runner(runtime_fake, home, plan.identity)
   let runtime = runtime_runner(
@@ -270,7 +276,7 @@ async test "local and runtime runners run the same lifecycle vector the same way
     home=home,
     ops=runtime_parity_ops(backing),
   )
-  let local_create = match create_container(local, plan) {
+  let local_create = match create_container(local_runner, plan) {
     Ok(_) => "ok"
     Err(failure) => "failed:" + failure.failure.code
   }
@@ -284,7 +290,7 @@ async test "local and runtime runners run the same lifecycle vector the same way
   assert_eq(local_fake.env_file_mode.val, runtime_fake.env_file_mode.val)
   let local_exec = match
     exec_in_container(
-      local,
+      local_runner,
       plan.identity,
       ["sh", "-c", "printf parity"],
       plan.workdir,
@@ -307,7 +313,7 @@ async test "local and runtime runners run the same lifecycle vector the same way
   assert_eq(local_exec, "ok:hello")
   assert_eq(runtime_exec, local_exec)
   let local_destroy = destroy_container(
-    local,
+    local_runner,
     plan.identity,
     plan.env_dir,
     plan.scratch_dir,

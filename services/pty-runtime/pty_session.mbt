@@ -343,12 +343,12 @@ async fn pty_publish_chunk(
   let redacted = pty_redact(session, combined)
   let cut = redacted.length() - hold
   let prefix = if cut > 0 {
-    redacted.substring(start=0, end=cut)
+    redacted[0:cut].to_owned()
   } else {
     ""
   }
   session.pending.val = if cut > 0 {
-    redacted.substring(start=cut)
+    redacted[cut:].to_owned()
   } else {
     redacted
   }

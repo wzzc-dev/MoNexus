@@ -86,14 +86,14 @@ async fn credential_test_prepare(
 ///|
 async fn credential_test_rpc(
   state : HostState,
-  method : String,
+  method_name : String,
   params : Map[String, @json.Json],
   client_request_id : String,
 ) -> String {
   let sink = host_test_sink()
   let request = @contracts.RpcRequest::new(
     "req_" + client_request_id,
-    method,
+    method_name,
     params,
   )
   handle_credential_rpc(state, sink, request, client_request_id)
@@ -269,7 +269,7 @@ async test "flag-off credential RPC is unsupported and changes nothing" {
   let root = @fs.tmpdir(prefix="monexus-host-cred-off") catch {
     _ => fail("cannot create the flag-off test root")
   }
-  defer credential_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_test_cleanup(root))
   let state = credential_test_state(root + "/state", false)
   let text = credential_test_rpc(
     state,
@@ -303,7 +303,7 @@ async test "enroll, bind, uniqueness and machine custody rules" {
   let root = @fs.tmpdir(prefix="monexus-host-cred-rules") catch {
     _ => fail("cannot create the credential rules root")
   }
-  defer credential_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_test_cleanup(root))
   let state = credential_test_state(root + "/state", true)
   credential_test_put_machine(
     state,
@@ -531,13 +531,13 @@ async test "local proxy swaps the token, rotation and revocation fail closed" {
   let root = @fs.tmpdir(prefix="monexus-host-cred-local") catch {
     _ => fail("cannot create the local credential root")
   }
-  defer credential_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_test_cleanup(root))
   let state = credential_test_state(root + "/state", true)
   let upstream_addr = @socket.Addr::parse("127.0.0.1:0") catch {
     _ => fail("cannot parse the upstream bind address")
   }
   let upstream = @http.Server::Server(upstream_addr, reuse_addr=false)
-  let upstream_port = upstream.addr().port()
+  let upstream_port = upstream.addr.port()
   let seen_auth : Ref[String] = Ref("")
   let hits : Ref[Int32] = Ref(0)
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -750,7 +750,7 @@ async test "remote binding mirrors metadata, leases, and revokes without a secre
   let root = @fs.tmpdir(prefix="monexus-host-cred-remote") catch {
     _ => fail("cannot create the remote credential root")
   }
-  defer credential_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_test_cleanup(root))
   let state = credential_test_state(root + "/state", true)
   credential_test_put_machine(
     state,
@@ -795,11 +795,11 @@ async test "remote binding mirrors metadata, leases, and revokes without a secre
   let lease_calls : Array[@credentials.RemoteCredentialSignal] = []
   let revoke_calls : Array[@credentials.RemoteCredentialSignal] = []
   let port = @credentials.RemoteCredentialPort::new(
-    lease=async fn(signal) {
+    lease=fn(signal) {
       lease_calls.push(signal)
       Ok(())
     },
-    revoke=async fn(signal) {
+    revoke=fn(signal) {
       revoke_calls.push(signal)
       Ok(())
     },
@@ -861,7 +861,7 @@ async test "remote lease expiry fails closed while the node is offline" {
   let root = @fs.tmpdir(prefix="monexus-host-cred-lease") catch {
     _ => fail("cannot create the lease credential root")
   }
-  defer credential_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_test_cleanup(root))
   let state = credential_test_make_state(
     root + "/state",
     credential_test_memory_store(),
@@ -910,7 +910,7 @@ async test "readiness failures create one Decision per tuple and suppress retrie
   let root = @fs.tmpdir(prefix="monexus-host-cred-readiness") catch {
     _ => fail("cannot create the readiness credential root")
   }
-  defer credential_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_test_cleanup(root))
   let state = credential_test_state(root + "/state", true)
   let reason = @contracts.CREDENTIAL_REASON_MISSING
   record_credential_readiness_failure(
@@ -969,7 +969,7 @@ async test "revocation survives a restart and replay stays idempotent" {
   let root = @fs.tmpdir(prefix="monexus-host-cred-restart") catch {
     _ => fail("cannot create the restart credential root")
   }
-  defer credential_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_test_cleanup(root))
   let db_path = root + "/host.db"
   let store_one = match @machines.MachineStore::open(db_path) {
     Ok(value) => value
@@ -1217,7 +1217,7 @@ async test "live managed model call and revocation fail closed" {
   let root = @fs.tmpdir(prefix="monexus-host-cred-live") catch {
     _ => fail("cannot create the live credential root")
   }
-  defer credential_test_cleanup(root)
+  defer @async.protect_from_cancel(() => credential_test_cleanup(root))
   let db_path = root + "/host.db"
   let store = match @machines.MachineStore::open(db_path) {
     Ok(value) => value

@@ -5,7 +5,8 @@ import {
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/core/env",
   "moonbitlang/core/random",
-  "moonbitlang/core/string",
 }
+
+warnings = "-test_unqualified_package"
 
 supported_targets = "native"

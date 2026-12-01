@@ -5,12 +5,13 @@
 /// removed at the end of every test.
 
 ///|
+#warnings("-alert_internal")
 async test "pair, heartbeat and HMAC reconnect over pinned TLS" {
   let pki = @transport.generate_test_pki()
-  defer pki.cleanup()
+  defer @async.protect_from_cancel(() => pki.cleanup())
   let server = @transport.tls_listen_localhost()
   defer server.close()
-  let port = server.addr().port()
+  let port = server.addr.port()
   let state = @protocol.PrimaryState::new("org_local")
   let (code, _code_id) = match
     state.create_pairing_code(@tls.rand_bytes(16), @tls.rand_bytes(8), @async.now()) {
@@ -115,12 +116,13 @@ async test "pair, heartbeat and HMAC reconnect over pinned TLS" {
 }
 
 ///|
+#warnings("-alert_internal")
 async test "revocation invalidates the bearer credential over TLS" {
   let pki = @transport.generate_test_pki()
-  defer pki.cleanup()
+  defer @async.protect_from_cancel(() => pki.cleanup())
   let server = @transport.tls_listen_localhost()
   defer server.close()
-  let port = server.addr().port()
+  let port = server.addr.port()
   let state = @protocol.PrimaryState::new("org_local")
   let (code, _) = match
     state.create_pairing_code(@tls.rand_bytes(16), @tls.rand_bytes(8), @async.now()) {
@@ -217,12 +219,13 @@ async test "revocation invalidates the bearer credential over TLS" {
 }
 
 ///|
+#warnings("-alert_internal")
 async test "rotation replaces the credential and keeps the runtime id" {
   let pki = @transport.generate_test_pki()
-  defer pki.cleanup()
+  defer @async.protect_from_cancel(() => pki.cleanup())
   let server = @transport.tls_listen_localhost()
   defer server.close()
-  let port = server.addr().port()
+  let port = server.addr.port()
   let state = @protocol.PrimaryState::new("org_local")
   let (code, _) = match
     state.create_pairing_code(@tls.rand_bytes(16), @tls.rand_bytes(8), @async.now()) {

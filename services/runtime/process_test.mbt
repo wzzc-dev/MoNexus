@@ -73,7 +73,7 @@ fn bytes_to_text(bytes : Bytes) -> String {
 ///|
 async test "process start streams stdout/stderr/exit and is argv-only" {
   let root = @fs.tmpdir(prefix="rt-proc-stream")
-  defer process_cleanup(root)
+  defer @async.protect_from_cancel(() => process_cleanup(root))
   let executor = process_executor(root)
   let runtime = executor.process()
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -106,7 +106,7 @@ async test "process start streams stdout/stderr/exit and is argv-only" {
 ///|
 async test "same client_request_id starts exactly one streaming process" {
   let root = @fs.tmpdir(prefix="rt-proc-idem")
-  defer process_cleanup(root)
+  defer @async.protect_from_cancel(() => process_cleanup(root))
   let executor = process_executor(root)
   let runtime = executor.process()
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -132,7 +132,7 @@ async test "same client_request_id starts exactly one streaming process" {
 ///|
 async test "process stdin reaches the child and cancel settles the run" {
   let root = @fs.tmpdir(prefix="rt-proc-stdin")
-  defer process_cleanup(root)
+  defer @async.protect_from_cancel(() => process_cleanup(root))
   let executor = process_executor(root)
   let runtime = executor.process()
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -179,7 +179,7 @@ async test "process stdin reaches the child and cancel settles the run" {
 ///|
 async test "process cancel kills the process group" {
   let root = @fs.tmpdir(prefix="rt-proc-group")
-  defer process_cleanup(root)
+  defer @async.protect_from_cancel(() => process_cleanup(root))
   let executor = process_executor(root)
   let runtime = executor.process()
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -220,7 +220,7 @@ async test "process cancel kills the process group" {
 ///|
 async test "process timeout cancels and marks timed_out" {
   let root = @fs.tmpdir(prefix="rt-proc-timeout")
-  defer process_cleanup(root)
+  defer @async.protect_from_cancel(() => process_cleanup(root))
   let executor = process_executor(root)
   let runtime = executor.process()
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {
@@ -248,7 +248,7 @@ async test "process timeout cancels and marks timed_out" {
 ///|
 async test "node restart marks a started process lost, not succeeded" {
   let root = @fs.tmpdir(prefix="rt-proc-recover")
-  defer process_cleanup(root)
+  defer @async.protect_from_cancel(() => process_cleanup(root))
   let state = match RuntimeState::open(root) {
     Ok(value) => value
     Err(message) => fail(message)
@@ -301,7 +301,7 @@ async test "node restart marks a started process lost, not succeeded" {
 ///|
 async test "process events carry env names but never env values" {
   let root = @fs.tmpdir(prefix="rt-proc-env")
-  defer process_cleanup(root)
+  defer @async.protect_from_cancel(() => process_cleanup(root))
   let executor = process_executor(root)
   let runtime = executor.process()
   @async.with_task_group(async fn(group : @async.TaskGroup[Unit]) -> Unit {

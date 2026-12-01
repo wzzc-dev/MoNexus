@@ -63,7 +63,6 @@ async fn skill_entry_lookup(
 /// session keeps its already-injected text.
 async fn skill_binding_still_enabled(
   state : HostState,
-  capability : SkillCapability,
   entry : SkillCapabilityEntry,
 ) -> Bool {
   if entry.scope == @contracts.SKILL_SCOPE_SESSION {
@@ -468,7 +467,7 @@ async fn handle_skill_invoke(
     )
     return
   }
-  if !skill_binding_still_enabled(state, capability, entry) {
+  if !skill_binding_still_enabled(state, entry) {
     skill_emit_invoke_denied(
       state,
       capability.session_id,

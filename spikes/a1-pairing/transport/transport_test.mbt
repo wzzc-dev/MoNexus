@@ -38,13 +38,13 @@ async test "test PKI lives in a temp dir and is cleaned up" {
 ///|
 async test "pinned TLS loopback round-trips JSON-RPC frames" {
   let pki = generate_test_pki()
-  defer pki.cleanup()
+  defer @async.protect_from_cancel(() => pki.cleanup())
   tls_test_lock.acquire()
   defer tls_test_lock.release()
   clear_openssl_errors()
   let server = tls_listen_localhost()
   defer server.close()
-  let port = server.addr().port()
+  let port = server.addr.port()
   @async.with_timeout(10_000, () => @async.with_task_group(group => {
     group.spawn_bg(() => {
       let (tls, tcp, _) = accept_tls(server, pki)
@@ -76,7 +76,7 @@ async test "pinned TLS loopback round-trips JSON-RPC frames" {
     write_frame(client, notification.to_json())
     let echoed = read_frame(client)
     match @contracts.parse_notification(echoed) {
-      Ok(value) => assert_eq(value.method, "runtime.progress")
+      Ok(value) => assert_eq(value.method_name, "runtime.progress")
       Err(message) => abort("notification did not parse: " + message)
     }
   }))
@@ -85,13 +85,13 @@ async test "pinned TLS loopback round-trips JSON-RPC frames" {
 ///|
 async test "wrong certificate pin fails closed before any payload" {
   let pki = generate_test_pki()
-  defer pki.cleanup()
+  defer @async.protect_from_cancel(() => pki.cleanup())
   tls_test_lock.acquire()
   defer tls_test_lock.release()
   clear_openssl_errors()
   let server = tls_listen_localhost()
   defer server.close()
-  let port = server.addr().port()
+  let port = server.addr.port()
   @async.with_timeout(10_000, () => @async.with_task_group(group => {
     // The server completes the handshake but must never receive a frame.
     group.spawn_bg(() => {
@@ -113,13 +113,13 @@ async test "wrong certificate pin fails closed before any payload" {
 ///|
 async test "unrelated CA cannot complete the TLS handshake" {
   let pki = generate_test_pki()
-  defer pki.cleanup()
+  defer @async.protect_from_cancel(() => pki.cleanup())
   tls_test_lock.acquire()
   defer tls_test_lock.release()
   clear_openssl_errors()
   let server = tls_listen_localhost()
   defer server.close()
-  let port = server.addr().port()
+  let port = server.addr.port()
   @async.with_timeout(10_000, () => @async.with_task_group(group => {
     group.spawn_bg(() => {
       let (tls, tcp, _) = accept_tls(server, pki)
@@ -145,13 +145,13 @@ async test "unrelated CA cannot complete the TLS handshake" {
 ///|
 async test "plaintext client is rejected and gets no JSON response" {
   let pki = generate_test_pki()
-  defer pki.cleanup()
+  defer @async.protect_from_cancel(() => pki.cleanup())
   tls_test_lock.acquire()
   defer tls_test_lock.release()
   clear_openssl_errors()
   let server = tls_listen_localhost()
   defer server.close()
-  let port = server.addr().port()
+  let port = server.addr.port()
   @async.with_timeout(10_000, () => @async.with_task_group(group => {
     group.spawn_bg(() => {
       let (tls, tcp, _) = accept_tls(server, pki)

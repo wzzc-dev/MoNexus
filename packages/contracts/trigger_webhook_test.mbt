@@ -149,8 +149,8 @@ test "secret encoding is exactly one 256-bit key in lowercase hex" {
     Some(decoded) => assert_eq(decoded, secret)
     None => fail("valid secret hex was rejected")
   }
-  assert_true(webhook_secret_bad(hex.substring(start=0, end=62)))
-  assert_true(webhook_secret_bad("zz" + hex.substring(start=2)))
+  assert_true(webhook_secret_bad(hex[:62].to_owned()))
+  assert_true(webhook_secret_bad("zz" + hex[2:].to_owned()))
 }
 
 ///|

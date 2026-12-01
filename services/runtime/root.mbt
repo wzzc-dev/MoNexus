@@ -124,7 +124,7 @@ async fn RootedDir::resolve_for_write(
   }
   let parts : Array[String] = []
   for part in relative.split("/") {
-    parts.push(part.to_string())
+    parts.push(part.to_owned())
   }
   let last = parts.length() - 1
   let name = parts[last]

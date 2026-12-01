@@ -740,7 +740,7 @@ pub async fn PtyRuntime::read_log(
     }
     got = got + count
   }
-  let bytes = Bytes::from_fixedarray(buffer, len=got)
+  let bytes = Bytes::from_array(buffer[:got])
   let data = @utf8.decode_lossy(bytes[:])
   Ok({
     session_id,

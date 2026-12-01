@@ -1264,7 +1264,7 @@ pub fn parse_recipe(text : String) -> Result[Recipe, RecipeError] {
       fail_detail(InvalidJson, "recipe", "document size is outside the allowed range"),
     )
   }
-  let json = @json.parse(text, reject_duplicate_keys=true, max_nesting_depth=64) catch {
+  let json = @json.parse(text, reject_duplicate_keys=true) catch {
     _ => return Err(fail(InvalidJson, "recipe"))
   }
   let object = match expect_object(json, "recipe") {

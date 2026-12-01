@@ -96,7 +96,7 @@ async test "paired runtime runs high-risk work only under an owner Decision" {
       // The owner approves everything through the Decision port. The port
       // records the exact binding handed to it.
       let seen : Ref[Array[@provider_runtime.ApprovalRequest]] = Ref([])
-      let port : @provider_runtime.ApprovalPort = async fn(request) {
+      let port : @provider_runtime.ApprovalPort = fn(request) {
         seen.val.push(request)
         @provider_runtime.ApprovalOutcome::Approved("dec-approve")
       }
@@ -140,7 +140,7 @@ async test "paired runtime runs high-risk work only under an owner Decision" {
       // the runtime core would refuse to execute it, and neither audit ring
       // ever sees it.
       let denied_seen : Ref[Array[@provider_runtime.ApprovalRequest]] = Ref([])
-      let deny_port : @provider_runtime.ApprovalPort = async fn(request) {
+      let deny_port : @provider_runtime.ApprovalPort = fn(request) {
         denied_seen.val.push(request)
         @provider_runtime.ApprovalOutcome::Denied("dec-denied")
       }
@@ -186,7 +186,7 @@ async test "paired runtime runs high-risk work only under an owner Decision" {
       // the same Decision id and grant nonce instead of minting a new one.
       let calls : Ref[Int] = Ref(0)
       let first_ids : Ref[Array[String]] = Ref([])
-      let decide_port : @provider_runtime.ApprovalPort = async fn(request) {
+      let decide_port : @provider_runtime.ApprovalPort = fn(request) raise {
         calls.val = calls.val + 1
         if calls.val == 1 {
           first_ids.val.push(request.decision_id)
@@ -251,7 +251,7 @@ async test "paired runtime runs high-risk work only under an owner Decision" {
         h.state,
         "rt-absent-e2e",
       )
-      let absent_port : @provider_runtime.ApprovalPort = async fn(_request) {
+      let absent_port : @provider_runtime.ApprovalPort = fn(_request) {
         abort("an unreachable runtime must not reach the owner")
         @provider_runtime.ApprovalOutcome::Unavailable("unreachable")
       }
@@ -294,7 +294,7 @@ async test "policy rotation invalidates an outstanding approval" {
       let _v1 = ae_publish(h, "pol-rot-v1")
       let calls : Ref[Int] = Ref(0)
       let remembered : Ref[Array[String]] = Ref([])
-      let port : @provider_runtime.ApprovalPort = async fn(request) {
+      let port : @provider_runtime.ApprovalPort = fn(request) raise {
         calls.val = calls.val + 1
         if calls.val == 1 {
           assert_eq(request.policy_version, "pol-rot-v1")
@@ -368,7 +368,7 @@ async test "fs.write is approved only for the bound path and content" {
       let snapshot = pa_gated_snapshot("pol-fs-e2e")
       ae_publish_snapshot(h, snapshot)
       let seen : Ref[Array[@provider_runtime.ApprovalRequest]] = Ref([])
-      let port : @provider_runtime.ApprovalPort = async fn(request) {
+      let port : @provider_runtime.ApprovalPort = fn(request) {
         seen.val.push(request)
         @provider_runtime.ApprovalOutcome::Approved("dec-fs-e2e")
       }

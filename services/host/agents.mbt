@@ -148,39 +148,6 @@ async fn read_agent_file(
 }
 
 ///|
-/// Take at most `limit` UTF-16 code units from the head of `text`.
-fn cap_text(text : String, limit : Int32) -> String {
-  if limit <= 0 {
-    return ""
-  }
-  if text.length() <= limit {
-    return text
-  }
-  text[:limit].to_owned()
-}
-
-///|
-/// Prefix a prompt with the capped AGENTS.md + MEMORY.md summary. Returns the
-/// composed text and how many characters of memory were injected.
-fn compose_memory_prompt(
-  agents : String,
-  memory : String,
-  prompt : String,
-  limit : Int32,
-) -> (String, Int32) {
-  let remaining = limit.max(0)
-  let agents_part = cap_text(agents, remaining)
-  let memory_part = cap_text(memory, remaining - agents_part.length())
-  let block = "[MoNexus agent context]\n" +
-    "--- AGENTS.md (read-only) ---\n" +
-    agents_part +
-    "\n--- MEMORY.md ---\n" +
-    memory_part +
-    "\n[/MoNexus agent context]\n\n"
-  (block + prompt, agents_part.length() + memory_part.length())
-}
-
-///|
 /// Deterministic non-cryptographic content fingerprint. It is only used to
 /// show whether a memory snapshot changed and to label artifacts.
 fn content_digest(text : String) -> String {
@@ -229,7 +196,7 @@ fn transcript_with_append(
     let dropped = combined[:overflow].to_owned()
     {
       base: current.base + dropped.length().to_int64(),
-      text: combined.substring(start=overflow),
+      text: combined[overflow:].to_owned(),
     }
   } else {
     { base: current.base, text: combined, }
@@ -478,7 +445,7 @@ async fn finalize_agent_session(
   // Keep the finished transcript so a late agent.read still shows what the
   // session produced. The map is bounded; transcripts are in-memory only and
   // disappear with a host restart (the DB keeps the session record).
-  if state.agent_transcripts.size() < 64 {
+  if state.agent_transcripts.length() < 64 {
     state.agent_transcripts.set(runtime.id, runtime.transcript.val)
   }
   persist_runtime_transcript_locked(state, runtime)
@@ -839,7 +806,7 @@ async fn agent_session_pump(
         let mut last_error = ""
         if runtime.process.is_ssh() {
           state.mutex.acquire()
-          let turn_in_flight = runtime.active_prompts.size() > 0
+          let turn_in_flight = runtime.active_prompts.length() > 0
           state.mutex.release()
           if turn_in_flight {
             let exit_status = runtime.process.exit_status()
@@ -853,7 +820,7 @@ async fn agent_session_pump(
           // mid-turn is `interrupted` (never success).
           let stream_error = runtime.process.stream_error()
           state.mutex.acquire()
-          let turn_in_flight = runtime.active_prompts.size() > 0
+          let turn_in_flight = runtime.active_prompts.length() > 0
           state.mutex.release()
           if stream_error != "" {
             stop_reason = @contracts.AGENT_STOP_LOST
@@ -1218,14 +1185,14 @@ async fn record_agent_stderr(
   if keep {
     let combined = raw_tail.val + line + "\n"
     raw_tail.val = if combined.length() > AGENT_STDERR_CAP {
-      combined.substring(start=combined.length() - AGENT_STDERR_CAP)
+      combined[combined.length() - AGENT_STDERR_CAP:].to_owned()
     } else {
       combined
     }
   }
   let redacted = @contracts.redact_secrets(raw_tail.val)
   let bounded = if redacted.length() > AGENT_STDERR_CAP {
-    redacted.substring(start=redacted.length() - AGENT_STDERR_CAP)
+    redacted[redacted.length() - AGENT_STDERR_CAP:].to_owned()
   } else {
     redacted
   }
@@ -1877,7 +1844,7 @@ async fn handle_agent_send(
       return
     }
   }
-  if runtime.pending.size() > 0 || runtime.active_prompts.size() > 0 {
+  if runtime.pending.length() > 0 || runtime.active_prompts.length() > 0 {
     state.mutex.release()
     agent_io_error(
       state,
@@ -2057,7 +2024,7 @@ async fn handle_agent_read(
     ""
   } else {
     let offset = (cursor - start).to_int()
-    transcript.text.substring(start=offset)
+    transcript.text[offset:].to_owned()
   }
   let pending = match
     state.store.list_decisions(@contracts.DECISION_STATUS_PENDING, session_id) {
@@ -2066,9 +2033,9 @@ async fn handle_agent_read(
   }
   let runtime_state = match state.agent_sessions.get(session_id) {
     Some(runtime) =>
-      if runtime.pending.size() > 0 {
+      if runtime.pending.length() > 0 {
         @contracts.AGENT_STATE_WAITING
-      } else if runtime.active_prompts.size() > 0 {
+      } else if runtime.active_prompts.length() > 0 {
         @contracts.AGENT_STATE_RUNNING
       } else {
         record.state
@@ -2211,7 +2178,7 @@ async fn handle_agent_resume(
       }
       let projected = {
         ..record,
-        state: if runtime.pending.size() > 0 {
+        state: if runtime.pending.length() > 0 {
           @contracts.AGENT_STATE_WAITING
         } else {
           @contracts.AGENT_STATE_IDLE
@@ -2815,10 +2782,10 @@ async fn handle_decision_respond(
       match state.store.get_agent_session(rt.id) {
         Ok(Some(session)) =>
           if @contracts.agent_state_is_active(session.state) &&
-            rt.pending.size() == 0 {
+            rt.pending.length() == 0 {
             let updated = {
               ..session,
-              state: if rt.active_prompts.size() > 0 {
+              state: if rt.active_prompts.length() > 0 {
                 @contracts.AGENT_STATE_RUNNING
               } else {
                 @contracts.AGENT_STATE_IDLE
