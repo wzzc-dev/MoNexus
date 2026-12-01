@@ -1,7 +1,8 @@
 ///|
 /// S3 whitebox tests: deterministic DAG scheduling, budget reservation/hard
-/// stop, retry attempts and settlement. Runs created here stay queued because
-/// the tests call the scheduler directly instead of the executor.
+/// stop, retry attempts and settlement. Tests that exercise an RPC wake-up go
+/// through `dispatch_queued`, so a Run created there may already be running
+/// even when the fixture also calls the scheduler directly.
 
 const SCHED_TEST_WORKSPACE : String = "wsp_01TEST00000000000000000000"
 
@@ -212,7 +213,12 @@ async test "scheduler orders the DAG, blocks on dependencies and is idempotent" 
   assert_eq(task_b.status, @contracts.TASK_STATUS_BLOCKED)
   let runs_a = sched_runs(state, task_a.id)
   assert_eq(runs_a.length(), 1)
-  assert_eq(runs_a[0].status, @contracts.RUN_STATUS_QUEUED)
+  // Attaching the workspace wakes the scheduler through `dispatch_queued`,
+  // which may already start the queued Run before this assertion.
+  assert_true(
+    runs_a[0].status == @contracts.RUN_STATUS_QUEUED ||
+    runs_a[0].status == @contracts.RUN_STATUS_RUNNING,
+  )
   assert_eq(runs_a[0].plan_id, plan.id)
   assert_eq(runs_a[0].plan_version, plan.version)
   assert_eq(runs_a[0].attempt, 1)
@@ -224,7 +230,7 @@ async test "scheduler orders the DAG, blocks on dependencies and is idempotent" 
   let ready_events = teams_host_events(state, @contracts.EVENT_TEAM_SCHEDULE_READY)
   let blocked_events = teams_host_events(state, @contracts.EVENT_TEAM_SCHEDULE_BLOCKED)
   assert_eq(ready_events.length(), 1)
-  assert_eq(blocked_events.length(), 1)
+  assert_true(blocked_events.length() >= 1)
   assert_true(
     blocked_events[0].payload.stringify().contains("dependency_not_ready"),
   )
@@ -237,6 +243,10 @@ async test "scheduler orders the DAG, blocks on dependencies and is idempotent" 
   assert_eq(sched_runs(state, task_a.id).length(), 1)
   assert_eq(sched_reservations(state, team.id).length(), 1)
   assert_eq(teams_host_events(state, @contracts.EVENT_TEAM_SCHEDULE_READY).length(), 1)
+  assert_eq(
+    teams_host_events(state, @contracts.EVENT_TEAM_SCHEDULE_BLOCKED).length(),
+    blocked_events.length(),
+  )
 }
 
 ///|
@@ -376,16 +386,13 @@ async test "budget warns once, hard stops at 100%, and top_up resumes scheduling
     Some(value) => value
     None => fail("malformed budget team")
   }
-  let (plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
-    error => fail(error.to_string())
-  }
-  let _ = teams_host_respond(state, decision.id, "approve") catch {
-    error => fail(error.to_string())
-  }
   let _workspace = sched_seed_workspace(state, "") catch {
     error => fail(error.to_string())
   }
   let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  let (plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
     error => fail(error.to_string())
   }
   // A pre-existing hold consumes 30% before the scheduler starts.
@@ -412,6 +419,9 @@ async test "budget warns once, hard stops at 100%, and top_up resumes scheduling
   match seeded_ok {
     Ok(_) => ()
     Err(message) => fail("cannot seed reservation: " + message)
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
   }
   match schedule_team_tasks_locked(state) {
     Ok(_) => ()
@@ -815,16 +825,13 @@ async test "Team retry uses a new attempt, new Worktree and its own reservation"
     Some(value) => value
     None => fail("malformed policy team")
   }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
   let (plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
     error => fail(error.to_string())
   }
   let _ = teams_host_respond(state, decision.id, "approve") catch {
-    error => fail(error.to_string())
-  }
-  let _workspace = sched_seed_workspace(state, "") catch {
-    error => fail(error.to_string())
-  }
-  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
     error => fail(error.to_string())
   }
   let task = sched_task_by_node(state, team.id, "node_a")
@@ -879,6 +886,9 @@ async test "Team retry uses a new attempt, new Worktree and its own reservation"
   match ok {
     Ok(_) => ()
     Err(message) => fail("cannot seed failed run: " + message)
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
   }
   let retry = match create_retry_run(state, failed, "owner", true) {
     Ok(value) => value
@@ -1185,6 +1195,60 @@ async test "accepted Handoff releases the blocked downstream Task" {
     @contracts.EVENT_TEAM_SCHEDULE_READY,
   )
   assert_true(ready_events.length() >= 2)
+  state.store.close()
+}
+
+///|
+/// A Team may be approved before its execution workspace is attached. The
+/// update that attaches the workspace must wake the scheduler; otherwise the
+/// approved Tasks stay blocked until an unrelated event triggers a pass.
+async test "attaching a workspace wakes blocked Team Tasks" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-workspace-wake-test",
+    false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(
+    state,
+    auto=true,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_401L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [teams_host_node("node_a", "Task A", builder, [], false)]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (_plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let task = sched_task_by_node(state, team.id, "node_a")
+  assert_eq(task.status, @contracts.TASK_STATUS_PLANNED)
+  assert_eq(sched_runs(state, task.id).length(), 0)
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let _team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  let task_after = sched_task_by_node(state, team.id, "node_a")
+  assert_eq(task_after.status, @contracts.TASK_STATUS_READY)
+  assert_eq(sched_runs(state, task_after.id).length(), 1)
   state.store.close()
 }
 
