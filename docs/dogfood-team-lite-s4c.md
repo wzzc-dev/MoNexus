@@ -1,7 +1,7 @@
 # Team Lite S4c 真实多 Bot 场景执行记录（2026-12-02）
 
 - **状态**：场景 1、2、3 通过；场景 4 通过“失败不自动重试”主路径，但真实运行走的是 ACP prompt error，不是字面 `unverifiable`；场景 5 的本地 Trigger 幂等与高风险审批通过，但尚未在 A1 paired runtime 上执行 Team Task。
-- **结论**：S4c 发现了 6 个会阻断真实 Team 闭环的缺陷，均已修复并有回归测试。Gate 0B 的主要运行能力已成立，但严格场景 5（A1 远端 Team Task）与字面 `unverifiable` 真实运行仍未完成，因此 Gate 0 不能记为完全通过。
+- **结论**：S4c 发现了 7 个会阻断真实 Team 闭环的缺陷，均已修复并有回归测试。Gate 0B 的主要运行能力已成立，但严格场景 5（A1 远端 Team Task）与字面 `unverifiable` 真实运行仍未完成，因此 Gate 0 不能记为完全通过。
 - **环境**：`team-s4-closure` 工作树；host `0.1.0`；state `/tmp/monexus-team-s4c-20261202h`；repo `/tmp/monexus-s4c-repo-20261202h`（`/home/chuang/Code/MoNexus` 的 linked worktree，基线 `e610874`）。
 - **host**：前台 TTY `serve --state-dir /tmp/monexus-team-s4c-20261202h --heartbeat-ms 60000 --trigger-enabled true`；最终 endpoint `ws://127.0.0.1:48491/ws`。
 - **基础实体**：machine `mch_01M8TD7BN35WWPDSYF00000001`，workspace `wsp_01M8TD7BNJ5WWPDSYF00000003`，project `prj_01M8TD7BP05WWPDSYF00000005`。
@@ -134,6 +134,7 @@ node tests/runtime/rpc_client.mjs call /tmp/monexus-team-s4c-20261202h \
 | 4 | ACP prompt error 被记为 Run 成功 | idle session 未检查 `stop_reason=error`/`last_error` | `agent_turn_failure` 在 Run 边界失败，并触发 `apply_stop_policy` | `ACP prompt error fails the Run boundary` |
 | 5 | Review diff 为空/只含未提交改动 | worktree `base` 为空，diff 用 `HEAD` | 新建 worktree 记录 `head_commit()`；`run_diff_text` 对安全 base 做 diff | `worktree diff base accepts only safe revisions` + 真实场景 1/2 diff |
 | 6 | 注册的 local machine 被当成 remote，Team 调度直接 fail closed | 多处只判断 `machine_id != ""` | `machine_is_local`/`machine_id_is_local_locked` 统一判断；local record 与空 id 等价 | `registered local machine workspaces schedule Team Tasks` |
+| 7 | 拒绝权限后的 recovery Decision 被 `decision.list` 当成后续 Run 的 pending Decision | `decision.list` 只按 status/session 过滤，忽略请求里的 `run_id` | handler 按 `run_id` 过滤；Inbox 不再被其它 Run 的 Decision 抢占 | `decision.list filters pending decisions by run_id` |
 
 同轮还修复了 `sh -c '...'` 嵌套引号被外层 shell 截断、bwrap 下 MoonBit 缓存不可写、以及 8 位 run id 后缀导致 branch 冲突；对应测试为 `worktree confinement preserves nested sh -c quoting`、`worktree confinement keeps build caches writable without exposing credentials`，branch 改为完整 `monexus/<run_id>`。
 
