@@ -75,6 +75,15 @@ fn machine_notice(command : MachineCommand, detail : String) -> String {
     RunCancel(run_id) => "run cancelled: " + run_id
     ArtifactRead(artifact_id) => "artifact " + artifact_id
     SearchSessions(query) => "search " + query
+    TeamList => "teams loaded"
+    TeamCockpit(team_id) => "team loaded: " + team_id
+    TeamReviewGet(_, _) => "review loaded"
+    TeamReviewRequestRpc(_, _) => "review requested"
+    TeamDecision(_, _, decision_id, _, _) => "decision " + decision_id + " answered"
+    HandoffAccept(_, handoff_id, _) => "handoff accepted: " + handoff_id
+    HandoffReject(_, handoff_id, _) => "handoff rejected: " + handoff_id
+    TeamArchive(team_id) => "team archived: " + team_id
+    TeamMergeRetry(_, _, _, node_id, _) => "merge retry: " + node_id
   }
 }
 
@@ -401,6 +410,206 @@ fn bot_agent_record_for_create(
     created_at=@contracts.format_rfc3339(now_ms),
     state=@contracts.AGENT_LIFECYCLE_ACTIVE,
   )
+}
+
+///|
+async fn dispatch_team_list(client : @client.RpcClient) -> Unit {
+  let id = request_id("cmd")
+  match
+    client.call_json(
+      id,
+      @contracts.METHOD_TEAM_LIST,
+      rpc_params(id, Map([])),
+    ) {
+    Ok(json) =>
+      match @contracts.parse_team_list(json) {
+        Ok(records) => dispatch(TeamsLoaded(records))
+        Err(message) => dispatch(TeamsLoadError("team.list: " + message))
+      }
+    Err(message) => dispatch(TeamsLoadError("team.list: " + message))
+  }
+}
+
+///|
+/// Load the cockpit projection in one command so selection produces one
+/// coherent refresh. Each RPC has its own error path; a missing optional
+/// section does not blank the Team header.
+async fn dispatch_team_cockpit(
+  client : @client.RpcClient,
+  team_id : String,
+) -> Unit {
+  let get_id = request_id("cmd")
+  match
+    client.call_json(
+      get_id,
+      @contracts.METHOD_TEAM_GET,
+      rpc_params(get_id, Map([("team_id", @contracts.json_string(team_id))])),
+    ) {
+    Ok(json) =>
+      match parse_team_result(json) {
+        Ok(record) => dispatch(TeamOpened(record))
+        Err(message) => {
+          dispatch(TeamOpenError("team.get: " + message))
+          return
+        }
+      }
+    Err(message) => {
+      dispatch(TeamOpenError("team.get: " + message))
+      return
+    }
+  }
+  let plans_id = request_id("cmd")
+  let mut plan_id = ""
+  let mut plan_version = 0
+  match
+    client.call_json(
+      plans_id,
+      @contracts.METHOD_PLAN_LIST,
+      rpc_params(
+        plans_id,
+        Map([("team_id", @contracts.json_string(team_id))]),
+      ),
+    ) {
+    Ok(json) =>
+      match @contracts.parse_plan_list(json) {
+        Ok(records) => {
+          let latest = team_latest_plan(records)
+          match latest {
+            Some(plan) => {
+              plan_id = plan.id
+              plan_version = plan.version
+            }
+            None => ()
+          }
+          dispatch(TeamPlansLoaded(team_id, records))
+        }
+        Err(message) => dispatch(TeamPlansError("plan.list: " + message))
+      }
+    Err(message) => dispatch(TeamPlansError("plan.list: " + message))
+  }
+  let handoffs_id = request_id("cmd")
+  match
+    client.call_json(
+      handoffs_id,
+      @contracts.METHOD_HANDOFF_LIST,
+      rpc_params(
+        handoffs_id,
+        Map([("team_id", @contracts.json_string(team_id))]),
+      ),
+    ) {
+    Ok(json) =>
+      match @contracts.parse_handoff_list(json) {
+        Ok(records) => dispatch(TeamHandoffsLoaded(team_id, records))
+        Err(message) =>
+          dispatch(TeamHandoffsError("handoff.list: " + message))
+      }
+    Err(message) => dispatch(TeamHandoffsError("handoff.list: " + message))
+  }
+  if plan_id != "" {
+    let status_id = request_id("cmd")
+    match
+      client.call_json(
+        status_id,
+        @contracts.METHOD_TEAM_RUN_STATUS,
+        rpc_params(
+          status_id,
+          Map([
+            ("team_id", @contracts.json_string(team_id)),
+            ("plan_id", @contracts.json_string(plan_id)),
+            ("plan_version", @contracts.json_int(plan_version)),
+          ]),
+        ),
+      ) {
+      Ok(json) =>
+        match parse_team_run_status_result(json) {
+          Ok(view) => dispatch(TeamRunStatusLoaded(team_id, Some(view)))
+          Err(message) =>
+            dispatch(TeamRunStatusError("team.run.status: " + message))
+        }
+      Err(message) =>
+        dispatch(TeamRunStatusError("team.run.status: " + message))
+    }
+  } else {
+    dispatch(TeamRunStatusLoaded(team_id, None))
+  }
+  let budget_id = request_id("cmd")
+  match
+    client.call_json(
+      budget_id,
+      @contracts.METHOD_BUDGET_GET,
+      rpc_params(
+        budget_id,
+        Map([("team_id", @contracts.json_string(team_id))]),
+      ),
+    ) {
+    Ok(json) =>
+      match parse_team_budget_result(json) {
+        Ok(view) => dispatch(TeamBudgetLoaded(team_id, Some(view)))
+        Err(message) => dispatch(TeamBudgetError("budget.get: " + message))
+      }
+    Err(message) => dispatch(TeamBudgetError("budget.get: " + message))
+  }
+  let decisions_id = request_id("cmd")
+  match
+    client.call_json(
+      decisions_id,
+      @contracts.METHOD_DECISION_LIST,
+      @contracts.decision_list_params(
+        decisions_id,
+        @contracts.DECISION_STATUS_PENDING,
+        "",
+      ),
+    ) {
+    Ok(json) =>
+      match @contracts.decision_list_from_result(json) {
+        Ok(records) => {
+          let scoped : Array[@contracts.DecisionRecord] = []
+          for record in records {
+            if record.team_id == team_id {
+              scoped.push(record)
+            }
+          }
+          dispatch(TeamDecisionsLoaded(scoped))
+        }
+        Err(message) => dispatch(TeamError("decision.list: " + message))
+      }
+    Err(message) => dispatch(TeamError("decision.list: " + message))
+  }
+}
+
+///|
+async fn dispatch_team_review(
+  client : @client.RpcClient,
+  team_id : String,
+  plan_id : String,
+  request : Bool,
+) -> Unit {
+  let id = request_id("cmd")
+  let rpc_method = if request {
+    @contracts.METHOD_REVIEW_REQUEST
+  } else {
+    @contracts.METHOD_REVIEW_GET
+  }
+  match
+    client.call_json(
+      id,
+      rpc_method,
+      rpc_params(
+        id,
+        Map([
+          ("team_id", @contracts.json_string(team_id)),
+          ("plan_id", @contracts.json_string(plan_id)),
+        ]),
+      ),
+    ) {
+    Ok(json) =>
+      match parse_team_review_result(json) {
+        Ok(view) => dispatch(TeamReviewLoaded(view))
+        Err(message) =>
+          dispatch(TeamReviewError(rpc_method + ": " + message))
+      }
+    Err(message) => dispatch(TeamReviewError(rpc_method + ": " + message))
+  }
 }
 
 ///|
@@ -1734,6 +1943,166 @@ async fn execute_machine_command(
           dispatch(SearchLoaded(hits, backend))
         }
         Err(message) => dispatch(TaskError("search.sessions: " + message))
+      }
+    }
+    TeamList => dispatch_team_list(client)
+    TeamCockpit(team_id) => dispatch_team_cockpit(client, team_id)
+    TeamReviewGet(team_id, plan_id) =>
+      dispatch_team_review(client, team_id, plan_id, false)
+    TeamReviewRequestRpc(team_id, plan_id) =>
+      dispatch_team_review(client, team_id, plan_id, true)
+    TeamDecision(team_id, plan_id, decision_id, option_id, text) => {
+      let id = request_id("cmd")
+      match
+        client.call_json(
+          id,
+          @contracts.METHOD_DECISION_RESPOND,
+          @contracts.decision_respond_params(
+            id,
+            decision_id,
+            option_id,
+            text,
+            "owner",
+          ),
+        ) {
+        Ok(json) =>
+          match @contracts.decision_from_result(json) {
+            Ok(record) => {
+              dispatch(
+                TeamNotice(
+                  "decision " +
+                  record.id +
+                  ": " +
+                  record.status +
+                  (if record.delivery_error == "" {
+                    ""
+                  } else {
+                    " · " + record.delivery_error
+                  }),
+                ),
+              )
+              dispatch_team_cockpit(client, team_id)
+              if plan_id != "" {
+                dispatch_team_review(client, team_id, plan_id, false)
+              }
+            }
+            Err(message) => dispatch(TeamError("decision.respond: " + message))
+          }
+        Err(message) => dispatch(TeamError("decision.respond: " + message))
+      }
+    }
+    HandoffAccept(team_id, handoff_id, expected_hash) => {
+      let id = request_id("cmd")
+      match
+        client.call_json(
+          id,
+          @contracts.METHOD_HANDOFF_ACCEPT,
+          rpc_params(
+            id,
+            Map([
+              ("handoff_id", @contracts.json_string(handoff_id)),
+              ("expected_hash", @contracts.json_string(expected_hash)),
+              ("accepted_by", @contracts.json_string("owner")),
+            ]),
+          ),
+        ) {
+        Ok(json) => {
+          let label = match @contracts.as_object(json) {
+            Some(object) =>
+              match object.get("handoff") {
+                Some(value) =>
+                  match @contracts.handoff_from_json(value) {
+                    Some(record) => record.id + " · " + record.status
+                    None => handoff_id
+                  }
+                None => handoff_id
+              }
+            None => handoff_id
+          }
+          dispatch(TeamNotice("handoff accepted: " + label))
+          dispatch_team_cockpit(client, team_id)
+        }
+        Err(message) => dispatch(TeamError("handoff.accept: " + message))
+      }
+    }
+    HandoffReject(team_id, handoff_id, reason) => {
+      let id = request_id("cmd")
+      match
+        client.call_json(
+          id,
+          @contracts.METHOD_HANDOFF_REJECT,
+          rpc_params(
+            id,
+            Map([
+              ("handoff_id", @contracts.json_string(handoff_id)),
+              ("reason", @contracts.json_string(reason)),
+              ("rejected_by", @contracts.json_string("owner")),
+            ]),
+          ),
+        ) {
+        Ok(json) => {
+          let label = match @contracts.as_object(json) {
+            Some(object) =>
+              match object.get("handoff") {
+                Some(value) =>
+                  match @contracts.handoff_from_json(value) {
+                    Some(record) => record.id + " · " + record.status
+                    None => handoff_id
+                  }
+                None => handoff_id
+              }
+            None => handoff_id
+          }
+          dispatch(TeamNotice("handoff rejected: " + label))
+          dispatch_team_cockpit(client, team_id)
+        }
+        Err(message) => dispatch(TeamError("handoff.reject: " + message))
+      }
+    }
+    TeamArchive(team_id) => {
+      let id = request_id("cmd")
+      match
+        client.call_json(
+          id,
+          @contracts.METHOD_TEAM_ARCHIVE,
+          rpc_params(
+            id,
+            Map([("team_id", @contracts.json_string(team_id))]),
+          ),
+        ) {
+        Ok(json) =>
+          match parse_team_result(json) {
+            Ok(record) => {
+              dispatch(TeamOpened(record))
+              dispatch(TeamNotice("team archived: " + record.name))
+            }
+            Err(message) => dispatch(TeamError("team.archive: " + message))
+          }
+        Err(message) => dispatch(TeamError("team.archive: " + message))
+      }
+    }
+    TeamMergeRetry(team_id, plan_id, plan_version, node_id, decision_id) => {
+      let id = request_id("cmd")
+      match
+        client.call_json(
+          id,
+          @contracts.METHOD_TEAM_MERGE_RETRY,
+          rpc_params(
+            id,
+            Map([
+              ("team_id", @contracts.json_string(team_id)),
+              ("plan_id", @contracts.json_string(plan_id)),
+              ("plan_version", @contracts.json_int(plan_version)),
+              ("node_id", @contracts.json_string(node_id)),
+              ("decision_id", @contracts.json_string(decision_id)),
+            ]),
+          ),
+        ) {
+        Ok(_) => {
+          dispatch(TeamNotice("merge retry queued: " + node_id))
+          dispatch_team_cockpit(client, team_id)
+        }
+        Err(message) => dispatch(TeamError("team.merge.retry: " + message))
       }
     }
   }

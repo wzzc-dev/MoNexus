@@ -169,8 +169,82 @@ pub fn program_with_preferences(
     for command in float_note_formatting_commands(model) {
       commands.push(command)
     }
+    for command in team_cockpit_commands(model) {
+      commands.push(command)
+    }
     commands
   })
+}
+
+///|
+/// Keyboard path for the Team cockpit: Cmd/Ctrl+1 and Cmd/Ctrl+2 switch
+/// Plan / Work & Review, and Escape closes the Review sheet. Commands are
+/// scoped to the Team cockpit so they never shadow the rest of the shell.
+pub fn team_cockpit_commands(
+  model : Model,
+) -> Array[@core.ProgramCommand[Msg]] {
+  let commands : Array[@core.ProgramCommand[Msg]] = []
+  if model.page != Manage ||
+    model.manage_tab != ManageTeams ||
+    model.team.selected == "" {
+    return commands
+  }
+  if model.team.review_open {
+    commands.push(
+      @core.ProgramCommand::new(
+        command=@core.ActionCommand::new(
+          intent=@core.Activate,
+          label=tr(model.lang, "Close Review", "关闭审阅"),
+          shortcut=Some(
+            @core.KeyboardShortcut::new(key="Escape"),
+          ),
+          description=tr(
+            model.lang,
+            "Close the Team Review sheet and return to the cockpit.",
+            "关闭协作组审阅面板并返回工作台。",
+          ),
+        ),
+        message=TeamReviewOpen(false),
+      ),
+    )
+  }
+  let shortcuts : Array[@core.KeyModifiers] = [
+    @core.KeyModifiers::new(meta=true),
+    @core.KeyModifiers::new(control=true),
+  ]
+  for modifiers in shortcuts {
+    commands.push(
+      @core.ProgramCommand::new(
+        command=@core.ActionCommand::new(
+          intent=@core.Activate,
+          label=tr(model.lang, "Team Plan tab", "协作组计划页"),
+          shortcut=Some(@core.KeyboardShortcut::new(key="1", modifiers~)),
+          description=tr(
+            model.lang,
+            "Switch the Team cockpit to Plan.",
+            "切换到协作组计划页。",
+          ),
+        ),
+        message=TeamTabSelect(TeamPlan),
+      ),
+    )
+    commands.push(
+      @core.ProgramCommand::new(
+        command=@core.ActionCommand::new(
+          intent=@core.Activate,
+          label=tr(model.lang, "Team Work & Review tab", "协作组工作与审阅页"),
+          shortcut=Some(@core.KeyboardShortcut::new(key="2", modifiers~)),
+          description=tr(
+            model.lang,
+            "Switch the Team cockpit to Work & Review.",
+            "切换到协作组工作与审阅页。",
+          ),
+        ),
+        message=TeamTabSelect(TeamWorkReview),
+      ),
+    )
+  }
+  commands
 }
 
 ///|
