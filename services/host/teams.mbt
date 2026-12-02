@@ -1339,6 +1339,99 @@ async fn handle_plan_withdraw(
 // ---------------------------------------------------------------------------
 
 ///|
+/// A Handoff may only cite records produced by its source Task's Runs. This
+/// is a host-side ownership check; the pure contract can validate shape,
+/// bounds and secrets but cannot know which Task owns an Artifact/Evidence or
+/// Decision.
+fn team_handoff_source_reference_issues_locked(
+  state : HostState,
+  source : @contracts.TaskRecord,
+  artifact_refs : Array[String],
+  evidence_ids : Array[String],
+  decision_refs : Array[String],
+) -> Result[Array[String], String] {
+  let issues : Array[String] = []
+  let runs = match state.store.list_runs(source.id, "") {
+    Ok(value) => value
+    Err(message) => return Err("cannot list source Runs: " + message)
+  }
+  let source_run_ids : Map[String, Bool] = Map([])
+  let source_artifact_ids : Map[String, Bool] = Map([])
+  let source_evidence_ids : Map[String, Bool] = Map([])
+  for run in runs {
+    source_run_ids.set(run.id, true)
+    let artifacts = match state.store.list_run_artifacts(run.id) {
+      Ok(value) => value
+      Err(message) =>
+        return Err("cannot list source Run artifacts: " + message)
+    }
+    for artifact in artifacts {
+      source_artifact_ids.set(artifact.id, true)
+    }
+    let evidence = match state.store.list_evidence(run.id) {
+      Ok(value) => value
+      Err(message) =>
+        return Err("cannot list source Run evidence: " + message)
+    }
+    for item in evidence {
+      source_evidence_ids.set(item.id, true)
+    }
+  }
+  for artifact_id in artifact_refs {
+    if source_artifact_ids.get(artifact_id) != Some(true) {
+      issues.push(
+        "artifact_refs contains a record outside the source Task: " +
+        artifact_id,
+      )
+    }
+  }
+  for evidence_id in evidence_ids {
+    if source_evidence_ids.get(evidence_id) != Some(true) {
+      issues.push(
+        "verification.evidence_ids contains a record outside the source Task: " +
+        evidence_id,
+      )
+    }
+  }
+  for decision_id in decision_refs {
+    let decision = match state.store.get_decision(decision_id) {
+      Ok(Some(value)) => value
+      Ok(None) => {
+        issues.push(
+          "decision_refs contains an unknown Decision: " + decision_id,
+        )
+        continue
+      }
+      Err(message) => return Err("cannot read Decision: " + message)
+    }
+    if decision.team_id != source.team_id ||
+      decision.plan_id != source.plan_id {
+      issues.push(
+        "decision_refs contains a Decision outside the source Plan: " +
+        decision_id,
+      )
+      continue
+    }
+    if decision.run_id != "" &&
+      source_run_ids.get(decision.run_id) != Some(true) {
+      issues.push(
+        "decision_refs contains a Decision outside the source Task: " +
+        decision_id,
+      )
+      continue
+    }
+    if decision.plan_node_id != "" &&
+      decision.plan_node_id != source.plan_node_id {
+      issues.push(
+        "decision_refs contains a Decision outside the source Plan node: " +
+        decision_id,
+      )
+    }
+  }
+  Ok(issues)
+}
+
+///|
 async fn handle_handoff_submit(
   state : HostState,
   sink : Sink,
@@ -1579,6 +1672,38 @@ async fn handle_handoff_submit(
       request,
       client_request_id,
       team_invalid(team_issue_text(issues)),
+    )
+    return
+  }
+  let reference_issues = match
+    team_handoff_source_reference_issues_locked(
+      state,
+      from_task,
+      record.artifact_refs,
+      record.verification.evidence_ids,
+      record.decision_refs,
+    ) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot verify Handoff references: " + message),
+      )
+      return
+    }
+  }
+  if !reference_issues.is_empty() {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid(team_issue_text(reference_issues)),
     )
     return
   }
@@ -2036,6 +2161,242 @@ fn team_review_components_locked(
 }
 
 ///|
+/// Build the durable host-owned part of the Review projection. Review is
+/// read-only: this function only reads Evidence, Artifacts, Worktrees and
+/// budget reservations and folds them into a canonical snapshot for hashing.
+fn team_review_snapshot_locked(
+  state : HostState,
+  team : @contracts.TeamRecord,
+  plan : @contracts.PlanRecord,
+  runs : Array[@contracts.RunRecord],
+) -> Result[(@json.Json, Int), String] {
+  let evidence_items : Array[@json.Json] = []
+  let artifact_items : Array[@json.Json] = []
+  let worktree_items : Array[@json.Json] = []
+  let seen_worktrees : Map[String, Bool] = Map([])
+  for run in runs {
+    let evidence = match state.store.list_evidence(run.id) {
+      Ok(value) => value
+      Err(message) => return Err("cannot list Run evidence: " + message)
+    }
+    for item in evidence {
+      evidence_items.push(
+        @contracts.json_object([
+          ("task_id", @contracts.json_string(run.task_id)),
+          ("run_id", @contracts.json_string(run.id)),
+          ("id", @contracts.json_string(item.id)),
+          ("name", @contracts.json_string(item.name)),
+          ("kind", @contracts.json_string(item.kind)),
+          ("command", @contracts.json_string(item.command)),
+          ("exit_code", @contracts.json_int(item.exit_code)),
+          ("passed", @contracts.json_bool(item.passed)),
+          ("waived", @contracts.json_bool(item.waived)),
+          ("timed_out", @contracts.json_bool(item.timed_out)),
+          ("artifact_id", @contracts.json_string(item.artifact_id)),
+          ("excerpt", @contracts.json_string(item.excerpt)),
+          ("started_at", @contracts.json_string(item.started_at)),
+          ("finished_at", @contracts.json_string(item.finished_at)),
+        ]),
+      )
+    }
+    let artifacts = match state.store.list_run_artifacts(run.id) {
+      Ok(value) => value
+      Err(message) => return Err("cannot list Run artifacts: " + message)
+    }
+    for item in artifacts {
+      artifact_items.push(
+        @contracts.json_object([
+          ("task_id", @contracts.json_string(run.task_id)),
+          ("run_id", @contracts.json_string(run.id)),
+          ("id", @contracts.json_string(item.id)),
+          ("session_id", @contracts.json_string(item.session_id)),
+          ("kind", @contracts.json_string(item.kind)),
+          ("uri", @contracts.json_string(item.uri)),
+          ("digest", @contracts.json_string(item.digest)),
+          ("size", @contracts.json_int(item.size)),
+          ("media_type", @contracts.json_string(item.media_type)),
+          ("created_at", @contracts.json_string(item.created_at)),
+        ]),
+      )
+    }
+    if run.worktree_id != "" &&
+      seen_worktrees.get(run.worktree_id) != Some(true) {
+      let worktree = match state.store.get_worktree(run.worktree_id) {
+        Ok(Some(value)) => Some(value)
+        Ok(None) => None
+        Err(message) => return Err("cannot read Worktree: " + message)
+      }
+      match worktree {
+        Some(item) => {
+          seen_worktrees.set(run.worktree_id, true)
+          worktree_items.push(
+            @contracts.json_object([
+              ("task_id", @contracts.json_string(run.task_id)),
+              ("run_id", @contracts.json_string(run.id)),
+              ("id", @contracts.json_string(item.id)),
+              ("workspace_id", @contracts.json_string(item.workspace_id)),
+              ("machine_id", @contracts.json_string(item.machine_id)),
+              ("branch", @contracts.json_string(item.branch)),
+              ("path", @contracts.json_string(item.path)),
+              ("base", @contracts.json_string(item.base)),
+              ("state", @contracts.json_string(item.state)),
+              ("created_at", @contracts.json_string(item.created_at)),
+              ("updated_at", @contracts.json_string(item.updated_at)),
+            ]),
+          )
+        }
+        None => ()
+      }
+    }
+  }
+  let reservations = match state.store.list_team_budget_reservations(team.id) {
+    Ok(value) => value
+    Err(message) =>
+      return Err("cannot list budget reservations: " + message)
+  }
+  let plan_reservations = team_reservations_for_scope(
+    reservations,
+    "plan",
+    plan.id,
+  )
+  let (reserved, spent) = team_budget_components(plan_reservations)
+  let threshold = team_budget_threshold(plan.budget, reserved, spent)
+  let snapshot = @contracts.json_object([
+    ("evidence", @contracts.json_array(evidence_items)),
+    ("artifacts", @contracts.json_array(artifact_items)),
+    ("worktrees", @contracts.json_array(worktree_items)),
+    (
+      "budget",
+      team_budget_block_json(
+        plan.budget,
+        plan_reservations,
+        team.budget.warning_percent,
+      ),
+    ),
+  ])
+  Ok((snapshot, threshold))
+}
+
+///|
+/// Read-only Review state and blockers derived from the same Task/Run/
+/// Decision snapshot. It never mutates Task/Run/Plan.
+fn team_review_state_and_blockers(
+  tasks : Array[@contracts.TaskRecord],
+  decisions : Array[@contracts.DecisionRecord],
+  budget_threshold : Int,
+) -> (String, Array[@json.Json], String) {
+  let blockers : Array[@json.Json] = []
+  let mut all_terminal = true
+  let mut failed = false
+  for task in tasks {
+    if task.status != @contracts.TASK_STATUS_SUCCEEDED &&
+      task.status != @contracts.TASK_STATUS_FAILED &&
+      task.status != @contracts.TASK_STATUS_CANCELLED {
+      all_terminal = false
+    }
+    if task.status == @contracts.TASK_STATUS_FAILED ||
+      task.status == @contracts.TASK_STATUS_CANCELLED ||
+      task.status == @contracts.TASK_STATUS_BLOCKED ||
+      task.status == @contracts.TASK_STATUS_WAITING_OWNER ||
+      task.status == @contracts.TASK_STATUS_WAITING_APPROVAL {
+      if task.status == @contracts.TASK_STATUS_FAILED ||
+        task.status == @contracts.TASK_STATUS_CANCELLED {
+        failed = true
+      }
+      blockers.push(
+        @contracts.json_object([
+          ("kind", @contracts.json_string(
+            if task.failure_kind != "" { task.failure_kind } else { task.status },
+          )),
+          ("task_id", @contracts.json_string(task.id)),
+          ("message", @contracts.json_string(
+            if task.result_summary != "" {
+              task.result_summary
+            } else {
+              "Task is " + task.status
+            },
+          )),
+        ]),
+      )
+    }
+    if task.dead_lettered {
+      blockers.push(
+        @contracts.json_object([
+          ("kind", @contracts.json_string("dead_letter")),
+          ("task_id", @contracts.json_string(task.id)),
+          ("message", @contracts.json_string("Task exhausted retries")),
+        ]),
+      )
+    }
+  }
+  if budget_threshold >= 100 {
+    blockers.push(
+      @contracts.json_object([
+        ("kind", @contracts.json_string("budget_exceeded")),
+        ("message", @contracts.json_string("Plan budget is exhausted")),
+      ]),
+    )
+  }
+  let mut review_decision_id = ""
+  let mut pending_review_hash = ""
+  let mut latest_review_option = ""
+  for decision in decisions {
+    if decision.kind == @contracts.DECISION_KIND_REVIEW {
+      review_decision_id = decision.id
+      if decision.status == @contracts.DECISION_STATUS_PENDING {
+        pending_review_hash = decision.review_hash
+      } else {
+        latest_review_option = decision.option_id
+      }
+    }
+    if decision.status == @contracts.DECISION_STATUS_PENDING {
+      blockers.push(
+        @contracts.json_object([
+          ("kind", @contracts.json_string("decision_pending")),
+          ("decision_id", @contracts.json_string(decision.id)),
+          (
+            "decision_kind",
+            @contracts.json_string(decision.kind),
+          ),
+          ("message", @contracts.json_string(decision.title)),
+        ]),
+      )
+    }
+  }
+  let state = if failed {
+    "blocked"
+  } else if !all_terminal {
+    "not_ready"
+  } else if budget_threshold >= 100 {
+    "blocked"
+  } else if pending_review_hash != "" {
+    "ready"
+  } else if latest_review_option == @contracts.DECISION_OPTION_APPROVE {
+    "approved"
+  } else if latest_review_option ==
+    @contracts.DECISION_OPTION_REQUEST_CHANGES {
+    "changes_requested"
+  } else if latest_review_option == @contracts.DECISION_OPTION_REJECT {
+    "blocked"
+  } else {
+    "ready"
+  }
+  (state, blockers, review_decision_id)
+}
+
+///|
+/// A Review Decision is the request itself, not part of the data being
+/// reviewed. Excluding it keeps `review.request` and `review.get` on the same
+/// hash before and after the Decision is persisted.
+fn team_review_hash_decisions(
+  decisions : Array[@contracts.DecisionRecord],
+) -> Array[@contracts.DecisionRecord] {
+  decisions.filter(fn(decision) {
+    decision.kind != @contracts.DECISION_KIND_REVIEW
+  })
+}
+
+///|
 async fn handle_review_get(
   state : HostState,
   sink : Sink,
@@ -2154,16 +2515,269 @@ async fn handle_review_get(
     }
   }
   let (tasks, runs, handoffs, decisions) = components
-  let result = @contracts.review_result(
+  let snapshot_result = match plan {
+    Some(value) => team_review_snapshot_locked(state, team, value, runs)
+    None =>
+      Ok(
+        (
+          @contracts.json_object([
+            ("evidence", @contracts.json_array([])),
+            ("artifacts", @contracts.json_array([])),
+            ("worktrees", @contracts.json_array([])),
+            (
+              "budget",
+              @contracts.json_object([
+                ("cap", @contracts.json_object([])),
+                ("reserved", @contracts.json_object([])),
+                ("spent", @contracts.json_object([])),
+                ("remaining", @contracts.json_object([])),
+                ("warning_percent", @contracts.json_int(80)),
+              ]),
+            ),
+          ]),
+          0,
+        ),
+      )
+  }
+  let (snapshot, budget_threshold) = match snapshot_result {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
+  let review_hash = @contracts.review_compute_hash_with_snapshot(
     team,
     plan,
     tasks,
     runs,
     handoffs,
-    decisions,
+    team_review_hash_decisions(decisions),
+    snapshot,
   )
+  let (state_name, blockers, review_decision_id) =
+    team_review_state_and_blockers(tasks, decisions, budget_threshold)
+  let mut stale = false
+  for decision in decisions {
+    if decision.kind == @contracts.DECISION_KIND_REVIEW &&
+      decision.status == @contracts.DECISION_STATUS_PENDING &&
+      decision.review_hash != "" &&
+      decision.review_hash != review_hash {
+      stale = true
+    }
+  }
   state.mutex.release()
-  send_machine_result(state, sink, request, client_request_id, result)
+  let run_items : Array[@json.Json] = []
+  for run in runs {
+    let diff = run_diff_text(state, run)
+    run_items.push(
+      @contracts.json_object([
+        ("run", run.to_json()),
+        ("diff", @contracts.json_string(diff)),
+      ]),
+    )
+  }
+  let workers : Array[@json.Json] = []
+  for bot_id in team.member_bot_ids {
+    let mut active_task_id = ""
+    let mut worker_state = "idle"
+    for task in tasks {
+      if task.assignee_bot_id == bot_id {
+        if task.status == @contracts.TASK_STATUS_RUNNING ||
+          task.status == @contracts.TASK_STATUS_READY {
+          active_task_id = task.id
+          worker_state = "running"
+        } else if task.status == @contracts.TASK_STATUS_BLOCKED ||
+          task.status == @contracts.TASK_STATUS_WAITING_APPROVAL ||
+          task.status == @contracts.TASK_STATUS_WAITING_OWNER {
+          if active_task_id == "" {
+            active_task_id = task.id
+            worker_state = "blocked"
+          }
+        }
+      }
+    }
+    workers.push(
+      @contracts.json_object([
+        ("bot_id", @contracts.json_string(bot_id)),
+        (
+          "role",
+          @contracts.json_string(
+            if bot_id == team.lead_bot_id { "lead" } else { "worker" },
+          ),
+        ),
+        ("state", @contracts.json_string(worker_state)),
+        ("active_task_id", @contracts.json_string(active_task_id)),
+      ]),
+    )
+  }
+  let dag_nodes : Array[@json.Json] = []
+  let plan_nodes = match plan {
+    Some(value) => value.nodes
+    None => []
+  }
+  for node in plan_nodes {
+    let mut task_status = "task_missing"
+    let mut task_id = node.task_id
+    for task in tasks {
+      if task.plan_node_id == node.node_id {
+        task_status = task.status
+        task_id = task.id
+      }
+    }
+    dag_nodes.push(
+      @contracts.json_object([
+        ("node_id", @contracts.json_string(node.node_id)),
+        ("task_id", @contracts.json_string(task_id)),
+        ("title", @contracts.json_string(node.title)),
+        ("status", @contracts.json_string(task_status)),
+        ("assignee_bot_id", @contracts.json_string(node.assignee_bot_id)),
+        ("depends_on", @contracts.json_string_array(node.depends_on)),
+        ("risk", @contracts.json_string(node.risk)),
+      ]),
+    )
+  }
+  let dag_edges : Array[@json.Json] = []
+  let plan_edges = match plan {
+    Some(value) => value.edges
+    None => []
+  }
+  for edge in plan_edges {
+    dag_edges.push(
+      @contracts.json_object([
+        ("from_node_id", @contracts.json_string(edge.from_node_id)),
+        ("to_node_id", @contracts.json_string(edge.to_node_id)),
+      ]),
+    )
+  }
+  let generated_at = @contracts.format_rfc3339(@async.now())
+  let plan_id_out = match plan {
+    Some(value) => value.id
+    None => ""
+  }
+  let plan_version_out = match plan {
+    Some(value) => value.version
+    None => 0
+  }
+  let plan_hash_out = match plan {
+    Some(value) => value.hash
+    None => ""
+  }
+  let sections = @contracts.json_object([
+    (
+      "plan",
+      match plan {
+        Some(value) => value.to_json()
+        None => @contracts.json_null()
+      },
+    ),
+    (
+      "dag",
+      @contracts.json_object([
+        ("nodes", @contracts.json_array(dag_nodes)),
+        ("edges", @contracts.json_array(dag_edges)),
+      ]),
+    ),
+    ("workers", @contracts.json_array(workers)),
+    (
+      "evidence",
+      match @contracts.as_object(snapshot) {
+        Some(object) =>
+          match object.get("evidence") {
+            Some(value) => value
+            None => @contracts.json_array([])
+          }
+        None => @contracts.json_array([])
+      },
+    ),
+    (
+      "artifacts",
+      match @contracts.as_object(snapshot) {
+        Some(object) =>
+          match object.get("artifacts") {
+            Some(value) => value
+            None => @contracts.json_array([])
+          }
+        None => @contracts.json_array([])
+      },
+    ),
+    (
+      "worktrees",
+      match @contracts.as_object(snapshot) {
+        Some(object) =>
+          match object.get("worktrees") {
+            Some(value) => value
+            None => @contracts.json_array([])
+          }
+        None => @contracts.json_array([])
+      },
+    ),
+    ("handoffs", @contracts.json_array(
+      handoffs.map(fn(record) { record.to_json() }),
+    )),
+    ("decisions", @contracts.json_array(
+      decisions.map(fn(record) { record.to_json() }),
+    )),
+    (
+      "budget",
+      match @contracts.as_object(snapshot) {
+        Some(object) =>
+          match object.get("budget") {
+            Some(value) => value
+            None => @contracts.json_object([])
+          }
+        None => @contracts.json_object([])
+      },
+    ),
+    ("runs", @contracts.json_array(run_items)),
+  ])
+  let review = @contracts.json_object([
+    ("team_id", @contracts.json_string(team.id)),
+    ("plan_id", @contracts.json_string(plan_id_out)),
+    ("plan_version", @contracts.json_int(plan_version_out)),
+    ("plan_hash", @contracts.json_string(plan_hash_out)),
+    ("review_hash", @contracts.json_string(review_hash)),
+    ("generated_at", @contracts.json_string(generated_at)),
+    ("state", @contracts.json_string(state_name)),
+    ("sections", sections),
+    ("blockers", @contracts.json_array(blockers)),
+    ("review_decision_id", @contracts.json_string(review_decision_id)),
+    ("stale", @contracts.json_bool(stale)),
+    ("team", team.to_json()),
+    (
+      "plan",
+      match plan {
+        Some(value) => value.to_json()
+        None => @contracts.json_null()
+      },
+    ),
+    ("tasks", @contracts.json_array(
+      tasks.map(fn(record) { record.to_json() }),
+    )),
+    ("runs", @contracts.json_array(
+      runs.map(fn(record) { record.to_json() }),
+    )),
+    ("handoffs", @contracts.json_array(
+      handoffs.map(fn(record) { record.to_json() }),
+    )),
+    ("decisions", @contracts.json_array(
+      decisions.map(fn(record) { record.to_json() }),
+    )),
+  ])
+  send_machine_result(
+    state,
+    sink,
+    request,
+    client_request_id,
+    @contracts.json_object([("review", review)]),
+  )
 }
 
 ///|
@@ -2289,13 +2903,29 @@ async fn handle_review_request(
     }
   }
   let (tasks, runs, handoffs, decisions) = components
-  let review_hash = @contracts.review_compute_hash(
+  let (snapshot, _) = match
+    team_review_snapshot_locked(state, team, plan, runs) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
+  let review_hash = @contracts.review_compute_hash_with_snapshot(
     team,
     Some(plan),
     tasks,
     runs,
     handoffs,
-    decisions,
+    team_review_hash_decisions(decisions),
+    snapshot,
   )
   let pending = match state.store.list_decisions("pending", "") {
     Ok(value) => value

@@ -69,6 +69,20 @@ fn teams_host_json_int64(json : @json.Json, key : String) -> Int64? {
   }
 }
 
+fn teams_host_array_field(
+  json : @json.Json,
+  key : String,
+) -> Array[@json.Json] raise {
+  match @contracts.as_object(json) {
+    Some(object) =>
+      match object.get(key) {
+        Some(@json.Json::Array(items)) => items
+        _ => fail("object has no array field: " + key)
+      }
+    None => fail("value is not a JSON object")
+  }
+}
+
 async fn teams_host_call(
   state : HostState,
   request : @contracts.RpcRequest,
@@ -907,6 +921,139 @@ async test "Handoff accept requires verification, hash and submitted status" {
   }
   let source = teams_host_task_for_node(tasks, "n1")
   let target = teams_host_task_for_node(tasks, "n2")
+  let now = "2026-12-01T00:00:00Z"
+  let source_run = @contracts.RunRecord::new(
+    id="run_01TEST000000000000000000H1",
+    task_id=source.id,
+    agent_id="",
+    machine_id="",
+    workspace_id="",
+    worktree_id="",
+    mode=@contracts.RUN_MODE_COMMAND,
+    command="moon test",
+    prompt="",
+    idempotency_key="handoff-ref/" + source.id,
+    created_at=now,
+    team_id=team.id,
+    plan_id=source.plan_id,
+    plan_node_id=source.plan_node_id,
+    plan_version=source.plan_version,
+  )
+  let source_run = {
+    ..source_run,
+    status: @contracts.RUN_STATUS_SUCCEEDED,
+    stop_reason: @contracts.STOP_REASON_VERIFIED,
+    started_at: now,
+    finished_at: now,
+    updated_at: now,
+  }
+  state.mutex.acquire()
+  let run_ok = state.append_run_event(
+    @contracts.EVENT_RUN_SUCCEEDED,
+    "run/" + source_run.id,
+    source_run.to_json(),
+    source_run,
+  )
+  state.mutex.release()
+  match run_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed source Run: " + message)
+  }
+  let source_evidence = {
+    ..@contracts.EvidenceRecord::new(
+      id="evd_01TEST000000000000000000H1",
+      run_id=source_run.id,
+      name="source proof",
+      kind="test",
+      command="moon test",
+      started_at=now,
+    ),
+    exit_code: 0,
+    passed: true,
+    finished_at: now,
+  }
+  state.mutex.acquire()
+  let evidence_ok = state.append_evidence_event(
+    @contracts.EVENT_RUN_EVIDENCE,
+    source_evidence.id,
+    source_evidence.to_json(),
+    source_evidence,
+    source_run,
+  )
+  state.mutex.release()
+  match evidence_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed source Evidence: " + message)
+  }
+  let source_artifact = @contracts.ArtifactRecord::new(
+    id="art_01TEST000000000000000000H1",
+    session_id="",
+    run_id=source_run.id,
+    kind="output",
+    uri="/tmp/source-proof.txt",
+    digest="sha256:source-proof",
+    size=12,
+    media_type="text/plain",
+    created_at=now,
+  )
+  state.mutex.acquire()
+  let artifact_ok = state.append_artifact_event(
+    @contracts.EVENT_ARTIFACT_CREATED,
+    source_artifact.id,
+    @contracts.artifact_payload(source_artifact),
+    source_artifact,
+  )
+  state.mutex.release()
+  match artifact_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed source Artifact: " + message)
+  }
+  let source_decision = @contracts.DecisionRecord::new(
+    id="dec_01TEST000000000000000000H1",
+    kind=@contracts.DECISION_KIND_VERIFY,
+    title="Source proof accepted",
+    detail="handoff reference fixture",
+    session_id="",
+    agent_id="",
+    options=[
+      @contracts.DecisionOption::new(
+        option_id=@contracts.DECISION_OPTION_WAIVE,
+        name="Waive",
+        kind="allow_once",
+      ),
+      @contracts.DecisionOption::new(
+        option_id=@contracts.DECISION_OPTION_FAIL,
+        name="Fail",
+        kind="deny",
+      ),
+    ],
+    created_at=now,
+    run_id=source_run.id,
+  ).with_team_scope(
+    team_id=team.id,
+    plan_id=source.plan_id,
+    plan_version=source.plan_version,
+    plan_node_id=source.plan_node_id,
+  )
+  let source_decision = {
+    ..source_decision,
+    status: @contracts.DECISION_STATUS_ANSWERED,
+    option_id: @contracts.DECISION_OPTION_WAIVE,
+    answered_by: "owner",
+    answered_at: now,
+  }
+  state.mutex.acquire()
+  let decision_ok = state.append_decision_event(
+    @contracts.EVENT_DECISION_REQUESTED,
+    "decision/" + source_decision.id,
+    @contracts.decision_payload(source_decision),
+    source_decision,
+  )
+  state.mutex.release()
+  match decision_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed source Decision: " + message)
+  }
 
   let unverified = teams_host_handoff_submit(
     state,
@@ -952,17 +1099,55 @@ async test "Handoff accept requires verification, hash and submitted status" {
   assert_eq(rejected.status, @contracts.HANDOFF_STATUS_REJECTED)
   assert_eq(rejected.reject_reason, "no proof")
 
+  let bad_params : Map[String, @json.Json] = Map([])
+  bad_params.set("client_request_id", @contracts.json_string("cid_handoff_bad_refs"))
+  bad_params.set("from_task_id", @contracts.json_string(source.id))
+  bad_params.set("to_task_id", @contracts.json_string(target.id))
+  bad_params.set("summary", @contracts.json_string("bad references"))
+  bad_params.set(
+    "artifact_refs",
+    @contracts.json_string_array(["art_outside"]),
+  )
+  bad_params.set(
+    "decision_refs",
+    @contracts.json_string_array(["dec_outside"]),
+  )
+  bad_params.set(
+    "verification",
+    @contracts.HandoffVerification::new(
+      status=@contracts.HANDOFF_VERIFICATION_VERIFIED,
+      evidence_ids=["evd_outside"],
+      commands=["moon test"],
+    ).to_json(),
+  )
+  let bad_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_handoff_bad_refs",
+      @contracts.METHOD_HANDOFF_SUBMIT,
+      bad_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let bad_error = teams_host_error(bad_text)
+  assert_true(bad_error.message.contains("artifact_refs contains"))
+  assert_true(bad_error.message.contains("verification.evidence_ids contains"))
+  assert_true(bad_error.message.contains("decision_refs contains"))
+
   let verified = teams_host_handoff_submit(
     state,
     source.id,
     target.id,
     @contracts.HandoffVerification::new(
       status=@contracts.HANDOFF_VERIFICATION_VERIFIED,
-      evidence_ids=["evd_handoff_proof"],
+      evidence_ids=[source_evidence.id],
       commands=["moon test"],
     ),
     "cid_handoff_v2",
     "req_handoff_v2",
+    artifact_refs=[source_artifact.id],
+    decision_refs=[source_decision.id],
   ) catch {
     error => fail(error.to_string())
   }
@@ -1018,6 +1203,8 @@ async fn teams_host_handoff_submit(
   verification : @contracts.HandoffVerification,
   cid : String,
   request_id : String,
+  artifact_refs~ : Array[String] = [],
+  decision_refs~ : Array[String] = [],
 ) -> @contracts.HandoffRecord raise {
   let params : Map[String, @json.Json] = Map([])
   params.set("client_request_id", @contracts.json_string(cid))
@@ -1025,6 +1212,12 @@ async fn teams_host_handoff_submit(
   params.set("to_task_id", @contracts.json_string(to_task_id))
   params.set("summary", @contracts.json_string("reproduction log and diff"))
   params.set("verification", verification.to_json())
+  if !artifact_refs.is_empty() {
+    params.set("artifact_refs", @contracts.json_string_array(artifact_refs))
+  }
+  if !decision_refs.is_empty() {
+    params.set("decision_refs", @contracts.json_string_array(decision_refs))
+  }
   let text = teams_host_call(
     state,
     @contracts.RpcRequest::new(
@@ -1116,6 +1309,49 @@ async test "Review is a read-only projection and review.request is idempotent" {
     None => fail("review is not an object")
   }
   assert_eq(review_tasks.length(), 2)
+  assert_eq(
+    @contracts.string_field_or(
+      match @contracts.as_object(review) {
+        Some(object) => object
+        None => fail("review is not an object")
+      },
+      "state",
+      "",
+    ),
+    "not_ready",
+  )
+  assert_eq(teams_host_array_field(review, "blockers").length(), 0)
+  let sections = teams_host_field(review, "sections")
+  let dag = teams_host_field(sections, "dag")
+  assert_eq(teams_host_array_field(dag, "nodes").length(), 2)
+  assert_eq(teams_host_array_field(dag, "edges").length(), 1)
+  assert_eq(teams_host_array_field(sections, "workers").length(), 3)
+  assert_eq(teams_host_array_field(sections, "evidence").length(), 0)
+  assert_eq(teams_host_array_field(sections, "artifacts").length(), 0)
+  assert_eq(teams_host_array_field(sections, "worktrees").length(), 0)
+  assert_eq(teams_host_array_field(sections, "runs").length(), 0)
+  let budget = teams_host_field(sections, "budget")
+  match @contracts.as_object(budget) {
+    Some(object) => {
+      match object.get("cap") {
+        Some(_) => ()
+        None => fail("review budget has no cap")
+      }
+      match object.get("reserved") {
+        Some(_) => ()
+        None => fail("review budget has no reserved usage")
+      }
+      match object.get("spent") {
+        Some(_) => ()
+        None => fail("review budget has no spent usage")
+      }
+      match object.get("remaining") {
+        Some(_) => ()
+        None => fail("review budget has no remaining usage")
+      }
+    }
+    None => fail("review budget is not an object")
+  }
   let review_hash = @contracts.string_field_or(
     match @contracts.as_object(review) {
       Some(object) => object
@@ -1151,6 +1387,7 @@ async test "Review is a read-only projection and review.request is idempotent" {
   assert_eq(first_decision.team_id, team.id)
   assert_eq(first_decision.plan_id, plan.id)
   assert_true(first_decision.review_hash.has_prefix("sha256:"))
+  assert_eq(first_decision.review_hash, review_hash)
   let created_first = @contracts.bool_field_or(
     match @contracts.as_object(teams_host_result(first_request)) {
       Some(object) => object
@@ -1160,6 +1397,226 @@ async test "Review is a read-only projection and review.request is idempotent" {
     false,
   )
   assert_eq(created_first, true)
+
+  let review_params_after : Map[String, @json.Json] = Map([])
+  review_params_after.set(
+    "client_request_id",
+    @contracts.json_string("cid_review_get_after_request"),
+  )
+  review_params_after.set("team_id", @contracts.json_string(team.id))
+  let review_after_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_review_get_after_request",
+      @contracts.METHOD_REVIEW_GET,
+      review_params_after,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let review_after = teams_host_field(
+    teams_host_result(review_after_text),
+    "review",
+  )
+  let review_hash_after = @contracts.string_field_or(
+    match @contracts.as_object(review_after) {
+      Some(object) => object
+      None => fail("review is not an object")
+    },
+    "review_hash",
+    "",
+  )
+  assert_eq(review_hash_after, review_hash)
+  assert_eq(
+    @contracts.bool_field_or(
+      match @contracts.as_object(review_after) {
+        Some(object) => object
+        None => fail("review is not an object")
+      },
+      "stale",
+      true,
+    ),
+    false,
+  )
+  let blockers_after = teams_host_array_field(review_after, "blockers")
+  assert_eq(blockers_after.length(), 1)
+  assert_eq(
+    @contracts.string_field_or(
+      match @contracts.as_object(blockers_after[0]) {
+        Some(object) => object
+        None => fail("review blocker is not an object")
+      },
+      "kind",
+      "",
+    ),
+    "decision_pending",
+  )
+
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail("cannot list team tasks: " + message)
+  }
+  let source = teams_host_task_for_node(tasks, "n1")
+  let now = "2026-12-01T00:00:00Z"
+  let worktree : @contracts.WorktreeRecord = {
+    id: "wt_01TEST000000000000000000R1",
+    workspace_id: "",
+    machine_id: "",
+    branch: "monexus/review-proof",
+    path: "/tmp/monexus-review-proof",
+    base: "main",
+    state: @contracts.WORKTREE_STATE_READY,
+    created_at: now,
+    updated_at: now,
+  }
+  state.mutex.acquire()
+  let worktree_ok = state.append_worktree_event(
+    @contracts.EVENT_WORKTREE_READY,
+    worktree.id,
+    @contracts.worktree_event_payload(worktree),
+    Some(worktree),
+    None,
+  )
+  state.mutex.release()
+  match worktree_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed Worktree: " + message)
+  }
+  let run_base = @contracts.RunRecord::new(
+    id="run_01TEST000000000000000000R1",
+    task_id=source.id,
+    agent_id="",
+    machine_id="",
+    workspace_id="",
+    worktree_id=worktree.id,
+    mode=@contracts.RUN_MODE_COMMAND,
+    command="moon test",
+    prompt="",
+    idempotency_key="review-proof/" + source.id,
+    created_at=now,
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_node_id=source.plan_node_id,
+    plan_version=source.plan_version,
+  )
+  let run = {
+    ..run_base,
+    status: @contracts.RUN_STATUS_SUCCEEDED,
+    stop_reason: @contracts.STOP_REASON_VERIFIED,
+    started_at: now,
+    finished_at: now,
+    updated_at: now,
+  }
+  state.mutex.acquire()
+  let run_ok = state.append_run_event(
+    @contracts.EVENT_RUN_SUCCEEDED,
+    "run/" + run.id,
+    run.to_json(),
+    run,
+  )
+  state.mutex.release()
+  match run_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed review Run: " + message)
+  }
+  let evidence = {
+    ..@contracts.EvidenceRecord::new(
+      id="evd_01TEST000000000000000000R1",
+      run_id=run.id,
+      name="review proof",
+      kind="test",
+      command="moon test",
+      started_at=now,
+    ),
+    exit_code: 0,
+    passed: true,
+    finished_at: now,
+  }
+  state.mutex.acquire()
+  let evidence_ok = state.append_evidence_event(
+    @contracts.EVENT_RUN_EVIDENCE,
+    evidence.id,
+    evidence.to_json(),
+    evidence,
+    run,
+  )
+  state.mutex.release()
+  match evidence_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed review Evidence: " + message)
+  }
+  let artifact = @contracts.ArtifactRecord::new(
+    id="art_01TEST000000000000000000R1",
+    session_id="",
+    run_id=run.id,
+    kind="output",
+    uri="/tmp/review-proof.txt",
+    digest="sha256:review-proof",
+    size=12,
+    media_type="text/plain",
+    created_at=now,
+  )
+  state.mutex.acquire()
+  let artifact_ok = state.append_artifact_event(
+    @contracts.EVENT_ARTIFACT_CREATED,
+    artifact.id,
+    @contracts.artifact_payload(artifact),
+    artifact,
+  )
+  state.mutex.release()
+  match artifact_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed review Artifact: " + message)
+  }
+  let _ = teams_host_seed_reservation(state, team, plan, source, run.id) catch {
+    error => fail(error.to_string())
+  }
+
+  let stale_params : Map[String, @json.Json] = Map([])
+  stale_params.set(
+    "client_request_id",
+    @contracts.json_string("cid_review_get_after_evidence"),
+  )
+  stale_params.set("team_id", @contracts.json_string(team.id))
+  let stale_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_review_get_after_evidence",
+      @contracts.METHOD_REVIEW_GET,
+      stale_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let stale_review = teams_host_field(teams_host_result(stale_text), "review")
+  let stale_hash = @contracts.string_field_or(
+    match @contracts.as_object(stale_review) {
+      Some(object) => object
+      None => fail("review is not an object")
+    },
+    "review_hash",
+    "",
+  )
+  assert_true(stale_hash != review_hash)
+  assert_eq(
+    @contracts.bool_field_or(
+      match @contracts.as_object(stale_review) {
+        Some(object) => object
+        None => fail("review is not an object")
+      },
+      "stale",
+      false,
+    ),
+    true,
+  )
+  let stale_sections = teams_host_field(stale_review, "sections")
+  assert_eq(teams_host_array_field(stale_sections, "evidence").length(), 1)
+  assert_eq(teams_host_array_field(stale_sections, "artifacts").length(), 1)
+  assert_eq(teams_host_array_field(stale_sections, "worktrees").length(), 1)
+  assert_eq(teams_host_array_field(stale_sections, "runs").length(), 1)
+  let stale_budget = teams_host_field(stale_sections, "budget")
+  let reserved = teams_host_field(stale_budget, "reserved")
+  assert_eq(teams_host_json_int64(reserved, "wall_ms"), Some(300_000L))
 
   let second_params : Map[String, @json.Json] = Map([])
   second_params.set("client_request_id", @contracts.json_string("cid_review_request_2"))
