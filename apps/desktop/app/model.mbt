@@ -9507,17 +9507,17 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         (model, none)
       } else {
         (
-        {
-          ..model,
-          team: {
-            ..model.team,
-            review: Some(review),
-            review_loading: false,
-            review_error: "",
-            review_open: true,
+          {
+            ..model,
+            team: {
+              ..model.team,
+              review: Some(review),
+              review_loading: false,
+              review_error: "",
+              review_open: true,
+            },
           },
-        },
-        none,
+          none,
         )
       }
     TeamReviewPrefetched(review) =>
