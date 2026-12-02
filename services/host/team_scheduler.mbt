@@ -539,7 +539,7 @@ fn team_schedule_one(
     )
     return Ok(false)
   }
-  if workspace.machine_id != "" {
+  if !machine_id_is_local_locked(state, workspace.machine_id) {
     team_schedule_blocked_event(
       state,
       team,

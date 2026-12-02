@@ -58,6 +58,23 @@ fn is_local_machine(record : @contracts.MachineRecord) -> Bool {
 }
 
 ///|
+/// Locality check for call sites that already hold the host mutex. Empty is
+/// the in-process local machine; a registered local machine is equally local
+/// even though it carries an id.
+fn machine_id_is_local_locked(
+  state : HostState,
+  machine_id : String,
+) -> Bool {
+  if machine_id == "" {
+    return true
+  }
+  match state.store.get_machine(machine_id) {
+    Ok(Some(record)) => is_local_machine(record)
+    _ => false
+  }
+}
+
+///|
 fn machine_target(record : @contracts.MachineRecord) -> @ssh.SshTarget {
   @ssh.SshTarget::new(
     host=record.host,

@@ -32,6 +32,9 @@
 //     --m1a-file (default notes.txt) once, runs --m1a-check (default
 //     `sh -c 'test -f AGENTS.md && echo ok'`) and reports the cwd and markers.
 //     This is opt-in so the existing smokes see the same bytes as before.
+//   * --exec-file PATH runs the shell script at PATH for every prompt with the
+//     prompt text in MOCK_ACP_PROMPT. It is used by the deterministic Team
+//     dogfood harness; it is test-only and never linked into monexus-host.
 //
 // Kept in JavaScript on purpose: test-only, never linked into monexus-host.
 
@@ -54,6 +57,7 @@ const m1aDemoEnabled = flags.has("--m1a-demo");
 let pidFile = "";
 let m1aFile = "notes.txt";
 let m1aCheck = "sh -c 'test -f AGENTS.md && echo ok'";
+let execFile = "";
 for (let i = 0; i < process.argv.length; i += 1) {
   const arg = process.argv[i];
   if (arg === "--pid-file" && i + 1 < process.argv.length) {
@@ -68,6 +72,10 @@ for (let i = 0; i < process.argv.length; i += 1) {
     m1aCheck = process.argv[i + 1];
   } else if (arg.startsWith("--m1a-check=")) {
     m1aCheck = arg.slice("--m1a-check=".length);
+  } else if (arg === "--exec-file" && i + 1 < process.argv.length) {
+    execFile = process.argv[i + 1];
+  } else if (arg.startsWith("--exec-file=")) {
+    execFile = arg.slice("--exec-file=".length);
   }
 }
 
@@ -209,10 +217,50 @@ async function runM1aDemo() {
   }
 }
 
+async function runExecFile(text) {
+  if (!execFile) return;
+  const script = fs.readFileSync(execFile, "utf8");
+  const check = spawnSync("sh", ["-c", script], {
+    encoding: "utf8",
+    env: { ...process.env, MOCK_ACP_PROMPT: text },
+  });
+  const output = String(check.stdout ?? "") + String(check.stderr ?? "");
+  await sendChunk(
+    " EXEC status=" +
+      check.status +
+      " output=" +
+      output.slice(0, 1200).replace(/\s+/g, " "),
+  );
+  if (check.error || check.status !== 0) {
+    throw new Error(
+      "exec-file failed status=" +
+        check.status +
+        " stderr=" +
+        String(check.stderr ?? check.error ?? "").trim(),
+    );
+  }
+}
+
 async function handlePrompt(id, params) {
   promptCount += 1;
   const text = (params?.prompt ?? []).map((block) => block?.text ?? "").join(" ");
   await sendChunk("MOCK#" + promptCount + " start");
+  if (execFile) {
+    try {
+      await runExecFile(text);
+    } catch (error) {
+      await sendChunk(" EXEC-ERROR: " + String(error.message ?? error));
+      send({
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32603,
+          message: "mock exec-file failed: " + String(error.message ?? error),
+        },
+      });
+      return;
+    }
+  }
   if (cwdEnabled) {
     await sendChunk(
       " CWD=" + process.cwd() + " TTY=" + (process.stdout.isTTY ? "yes" : "no"),

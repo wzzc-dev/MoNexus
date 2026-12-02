@@ -38,10 +38,28 @@ test "worktree confinement binds the worktree and quotes the command" {
 }
 
 ///|
+test "worktree confinement keeps build caches writable without exposing credentials" {
+  let wrapper = worktree_confinement_command("true", "/tmp/worktree")
+  match @env.get_env_var("HOME") {
+    Some(home) =>
+      if home != "" {
+        let cache = "'" + home + "/.moon/cache'"
+        let registry = "'" + home + "/.moon/registry'"
+        assert_true(wrapper.contains("--bind-try " + cache + " " + cache))
+        assert_true(
+          wrapper.contains("--ro-bind-try " + registry + " " + registry),
+        )
+        assert_true(!wrapper.contains("--bind " + "'" + home + "/.moon'"))
+      }
+    None => ()
+  }
+}
+
+///|
 async test "non-team runs keep the original command" {
   let run = confinement_test_run("")
   let result = match
-    team_confined_shell_command(run, "", "/tmp/worktree", "moon test") {
+    team_confined_shell_command(run, true, "/tmp/worktree", "moon test") {
     Ok(value) => value
     Err(message) => message
   }
@@ -54,7 +72,7 @@ async test "remote team workspaces fail closed" {
   let result = match
     team_confined_shell_command(
       run,
-      "mach_remote",
+      false,
       "/tmp/worktree",
       "moon test",
     ) {
@@ -71,7 +89,7 @@ async test "team environment runs fail closed" {
     environment_id: "env_01TEST00000000000000000000",
   }
   let result = match
-    team_confined_shell_command(run, "", "/tmp/worktree", "moon test") {
+    team_confined_shell_command(run, true, "/tmp/worktree", "moon test") {
     Ok(value) => value
     Err(message) => message
   }
@@ -153,4 +171,42 @@ async test "worktree confinement blocks cd and symlink escapes" {
     @fs.read_file(sentinel).text() catch { _ => "" },
     "original\n",
   )
+}
+
+///|
+/// Verify commands are commonly written as `sh -c '...'`. The wrapper must
+/// preserve those nested single quotes instead of letting the outer shell
+/// terminate the command early.
+async test "worktree confinement preserves nested sh -c quoting" {
+  if !bwrap_available() {
+    println("nested quoting e2e skipped: bwrap is not available")
+    return
+  }
+  let dir = @fs.tmpdir(prefix="monexus-team-bwrap-quote-")
+  defer @fs.rmdir(dir, recursive=true)
+  @fs.write_file(
+    dir + "/ci.log",
+    "exec_raise is unbound\nSqliteError has no method to_string\n",
+    permission=0o600,
+  ) catch {
+    _ => fail("cannot write ci.log")
+  }
+  let command =
+    "sh -c 'grep -q \"exec_raise is unbound\" ci.log && grep -q \"SqliteError has no method to_string\" ci.log'"
+  let wrapper = worktree_confinement_command(command, dir)
+  let (code, _, stderr) = @process.collect_output(
+    "/bin/sh",
+    ["-c", wrapper],
+    cwd=dir,
+  ) catch {
+    _ => fail("cannot run the nested quoting probe")
+  }
+  if code != 0 {
+    fail(
+      "nested quoting failed: " +
+      (stderr.text() catch { _ => "unknown error" }) +
+      "\nwrapper=" +
+      wrapper,
+    )
+  }
 }

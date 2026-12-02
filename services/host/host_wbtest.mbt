@@ -371,11 +371,12 @@ const HOST_TEST_RUN_TRIGGER : String = "trg_01HZZZZZZZZZZZZZZZZZZZZZZY"
 fn host_test_run_trigger(
   id : String,
   start_run : Bool,
+  agent_id~ : String = "mock",
 ) -> @contracts.TriggerRecord {
   let target = @contracts.TriggerTarget::new(
     title_template="Batch {{event_id}}",
     goal_template="run for {{event_id}}",
-    agent_id="mock",
+    agent_id~,
     workspace_id=HOST_TEST_RUN_WS,
     start_run~,
   )
@@ -580,6 +581,54 @@ async test "enabling start_run does not backfill Runs for historical fires" {
     Err(message) => fail("cannot list Runs after direct attempt: " + message)
   }
   assert_eq(runs_after_direct.length(), 0)
+}
+
+///|
+async test "start_run launches the trigger target Agent binding" {
+  let state = host_test_state("/tmp/monexus-host-run-agent-binding-test", true) catch {
+    error => fail(error.to_string())
+  }
+  host_test_put_run_workspace(state) catch {
+    error => fail(error.to_string())
+  }
+  let now = "2026-01-01T00:00:00.000Z"
+  let bot = bots_host_bot()
+  let agent = bots_host_agent(bot)
+  let record = host_test_run_trigger(
+    HOST_TEST_RUN_TRIGGER,
+    true,
+    agent_id=agent.id,
+  )
+  host_test_install_run_trigger(state, record) catch {
+    error => fail(error.to_string())
+  }
+  match state.store.create_bot(bot, "owner", "test", now) {
+    Ok(_) => ()
+    Err(message) => fail("cannot create the Bot: " + message)
+  }
+  match state.store.create_agent(agent, "", "owner", "test", now) {
+    Ok(_) => ()
+    Err(message) => fail("cannot create the Agent: " + message)
+  }
+  let created = match trigger_process_event(
+    state,
+    host_test_seed_event(0),
+    1_700_000_000_000L,
+  ) {
+    Ok(value) => value
+    Err(message) => fail("cannot process event: " + message)
+  }
+  assert_true(created)
+  trigger_start_pending_runs_for_trigger(state, record.id)
+  let run = match state.store.find_run_by_idempotency(
+    @contracts.trigger_run_idempotency(record.id, "event:evt_batch_0"),
+  ) {
+    Ok(Some(value)) => value
+    Ok(None) => fail("trigger fire has no Run")
+    Err(message) => fail("cannot look up Run: " + message)
+  }
+  assert_eq(run.agent_command, agent.runtime_binding.command)
+  assert_eq(run.agent_args, agent.runtime_binding.args)
 }
 
 // ---------------------------------------------------------------------------

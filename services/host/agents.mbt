@@ -2550,6 +2550,7 @@ async fn handle_decision_list(
   let status = @contracts.decision_status_param(request.params)
   let session_id = @contracts.decision_session_param(request.params)
   let bucket = @contracts.decision_bucket_param(request.params)
+  let run_id = @contracts.string_field_or(request.params, "run_id", "")
   state.mutex.acquire()
   let result = match state.store.list_decisions(status, session_id) {
     Ok(records) => {
@@ -2558,6 +2559,13 @@ async fn handle_decision_list(
       // active -> waiting, anything else -> handled.
       let enriched : Array[@contracts.DecisionRecord] = []
       for record in records {
+        // `decision.list` supports the same run filter as the Inbox UI. The
+        // store only knows status/session, so apply run_id here; otherwise a
+        // pending recovery Decision can mask a permission Decision for a
+        // different Run.
+        if run_id != "" && record.run_id != run_id {
+          continue
+        }
         let run_status = if record.run_id == "" {
           ""
         } else {

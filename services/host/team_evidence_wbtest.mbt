@@ -158,3 +158,176 @@ async test "Team Task without verify commands waits for an owner waiver" {
   assert_true(retry_error.message.contains("cannot retry verification"))
   state.store.close()
 }
+
+///|
+/// Retrying a failed verification must settle the Run *and* roll the Team Task
+/// up to succeeded; otherwise the Task stays runnable and downstream DAG nodes
+/// remain blocked even though the retry passed.
+async test "verify retry rolls the Team Task up and releases the scheduler" {
+  if !bwrap_available() {
+    println("verify retry e2e skipped: bwrap is not available")
+    return
+  }
+  let dir = @fs.tmpdir(prefix="monexus-team-verify-retry-")
+  defer @fs.rmdir(dir, recursive=true)
+  let workspace_root = dir + "/workspace"
+  @fs.mkdir(workspace_root, permission=0o700, recursive=true, allow_exist=true) catch {
+    _ => fail("cannot create the retry workspace")
+  }
+  @async.with_task_group(async fn(group) {
+    let state = host_test_state(dir + "/state", false) catch {
+      error => fail(error.to_string())
+    }
+    state.group.val = Some(group)
+    let (project_id, lead, builder, reviewer) = teams_host_seed_org(
+      state,
+      auto=true,
+    ) catch {
+      error => fail(error.to_string())
+    }
+    let team = teams_host_create_team(
+      state,
+      project_id,
+      lead,
+      [lead, builder, reviewer],
+    ) catch {
+      error => fail(error.to_string())
+    }
+    let now = "2026-12-01T03:00:00Z"
+    let workspace : @contracts.WorkspaceRecord = {
+      id: @contracts.new_id("wsp", 9_200L),
+      machine_id: "",
+      kind: @contracts.WORKSPACE_KIND_LOCAL,
+      root: workspace_root,
+      name: "retry-workspace",
+      git_root: "",
+      is_git: false,
+      state: @contracts.WORKSPACE_STATE_AVAILABLE,
+      created_at: now,
+      updated_at: now,
+    }
+    state.mutex.acquire()
+    let workspace_ok = state.append_workspace_event(
+      @contracts.EVENT_WORKSPACE_OPENED,
+      "workspace/" + workspace.id,
+      @contracts.workspace_event_payload(workspace),
+      Some(workspace),
+      None,
+    )
+    state.mutex.release()
+    match workspace_ok {
+      Ok(_) => ()
+      Err(message) => fail("cannot seed workspace: " + message)
+    }
+    let task = @contracts.TaskRecord::new(
+      id=@contracts.new_id("tsk", 9_201L),
+      title="Retry verification task",
+      goal="prove retry settles the Team Task",
+      parent_id="",
+      project_id~,
+      agent_id="",
+      workspace_id=workspace.id,
+      verify=["sh -c 'test -f pass.txt'"],
+      created_at=now,
+      status=@contracts.TASK_STATUS_RUNNING,
+      team_id=team.id,
+      assignee_bot_id=builder,
+      acceptance=["pass.txt exists"],
+      evidence_required=["verify output"],
+    )
+    state.mutex.acquire()
+    let task_ok = state.append_task_event(
+      @contracts.EVENT_TASK_CREATED,
+      task.id,
+      task.to_json(),
+      task,
+    )
+    state.mutex.release()
+    match task_ok {
+      Ok(_) => ()
+      Err(message) => fail("cannot seed Task: " + message)
+    }
+    let base = @contracts.RunRecord::new(
+      id=@contracts.new_id("run", 9_202L),
+      task_id=task.id,
+      agent_id="",
+      machine_id="",
+      workspace_id=workspace.id,
+      worktree_id="",
+      mode=@contracts.RUN_MODE_COMMAND,
+      command="true",
+      prompt="",
+      idempotency_key="verify-retry/" + team.id,
+      created_at=now,
+      team_id=team.id,
+    )
+    let running : @contracts.RunRecord = {
+      ..base,
+      status: @contracts.RUN_STATUS_RUNNING,
+      started_at: now,
+    }
+    state.mutex.acquire()
+    let run_ok = state.append_run_event(
+      @contracts.EVENT_RUN_STARTED,
+      "run/" + running.id,
+      running.to_json(),
+      running,
+    )
+    state.mutex.release()
+    match run_ok {
+      Ok(_) => ()
+      Err(message) => fail("cannot seed Run: " + message)
+    }
+    run_verification(state, running.id, workspace_root)
+    let first = match state.store.get_run(running.id) {
+      Ok(Some(value)) => value
+      _ => fail("Run disappeared after the first verify")
+    }
+    assert_eq(first.status, @contracts.RUN_STATUS_WAITING_APPROVAL)
+    let decisions = match state.store.list_decisions("pending", "") {
+      Ok(value) => value
+      Err(message) => fail(message)
+    }
+    let gates = decisions.filter(fn(item) {
+      item.kind == @contracts.DECISION_KIND_VERIFY &&
+      item.run_id == running.id
+    })
+    assert_eq(gates.length(), 1)
+    let mut retry_option = false
+    for option in gates[0].options {
+      if option.option_id == @contracts.DECISION_OPTION_RETRY {
+        retry_option = true
+      }
+    }
+    assert_true(retry_option)
+    @fs.write_file(
+      workspace_root + "/pass.txt",
+      "ready\n",
+      permission=0o600,
+    ) catch {
+      _ => fail("cannot write pass.txt")
+    }
+    let _ = teams_host_respond(state, gates[0].id, "retry") catch {
+      error => fail(error.to_string())
+    }
+    let mut settled = false
+    for _ in 0..<100 {
+      let current = match state.store.get_run(running.id) {
+        Ok(Some(value)) => value
+        _ => fail("Run disappeared during verify retry")
+      }
+      if current.status == @contracts.RUN_STATUS_SUCCEEDED {
+        settled = true
+        break
+      }
+      @async.sleep(50)
+    }
+    assert_true(settled)
+    let task_after = match state.store.get_task(task.id) {
+      Ok(Some(value)) => value
+      _ => fail("Task disappeared after the verify retry")
+    }
+    assert_eq(task_after.status, @contracts.TASK_STATUS_SUCCEEDED)
+    state.store.close()
+  })
+}

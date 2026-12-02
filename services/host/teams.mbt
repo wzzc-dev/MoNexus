@@ -2260,7 +2260,7 @@ fn team_review_snapshot_locked(
     plan.id,
   )
   let (reserved, spent) = team_budget_components(plan_reservations)
-  let threshold = team_budget_threshold(plan.budget, reserved, spent)
+  let threshold = team_budget_threshold(team.budget, reserved, spent)
   let snapshot = @contracts.json_object([
     ("evidence", @contracts.json_array(evidence_items)),
     ("artifacts", @contracts.json_array(artifact_items)),
@@ -2268,7 +2268,7 @@ fn team_review_snapshot_locked(
     (
       "budget",
       team_budget_block_json(
-        plan.budget,
+        team.budget,
         plan_reservations,
         team.budget.warning_percent,
       ),
@@ -4222,7 +4222,7 @@ async fn handle_team_run_status(
     (
       "budget",
       team_budget_block_json(
-        plan.budget,
+        team.budget,
         plan_reservations,
         team.budget.warning_percent,
       ),
