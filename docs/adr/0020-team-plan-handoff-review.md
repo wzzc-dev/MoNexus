@@ -1,6 +1,6 @@
 # ADR-0020：Team / Plan / Handoff / Review 领域模型
 
-- 状态：Proposed（Phase 0 冻结候选；G0A 决策确认后冻结，G0B 通过后 Accepted）
+- 状态：Proposed（Phase 0 冻结候选；G0A 决策 1–9 已确认。S1–S4b 已实现并合并，S4c 已产出真实多 Bot 场景 1–5 的本地主路径证据；literal `unverifiable` 与 A1 paired runtime 上的 Team Task 仍未闭合，G0B 完全通过后转 Accepted）
 - 日期：2026-12-01
 - 依据：ADR-0004、0005、0006、0012、0014、0017；`packages/contracts/task.mbt`、`agent.mbt`、`bot_events.mbt`、`bots_rpc.mbt`；`services/host/tasks.mbt`、`agents.mbt`
 - 关系：本 ADR 在现有 Bot/Chat/AgentSession、Task/Run/Decision/Evidence/Worktree 之上增加 Team 协作层。不改变 ADR-0017 的 Bot 身份、Chat 线程和 Agent 执行器边界，不把 Team 做成组织/HR/群聊。
@@ -706,7 +706,7 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 - `services/host/teams_wbtest.mbt`：批准后 `task.verify` 取 node verify；node verify 为空时回退 `project.verify`；两者都空时生成 manual Evidence 与 `verify_missing` Decision；非法 verify 提案零 Plan/Task/Decision 落库。
 - `services/host/team_scheduler_wbtest.mbt`：per-node verify 的 Task 在 verify 失败时进入 `waiting_approval`，不会被下游当作 verified evidence。
 
-#### 11.4.8 S4b：Handoff 引用所有权与 Review 投影（已实现，`wzzc-dev/team-s4-closure`）
+#### 11.4.8 S4b：Handoff 引用所有权与 Review 投影（已合并 PR #63）
 
 **Handoff 引用所有权**：`handoff.submit` 在 shape/secret 校验后、落库前执行 host-side 所有权检查：
 
@@ -730,6 +730,12 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 
 **S4b 明确未做**：真实多 Bot 场景 1–5、Team UI（S5）和 ACP tool-call sandbox。它们仍是 G0B/Gate 0 的未完成项，不能用本节的 unit/whitebox 绿灯替代。
 
+#### 11.4.9 S4c：真实多 Bot 运行证据
+
+**已执行**：`docs/dogfood-team-lite-s4c.md` 记录场景 1/2/3 完整通过，场景 4 的 ACP error 失败路径与场景 5 的本地 Trigger pinned replay、Agent binding、高风险 permission Decision 通过。运行中发现并修复 6 个阻塞缺陷：Team Task 启动状态、verify retry rollup、Trigger Agent binding、ACP prompt error 边界、worktree base/diff、registered local machine 判定；另有嵌套 `sh -c` 引号、bwrap MoonBit cache、run-id branch 冲突修复。全部有回归测试。
+
+**仍未闭合**：场景 4 尚未真实复现 SIGKILL/不可观察的 literal `unverifiable`（whitebox 已覆盖）；场景 5 尚未在 A1 paired runtime 上执行 Team Task（A1 e2e 129 pass/1 skip 只证明 paired runtime exec/replay，remote Team execution 仍 fail closed）。因此本节不把 G0B 标成通过。
+
 ## 12. 安全与 redaction
 
 - Team goal、Plan node、Handoff、Review 投影、事件 payload、日志和 Artifact 全部走现有 `redact_secrets`/敏感字段扫描。
@@ -742,7 +748,7 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 
 **V0.3 非目标**：组织架构/HR/绩效/薪酬、复杂审批流、群聊、嵌套 Team、动态“招聘 Bot”、自适应自动拆解、Review 持久对象、第二套事件/调度/审批系统、插件市场、Mobile、完整 IDE。
 
-G0A 决策（owner 2026-12-01 已确认 1–7）：
+G0A 决策（owner 2026-12-01 已确认 1–9）：
 
 1. ✅ 版本标签：V0.3 Team Lite；
 2. ✅ Team 成员只放 Bot、Agent 执行时分配；
@@ -750,6 +756,6 @@ G0A 决策（owner 2026-12-01 已确认 1–7）：
 4. ✅ Review 只做投影；
 5. ✅ V0.3 不开放多 Bot Chat；
 6. ✅ V0.3 不做自适应拆解；
-7. ✅ 本地 Team Lite 先于远端 beta。
-
-仍未决：ADR-0021 §9.2 的 8–9（预算三维度、`merge_conflict` 停机）。
+7. ✅ 本地 Team Lite 先于远端 beta；
+8. ✅ 预算维度为 `wall_ms`/`model_tokens`/`cost_micros`，成本未知时标 `cost_unknown`；
+9. ✅ `merge_conflict` 停在 owner Decision，不做自动 ours/theirs。
