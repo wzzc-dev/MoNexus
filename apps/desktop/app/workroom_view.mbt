@@ -2146,6 +2146,54 @@ fn workroom_detail_rail(
       },
     ),
   )
+  let teams_section : Array[@moui.View[Msg]] = [
+    detail_label(tr(model.lang, "Teams", "协作组")),
+  ]
+  if !model.team.teams_loaded {
+    teams_section.push(
+      @views.text(
+        tr(model.lang, "Loading Teams...", "正在加载协作组..."),
+        width=250.0,
+        align=@core.TextAlign::TextStart,
+        wrap=true,
+      )
+      .font(ui_font(9.0, 400))
+      .foreground(ui_dim()),
+    )
+  } else {
+    let teams = teams_for_bot(model.team.teams, bot.id)
+    if teams.is_empty() {
+      teams_section.push(
+        @views.text(
+          tr(
+            model.lang,
+            "No Team membership recorded for this Bot.",
+            "此 Bot 尚无协作组成员关系。",
+          ),
+          width=250.0,
+          align=@core.TextAlign::TextStart,
+          wrap=true,
+        )
+        .font(ui_font(9.0, 400))
+        .foreground(ui_dim()),
+      )
+    } else {
+      for team in teams {
+        let role = if team.lead_bot_id == bot.id {
+          tr(model.lang, "Lead", "负责人")
+        } else {
+          tr(model.lang, "Worker", "执行 Bot")
+        }
+        teams_section.push(
+          detail_row(
+            role,
+            team.name,
+            msg=TeamOpenNow(team.id, TeamWorkReview, false, ""),
+          ),
+        )
+      }
+    }
+  }
   if model.chat_pending_decision != "" {
     context_rows.push(
       detail_row(
@@ -2332,6 +2380,16 @@ fn workroom_detail_rail(
         @views.column(context_rows, spacing=0.0, align=@style.CrossAlign::Start).frame(
           width=250.0,
         ),
+        top=11.0,
+        bottom=11.0,
+      ),
+      ui_divider_soft(),
+      @views.padding_edges(
+        @views.column(
+          teams_section,
+          spacing=0.0,
+          align=@style.CrossAlign::Start,
+        ).frame(width=250.0),
         top=11.0,
         bottom=11.0,
       ),

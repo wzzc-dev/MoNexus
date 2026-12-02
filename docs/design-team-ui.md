@@ -270,6 +270,8 @@ Inbox Needs you 的排序（高到低）：
 - Review diff 支持键盘逐 hunk 导航；
 - 字号不低于 9pt；正文 13pt；中文回退 PingFang SC / Noto Sans CJK SC。
 
+S5 实现状态（2026-12-02）：`Cmd/Ctrl+1`、`Cmd/Ctrl+2`、`Esc` 和 quiet segment 的 Enter/Space 已落地；Board 行 `J/K` 移动与 Review diff 逐 hunk 导航仍为后续项，详见 `v0.3-team-lite-plan.md` §6.4。
+
 ## 10. 组件清单
 
 | 组件 | 用法 | 约束 |

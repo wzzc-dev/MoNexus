@@ -192,14 +192,14 @@ test "Bot selection opens its latest Chat or the Bot detail route" {
   let (bot_route, bot_commands) = update_full(no_chats, SelectBot("bot_a"))
   assert_true(bot_route.page == BotDetail)
   assert_eq(bot_route.selected_bot, "bot_a")
-  assert_eq(bot_commands.length(), 9)
+  assert_eq(bot_commands.length(), 10)
   match bot_commands[0] {
     AgentList => ()
     _ => fail("expected AgentList")
   }
   let (direct, direct_commands) = update_full(loaded, OpenBotDetail("bot_a"))
   assert_true(direct.page == BotDetail)
-  assert_eq(direct_commands.length(), 9)
+  assert_eq(direct_commands.length(), 10)
   let tabbed = update(direct, SelectBotTab(BotChats))
   assert_true(tabbed.page == BotDetail)
   assert_true(tabbed.bot_tab == BotChats)
@@ -714,7 +714,7 @@ test "selecting context pages asks the worker for projections" {
     _ => fail("expected RefreshMachines")
   }
   let (_, agent_commands) = update_full(Model::new(), OpenBotDetail(""))
-  assert_eq(agent_commands.length(), 8)
+  assert_eq(agent_commands.length(), 9)
   match agent_commands[0] {
     AgentList => ()
     _ => fail("expected AgentList for the Bot page")
@@ -728,8 +728,12 @@ test "selecting context pages asks the worker for projections" {
     _ => fail("expected RefreshMachines for the Bot page")
   }
   let (_, task_commands) = update_full(Model::new(), SelectPage(Tasks))
-  assert_eq(task_commands.length(), 3)
+  assert_eq(task_commands.length(), 4)
   match task_commands[2] {
+    ProjectList => ()
+    _ => fail("expected ProjectList for Tasks")
+  }
+  match task_commands[3] {
     RefreshMachines => ()
     _ => fail("expected RefreshMachines for Tasks")
   }

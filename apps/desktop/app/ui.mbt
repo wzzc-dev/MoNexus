@@ -782,6 +782,17 @@ fn ui_choice_segment(
   )
   view
   .on_tap(msg)
+  .focusable()
+  .on_key(fn(event) {
+    if event.pressed &&
+      (event.key == "Enter" || event.key == " " || event.key == "Spacebar") {
+      msg
+    } else {
+      UiNoop
+    }
+  })
+  .semantics_role(@core.SemanticsRole::Button)
+  .semantics_selected(selected=active)
   .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
 }
 

@@ -917,6 +917,114 @@ fn bot_item_pane(model : Model, bot : BotIdentity) -> @moui.View[Msg] {
       )
     }
   }
+  content.push(ui_divider_soft())
+  content.push(
+    @views.padding_edges(
+      @views.text(
+        tr(model.lang, "Teams", "协作组"),
+        align=@core.TextAlign::TextStart,
+      )
+      .font(ui_font(8.5, 650))
+      .foreground(ui_dim()),
+      top=10.0,
+      right=8.0,
+      bottom=6.0,
+      left=8.0,
+    ),
+  )
+  if bot.is_fallback || bot.id == "" {
+    content.push(
+      @views.text(
+        tr(
+          model.lang,
+          "Team membership belongs to a projected Bot.",
+          "协作组成员关系属于已投影的 Bot。",
+        ),
+        width=390.0,
+        align=@core.TextAlign::TextStart,
+        wrap=true,
+      )
+      .font(ui_font(8.5, 400))
+      .foreground(ui_dim()),
+    )
+  } else if !model.team.teams_loaded {
+    content.push(
+      @views.text(
+        tr(model.lang, "Loading Teams...", "正在加载协作组..."),
+        width=390.0,
+        align=@core.TextAlign::TextStart,
+        wrap=true,
+      )
+      .font(ui_font(8.5, 400))
+      .foreground(ui_dim()),
+    )
+  } else {
+    let teams = teams_for_bot(model.team.teams, bot.id)
+    if teams.is_empty() {
+      content.push(
+        @views.text(
+          tr(
+            model.lang,
+            "This Bot is not a Team member yet. Add it from the host/CLI Team record.",
+            "此 Bot 尚未加入协作组。请从主机/CLI 的协作组记录添加。",
+          ),
+          width=390.0,
+          align=@core.TextAlign::TextStart,
+          wrap=true,
+        )
+        .font(ui_font(8.5, 400))
+        .foreground(ui_dim()),
+      )
+    } else {
+      for team in teams {
+        let role = if team.lead_bot_id == bot.id {
+          tr(model.lang, "Lead", "负责人")
+        } else {
+          tr(model.lang, "Worker", "执行 Bot")
+        }
+        content.push(
+          @views.container(
+            @views.padding_edges(
+              @views.row(
+                [
+                  @views.text(
+                    ui_truncate(team.name, 180.0, 9.0),
+                    width=180.0,
+                    align=@core.TextAlign::TextStart,
+                    wrap=false,
+                  )
+                  .font(ui_font(9.0, 540))
+                  .foreground(ui_text_color()),
+                  @views.text(
+                    role +
+                    " · " +
+                    team.status,
+                    align=@core.TextAlign::TextStart,
+                  )
+                  .font(mono_font(8.0, 400))
+                  .foreground(ui_dim()),
+                  @views.spacer(weight=1.0),
+                  ui_ghost_small(
+                    tr(model.lang, "Open", "打开"),
+                    TeamOpenNow(team.id, TeamWorkReview, false, ""),
+                  ),
+                ],
+                spacing=6.0,
+                align=@style.CrossAlign::Center,
+              ).frame(width=378.0),
+              top=5.0,
+              right=6.0,
+              bottom=5.0,
+              left=6.0,
+            ),
+            width=390.0,
+            background=clear_color(),
+            padding=0.0,
+          ),
+        )
+      }
+    }
+  }
   content.push(
     @views.padding_edges(
       @views.row(

@@ -48,7 +48,7 @@ pub fn Page::from_label(value : String) -> Page {
   match value.to_lower() {
     "home" | "chat" | "chats" | "workroom" => Workroom
     "agents" | "bot" | "botdetail" | "bot-detail" => BotDetail
-    "bots" | "machines" | "projects" | "manage" => Manage
+    "bots" | "machines" | "projects" | "teams" | "manage" => Manage
     "inbox" => Inbox
     "tasks" => Tasks
     "search" => Search
@@ -64,6 +64,7 @@ pub fn Page::from_label(value : String) -> Page {
 pub(all) enum ManageTab {
   ManageProjects
   ManageBots
+  ManageTeams
   ManageMachines
 }
 
@@ -72,6 +73,7 @@ pub fn ManageTab::label(self : ManageTab) -> String {
   match self {
     ManageProjects => "Projects"
     ManageBots => "Bots"
+    ManageTeams => "Teams"
     ManageMachines => "Machines"
   }
 }
@@ -81,6 +83,7 @@ pub fn ManageTab::label_in(self : ManageTab, lang : Lang) -> String {
   match self {
     ManageProjects => tr(lang, "Projects", "项目")
     ManageBots => tr(lang, "Bots", "Bot")
+    ManageTeams => tr(lang, "Teams", "协作组")
     ManageMachines => tr(lang, "Machines", "机器")
   }
 }
@@ -90,6 +93,7 @@ fn manage_tab_from_label(value : String) -> ManageTab {
   match value.to_lower() {
     "machines" => ManageMachines
     "bots" | "bot" => ManageBots
+    "teams" | "team" => ManageTeams
     _ => ManageProjects
   }
 }
@@ -654,6 +658,9 @@ pub(all) struct TaskState {
   advanced : Bool
   tasks : Array[@contracts.TaskRecord]
   selected_task : String
+  /// Tasks page filter: empty = all, `TASK_TEAM_FILTER_UNASSIGNED` = no Team,
+  /// otherwise a concrete Team id.
+  team_filter : String
   runs : Array[@contracts.RunRecord]
   selected_run : String
   detail : @contracts.RunDetail?
@@ -678,6 +685,7 @@ pub fn TaskState::new() -> TaskState {
     advanced: false,
     tasks: [],
     selected_task: "",
+    team_filter: "",
     runs: [],
     selected_run: "",
     detail: None,
@@ -818,6 +826,9 @@ pub struct Model {
   float : FloatWorkspace
   inbox : InboxState
   task : TaskState
+  /// Team Lite cockpit projection. It reads only host RPC results and keeps
+  /// Review as a projection sheet, never a second Team/Review store.
+  team : TeamState
   search : SearchState
   /// Appearance mode; seeded at startup from the saved choice, else
   /// MONEXUS_THEME, and flipped by the Settings page.
@@ -1197,6 +1208,26 @@ pub fn Model::new_with_preferences(
       }
     None => ()
   }
+  match @env.get_env_var("MONEXUS_SCENE_TEAM") {
+    Some(value) =>
+      if value.trim() != "" && value.to_lower() != "off" {
+        if bots.is_empty() {
+          bots = scene_team_bots()
+          bots_loaded = true
+        }
+        project = {
+          ..project,
+          projects: [scene_team_project()],
+          projects_loaded: true,
+          selected_project: "prj_scene",
+          workspaces: [scene_team_workspace()],
+          workspaces_loaded: true,
+          workspace: Some(scene_team_workspace()),
+          root: scene_team_workspace().root,
+        }
+      }
+    None => ()
+  }
   let model = {
     page,
     manage_tab,
@@ -1278,6 +1309,11 @@ pub fn Model::new_with_preferences(
     float,
     inbox: InboxState::new(),
     task: TaskState::new(),
+    team: match @env.get_env_var("MONEXUS_SCENE_TEAM") {
+      Some(value) if value.trim() != "" && value.to_lower() != "off" =>
+        scene_team_state(value.to_lower())
+      _ => TeamState::new()
+    },
     search: SearchState::new(),
     theme_mode: startup.mode,
     theme_note: startup.note,
@@ -1757,6 +1793,7 @@ pub(all) enum Msg {
   TasksRefresh
   TasksLoaded(Array[@contracts.TaskRecord])
   TaskSelect(String)
+  TaskTeamFilter(String)
   TaskCancelNow(String)
   RunsLoaded(Array[@contracts.RunRecord])
   RunDispatch
@@ -1768,6 +1805,55 @@ pub(all) enum Msg {
   EventsLoaded(Array[@contracts.EventEnvelope], Int64)
   TaskNotice(String)
   TaskError(String)
+  // Team Lite cockpit <-> command worker. Every mutation waits for the RPC
+  // result and then refreshes the projection; nothing is applied optimistically.
+  TeamsLoaded(Array[@contracts.TeamRecord])
+  TeamsLoadError(String)
+  TeamSelect(String)
+  /// Deep link into the cockpit from Tasks/Inbox/Bot/Workroom. The cockpit
+  /// remains inside Manage → Teams; this message only changes context.
+  TeamOpenNow(String, TeamTab, Bool, String)
+  TeamOpenTask(String, String)
+  /// Open an existing single-Bot Chat or a New Chat for the assignee and
+  /// prefill the composer with object context. No multi-Bot Chat is created.
+  TeamAskBot(String, String)
+  TeamOpened(@contracts.TeamRecord)
+  TeamOpenError(String)
+  TeamPlansLoaded(String, Array[@contracts.PlanRecord])
+  TeamPlansError(String)
+  TeamHandoffsLoaded(String, Array[@contracts.HandoffRecord])
+  TeamHandoffsError(String)
+  TeamRunStatusLoaded(String, TeamRunStatusView?)
+  TeamRunStatusError(String)
+  TeamBudgetLoaded(String, TeamBudgetView?)
+  TeamBudgetError(String)
+  TeamDecisionsLoaded(Array[@contracts.DecisionRecord])
+  TeamTabSelect(TeamTab)
+  TeamViewSelect(TeamViewMode)
+  TeamPlanVersionSelect(Int)
+  TeamTaskSelect(String)
+  TeamReviewOpen(Bool)
+  TeamReviewLoaded(TeamReviewView)
+  /// Work & Review prefetches the read-only Review projection so Evidence
+  /// labels are real before the Review sheet is opened. It never opens the
+  /// sheet and never changes Task/Team state.
+  TeamReviewPrefetched(TeamReviewView)
+  TeamReviewError(String)
+  TeamActionText(String)
+  TeamActionBusy(String)
+  TeamNotice(String)
+  TeamError(String)
+  TeamRefresh
+  TeamPlanApprove
+  TeamPlanReject
+  TeamHandoffAccept(String, String)
+  TeamHandoffReject(String)
+  TeamReviewRequest
+  TeamReviewApprove
+  TeamReviewRequestChanges
+  TeamReviewReject
+  TeamArchiveNow
+  TeamMergeRetryNow
   // Secondary ID copy affordance and its status-bar feedback.
   CopyId(String, String)
   ClipboardCopied(Bool, String)
@@ -1797,6 +1883,8 @@ pub(all) enum Msg {
   FloatOpenTerminal
   FloatTerminalReconnect
   FloatNoop
+  /// Keyboard event with no app action. Used by focusable quiet controls.
+  UiNoop
 }
 
 ///|
@@ -1877,6 +1965,17 @@ pub(all) enum MachineCommand {
   RunCancel(String)
   ArtifactRead(String)
   SearchSessions(String)
+  // Team Lite cockpit.
+  TeamList
+  TeamCockpit(String)
+  TeamReviewGet(String, String)
+  TeamReviewPrefetch(String, String)
+  TeamReviewRequestRpc(String, String)
+  TeamDecision(String, String, String, String, String)
+  HandoffAccept(String, String, String)
+  HandoffReject(String, String, String)
+  TeamArchive(String)
+  TeamMergeRetry(String, String, Int, String, String)
 }
 
 ///|
@@ -3194,6 +3293,7 @@ fn open_bot_page(
     ProjectMembershipList,
     RefreshMachines,
     TaskRefresh(model.task.event_seq),
+    TeamList,
   ]
   if bot_projection_exists(model, target_bot) {
     commands.push(BotAgentList(target_bot))
@@ -3717,6 +3817,94 @@ fn short_metadata_id(value : String) -> String {
 ///|
 /// Pure update: returns the next model plus the commands the command worker
 /// should run. `update` below is the model-only view used by tests.
+///|
+/// Submit a Review action through the existing `review` Decision. A Review is
+/// a projection, so the UI never flips Task/Team state locally; it waits for
+/// `decision.respond` and refreshes the cockpit.
+fn team_review_decision_update(
+  model : Model,
+  option_id : String,
+  require_text : Bool,
+) -> (Model, Array[MachineCommand]) {
+  let none : Array[MachineCommand] = []
+  let review = match model.team.review {
+    Some(value) => value
+    None => {
+      return (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            action_error: tr(
+              model.lang,
+              "Open the Review packet first.",
+              "请先打开审阅清单。",
+            ),
+          },
+        },
+        none,
+      )
+    }
+  }
+  let text = model.team.action_text.trim().to_owned()
+  if review.review_decision_id == "" {
+    return (
+      {
+        ..model,
+        team: {
+          ..model.team,
+          action_error: tr(
+            model.lang,
+            "Request Review before deciding.",
+            "请先发起审阅，再提交结论。",
+          ),
+        },
+      },
+      none,
+    )
+  }
+  if require_text && text == "" {
+    return (
+      {
+        ..model,
+        team: {
+          ..model.team,
+          action_error: tr(
+            model.lang,
+            "Add a short note before submitting.",
+            "提交前请填写简短说明。",
+          ),
+        },
+      },
+      none,
+    )
+  }
+  (
+    {
+      ..model,
+      team: {
+        ..model.team,
+        action_notice: tr(
+          model.lang,
+          "Submitting Review decision...",
+          "正在提交审阅结论...",
+        ),
+        action_error: "",
+      },
+    },
+    [
+      TeamDecision(
+        review.team_id,
+        review.plan_id,
+        review.review_decision_id,
+        option_id,
+        text,
+      ),
+    ],
+  )
+}
+
+///|
 pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
   let none : Array[MachineCommand] = []
   match msg {
@@ -3762,6 +3950,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               RefreshMachines,
               TaskRefresh(model.task.event_seq),
               DecisionList(""),
+              TeamList,
             ]
           BotDetail =>
             [
@@ -3772,10 +3961,16 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               ProjectCatalog,
               RefreshMachines,
               TaskRefresh(model.task.event_seq),
+              TeamList,
             ]
-          Inbox => [DecisionList("")]
+          Inbox => [DecisionList(""), TeamList]
           Tasks =>
-            [TaskRefresh(model.task.event_seq), ProjectList, RefreshMachines]
+            [
+              TaskRefresh(model.task.event_seq),
+              TeamList,
+              ProjectList,
+              RefreshMachines,
+            ]
           Manage =>
             match model.manage_tab {
               ManageProjects =>
@@ -3787,6 +3982,13 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
                   RefreshMachines,
                 ]
               ManageBots => [BotList, ChatList("", "")]
+              ManageTeams => [
+                TeamList,
+                BotList,
+                ProjectList,
+                ProjectCatalog,
+                TaskRefresh(model.task.event_seq),
+              ]
               ManageMachines => [RefreshMachines]
             }
           _ => none
@@ -3802,6 +4004,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             ManageProjects => RouteProjects(model.project.selected_project)
             ManageMachines => RouteWorkroom
             ManageBots => RouteWorkroom
+            ManageTeams => RouteWorkroom
           },
           hover_row: "",
           scroll_epoch: model.scroll_epoch + 1,
@@ -3816,6 +4019,13 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
               RefreshMachines,
             ]
           ManageBots => [BotList, ChatList("", "")]
+          ManageTeams => [
+            TeamList,
+            BotList,
+            ProjectList,
+            ProjectCatalog,
+            TaskRefresh(model.task.event_seq),
+          ]
           ManageMachines => [RefreshMachines]
         },
       )
@@ -3837,6 +4047,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             ProjectMembershipList,
             RefreshMachines,
             TaskRefresh(model.task.event_seq),
+            TeamList,
           ]
           if bot_projection_exists(model, bot_id) {
             commands.push(BotAgentList(bot_id))
@@ -8372,7 +8583,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       ({ ..model, agent: { ..model.agent, message: text, }, }, none)
     AgentError(text) =>
       ({ ..model, agent: { ..model.agent, message: text, }, }, none)
-    InboxRefresh => (model, [DecisionList("")])
+    InboxRefresh => (model, [DecisionList(""), TeamList])
     InboxDecisions(records) => {
       let mut needs = 0
       let mut waiting = 0
@@ -8556,7 +8767,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         )
       }
     }
-    TasksRefresh => (model, [TaskRefresh(model.task.event_seq)])
+    TasksRefresh => (model, [TaskRefresh(model.task.event_seq), TeamList])
     TasksLoaded(records) => {
       let mut selected = ""
       for record in records {
@@ -8608,6 +8819,11 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           },
         },
         [RunList(task_id)],
+      )
+    TaskTeamFilter(filter) =>
+      (
+        { ..model, task: { ..model.task, team_filter: filter, }, },
+        none,
       )
     TaskCancelNow(task_id) =>
       (
@@ -8850,6 +9066,780 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       ({ ..model, task: { ..model.task, message: text, }, }, none)
     TaskError(text) =>
       ({ ..model, task: { ..model.task, message: text, }, }, none)
+    TeamsLoaded(records) => {
+      let selected = if records.any(fn(record) { record.id == model.team.selected }) {
+        model.team.selected
+      } else {
+        ""
+      }
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            teams: records,
+            teams_loaded: true,
+            teams_error: "",
+            selected,
+          },
+        },
+        none,
+      )
+    }
+    TeamsLoadError(text) =>
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            teams_loaded: true,
+            teams_error: text,
+          },
+        },
+        none,
+      )
+    TeamSelect(team_id) =>
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            selected: team_id,
+            plans: [],
+            plans_team: "",
+            plans_error: "",
+            plan_version: 0,
+            run_status: None,
+            run_status_error: "",
+            budget: None,
+            budget_error: "",
+            handoffs: [],
+            handoffs_team: "",
+            decisions: [],
+            review: None,
+            review_loading: false,
+            review_error: "",
+            review_when_ready: false,
+            review_plan_id: "",
+            selected_task: "",
+            review_open: false,
+            action_text: "",
+            action_error: "",
+            action_notice: "",
+          },
+        },
+        if team_id == "" {
+          none
+        } else {
+          [TeamCockpit(team_id), TaskRefresh(model.task.event_seq)]
+        },
+      )
+    TeamOpenNow(team_id, tab, review_when_ready, plan_id) =>
+      (
+        {
+          ..model,
+          page: Manage,
+          manage_tab: ManageTeams,
+          route_target: RouteWorkroom,
+          hover_row: "",
+          scroll_epoch: model.scroll_epoch + 1,
+          team: {
+            ..model.team,
+            selected: team_id,
+            plans: [],
+            plans_team: "",
+            plans_error: "",
+            plan_version: 0,
+            run_status: None,
+            run_status_error: "",
+            budget: None,
+            budget_error: "",
+            handoffs: [],
+            handoffs_team: "",
+            decisions: [],
+            review: None,
+            review_loading: false,
+            review_error: "",
+            review_when_ready: review_when_ready,
+            review_plan_id: plan_id,
+            selected_task: "",
+            review_open: false,
+            action_text: "",
+            action_error: "",
+            action_notice: "",
+            tab,
+          },
+        },
+        if team_id == "" {
+          [TeamList]
+        } else {
+          [
+            TeamList,
+            TeamCockpit(team_id),
+            TaskRefresh(model.task.event_seq),
+            BotList,
+            ProjectList,
+            ProjectCatalog,
+          ]
+        },
+      )
+    TeamOpenTask(team_id, task_id) => {
+      let (opened, commands) = update_full(
+        model,
+        TeamOpenNow(team_id, TeamWorkReview, false, ""),
+      )
+      (
+        {
+          ..opened,
+          team: { ..opened.team, selected_task: task_id, },
+        },
+        commands,
+      )
+    }
+    TeamAskBot(bot_id, prompt) => {
+      if bot_id == "" {
+        (
+          {
+            ..model,
+            chat_error: tr(
+              model.lang,
+              "This object has no Bot to ask.",
+              "此对象没有可询问的 Bot。",
+            ),
+          },
+          none,
+        )
+      } else {
+        match latest_chat_for_bot(model.chats, bot_id) {
+          Some(chat) => {
+            let seeded = {
+              ..model,
+              agent: { ..model.agent, input: prompt },
+            }
+            let (opened, commands) = update_full(seeded, SelectChat(chat.id))
+            (
+              {
+                ..opened,
+                chat_notice: tr(
+                  opened.lang,
+                  "Object context added to the composer. Review and send when ready.",
+                  "对象上下文已填入输入框。确认后发送。",
+                ),
+              },
+              commands,
+            )
+          }
+          None => {
+            let seeded = {
+              ..model,
+              selected_bot: bot_id,
+              agent: { ..model.agent, input: prompt },
+            }
+            let (drafting, commands) = update_full(seeded, NewChat)
+            (
+              {
+                ..drafting,
+                chat_draft: { ..drafting.chat_draft, bot_id },
+                chat_notice: tr(
+                  drafting.lang,
+                  "Create a single-Bot Chat; the object context is already in the composer.",
+                  "创建单 Bot 对话；对象上下文已填入输入框。",
+                ),
+              },
+              commands,
+            )
+          }
+        }
+      }
+    }
+    TeamOpened(record) => {
+      let teams : Array[@contracts.TeamRecord] = []
+      let mut replaced = false
+      for existing in model.team.teams {
+        if existing.id == record.id {
+          teams.push(record)
+          replaced = true
+        } else {
+          teams.push(existing)
+        }
+      }
+      if !replaced {
+        teams.push(record)
+      }
+      ({ ..model, team: { ..model.team, teams, }, }, none)
+    }
+    TeamOpenError(text) =>
+      (
+        { ..model, team: { ..model.team, teams_error: text, }, },
+        none,
+      )
+    TeamPlansLoaded(team_id, plans) =>
+      if model.team.selected == team_id {
+        let current = model.team.plan_version
+        let mut requested : @contracts.PlanRecord? = None
+        if model.team.review_plan_id != "" {
+          for plan in plans {
+            if plan.id == model.team.review_plan_id {
+              requested = Some(plan)
+            }
+          }
+        }
+        let latest = team_latest_plan(plans)
+        let keep_current = plans.any(fn(plan) { plan.version == current })
+        let version = match requested {
+          Some(plan) => plan.version
+          None =>
+            if keep_current {
+              current
+            } else {
+              match latest {
+                Some(plan) => plan.version
+                None => 0
+              }
+            }
+        }
+        let mut review_open = model.team.review_open
+        let mut review_loading = model.team.review_loading
+        let mut review_error = model.team.review_error
+        let commands : Array[MachineCommand] = []
+        if model.team.review_when_ready {
+          let target = match requested {
+            Some(plan) => Some(plan)
+            None =>
+              if model.team.review_plan_id == "" {
+                latest
+              } else {
+                None
+              }
+          }
+          match target {
+            Some(plan) => {
+              review_open = true
+              review_loading = true
+              review_error = ""
+              commands.push(TeamReviewGet(team_id, plan.id))
+            }
+            None => {
+              review_open = true
+              review_loading = false
+              review_error = tr(
+                model.lang,
+                "The Plan for this Review is not in the loaded projection.",
+                "此审阅对应的计划不在已加载投影中。",
+              )
+            }
+          }
+        }
+        if !model.team.review_when_ready &&
+          model.team.tab == TeamWorkReview &&
+          model.team.review is None {
+          let mut target : @contracts.PlanRecord? = None
+          for plan in plans {
+            if plan.version == version {
+              target = Some(plan)
+            }
+          }
+          match target {
+            Some(plan) => {
+              review_loading = true
+              review_error = ""
+              commands.push(TeamReviewPrefetch(team_id, plan.id))
+            }
+            None => ()
+          }
+        }
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              plans,
+              plans_team: team_id,
+              plans_error: "",
+              plan_version: version,
+              review_when_ready: false,
+              review_plan_id: "",
+              review_open,
+              review_loading,
+              review_error,
+            },
+          },
+          commands,
+        )
+      } else {
+        (model, none)
+      }
+    TeamPlansError(text) =>
+      (
+        { ..model, team: { ..model.team, plans_error: text, }, },
+        none,
+      )
+    TeamHandoffsLoaded(team_id, handoffs) =>
+      if model.team.selected == team_id {
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              handoffs,
+              handoffs_team: team_id,
+            },
+          },
+          none,
+        )
+      } else {
+        (model, none)
+      }
+    TeamHandoffsError(_) => (model, none)
+    TeamRunStatusLoaded(team_id, status) =>
+      if model.team.selected == team_id {
+        (
+          { ..model, team: { ..model.team, run_status: status, }, },
+          none,
+        )
+      } else {
+        (model, none)
+      }
+    TeamRunStatusError(text) =>
+      (
+        { ..model, team: { ..model.team, run_status_error: text, }, },
+        none,
+      )
+    TeamBudgetLoaded(team_id, budget) =>
+      if model.team.selected == team_id {
+        (
+          {
+            ..model,
+            team: { ..model.team, budget, budget_error: "", },
+          },
+          none,
+        )
+      } else {
+        (model, none)
+      }
+    TeamBudgetError(text) =>
+      (
+        { ..model, team: { ..model.team, budget_error: text, }, },
+        none,
+      )
+    TeamDecisionsLoaded(records) =>
+      (
+        {
+          ..model,
+          team: { ..model.team, decisions: records, },
+        },
+        none,
+      )
+    TeamTabSelect(tab) => {
+      let next = {
+        ..model,
+        team: { ..model.team, tab, review_open: false, },
+      }
+      if tab == TeamWorkReview && next.team.review is None {
+        match team_selected_plan(next.team) {
+          Some(plan) => (
+            {
+              ..next,
+              team: {
+                ..next.team,
+                review_loading: true,
+                review_error: "",
+              },
+            },
+            [TeamReviewPrefetch(next.team.selected, plan.id)],
+          )
+          None => (next, none)
+        }
+      } else {
+        (next, none)
+      }
+    }
+    TeamViewSelect(view) =>
+      ({ ..model, team: { ..model.team, view, }, }, none)
+    TeamPlanVersionSelect(version) =>
+      (
+        {
+          ..model,
+          team: { ..model.team, plan_version: version, review: None, },
+        },
+        none,
+      )
+    TeamTaskSelect(task_id) =>
+      ({ ..model, team: { ..model.team, selected_task: task_id, }, }, none)
+    TeamReviewOpen(open) => {
+      if !open {
+        ({ ..model, team: { ..model.team, review_open: false, }, }, none)
+      } else {
+        match team_selected_plan(model.team) {
+          Some(plan) =>
+            (
+              {
+                ..model,
+                team: {
+                  ..model.team,
+                  review_open: true,
+                  review_loading: true,
+                  review_error: "",
+                },
+              },
+              [TeamReviewGet(model.team.selected, plan.id)],
+            )
+          None =>
+            (
+              {
+                ..model,
+                team: {
+                  ..model.team,
+                  review_error: tr(
+                    model.lang,
+                    "No Plan to review yet.",
+                    "尚无计划可审阅。",
+                  ),
+                },
+              },
+              none,
+            )
+        }
+      }
+    }
+    TeamReviewLoaded(review) =>
+      if review.team_id != model.team.selected {
+        (model, none)
+      } else {
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              review: Some(review),
+              review_loading: false,
+              review_error: "",
+              review_open: true,
+            },
+          },
+          none,
+        )
+      }
+    TeamReviewPrefetched(review) =>
+      if review.team_id != model.team.selected {
+        (model, none)
+      } else {
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              review: Some(review),
+              review_loading: false,
+              review_error: "",
+            },
+          },
+          none,
+        )
+      }
+    TeamReviewError(text) =>
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            review_loading: false,
+            review_error: text,
+          },
+        },
+        none,
+      )
+    TeamActionText(text) =>
+      ({ ..model, team: { ..model.team, action_text: text, }, }, none)
+    TeamActionBusy(label) =>
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            action_notice: label,
+            action_error: "",
+          },
+        },
+        none,
+      )
+    TeamNotice(text) =>
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            action_notice: text,
+            action_error: "",
+          },
+        },
+        none,
+      )
+    TeamError(text) =>
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            action_error: text,
+            action_notice: "",
+          },
+        },
+        none,
+      )
+    TeamRefresh =>
+      (
+        model,
+        if model.team.selected == "" {
+          none
+        } else {
+          [TeamCockpit(model.team.selected)]
+        },
+      )
+    TeamPlanApprove => {
+      let plan = team_selected_plan(model.team)
+      let decision = match plan {
+        Some(record) =>
+          team_plan_decision(
+            model.team.decisions,
+            model.team.selected,
+            record.id,
+          )
+        None => None
+      }
+      let confirm = model.team.action_text.trim().to_owned()
+      if model.team.selected == "" || plan is None || decision is None {
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              action_error: tr(
+                model.lang,
+                "No pending Plan approval Decision.",
+                "没有待处理的计划批准 Decision。",
+              ),
+            },
+          },
+          none,
+        )
+      } else if confirm == "" {
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              action_error: tr(
+                model.lang,
+                "Type a short confirmation before approving.",
+                "批准前请填写一句确认说明。",
+              ),
+            },
+          },
+          none,
+        )
+      } else {
+        (
+          { ..model, team: { ..model.team, action_notice: tr(model.lang, "Approving Plan...", "正在批准计划..."), action_error: "", }, },
+          [
+            TeamDecision(
+              model.team.selected,
+              match plan {
+                Some(record) => record.id
+                None => ""
+              },
+              match decision {
+                Some(record) => record.id
+                None => ""
+              },
+              "approve",
+              confirm,
+            ),
+          ],
+        )
+      }
+    }
+    TeamPlanReject => {
+      let plan = team_selected_plan(model.team)
+      let decision = match plan {
+        Some(record) =>
+          team_plan_decision(
+            model.team.decisions,
+            model.team.selected,
+            record.id,
+          )
+        None => None
+      }
+      let reason = model.team.action_text.trim().to_owned()
+      if plan is None || decision is None || reason == "" {
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              action_error: tr(
+                model.lang,
+                "A rejection needs a reason.",
+                "拒绝计划需要填写原因。",
+              ),
+            },
+          },
+          none,
+        )
+      } else {
+        (
+          { ..model, team: { ..model.team, action_notice: tr(model.lang, "Rejecting Plan...", "正在拒绝计划..."), action_error: "", }, },
+          [
+            TeamDecision(
+              model.team.selected,
+              match plan {
+                Some(record) => record.id
+                None => ""
+              },
+              match decision {
+                Some(record) => record.id
+                None => ""
+              },
+              "reject",
+              reason,
+            ),
+          ],
+        )
+      }
+    }
+    TeamHandoffAccept(handoff_id, expected_hash) =>
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            action_notice: tr(
+              model.lang,
+              "Accepting Handoff...",
+              "正在接受交接...",
+            ),
+            action_error: "",
+          },
+        },
+        [HandoffAccept(model.team.selected, handoff_id, expected_hash)],
+      )
+    TeamHandoffReject(handoff_id) => {
+      let reason = model.team.action_text.trim().to_owned()
+      if reason == "" {
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              action_error: tr(
+                model.lang,
+                "A rejection needs a reason.",
+                "拒绝交接需要填写原因。",
+              ),
+            },
+          },
+          none,
+        )
+      } else {
+        (
+          { ..model, team: { ..model.team, action_notice: tr(model.lang, "Rejecting Handoff...", "正在拒绝交接..."), action_error: "", }, },
+          [HandoffReject(model.team.selected, handoff_id, reason)],
+        )
+      }
+    }
+    TeamReviewRequest => {
+      let plan = team_selected_plan(model.team)
+      match plan {
+        Some(record) =>
+          (
+            {
+              ..model,
+              team: {
+                ..model.team,
+                review_loading: true,
+                action_notice: tr(
+                  model.lang,
+                  "Requesting Review...",
+                  "正在发起审阅...",
+                ),
+                action_error: "",
+              },
+            },
+            [TeamReviewRequestRpc(model.team.selected, record.id)],
+          )
+        None => (model, none)
+      }
+    }
+    TeamReviewApprove =>
+      team_review_decision_update(model, "approve", false)
+    TeamReviewRequestChanges =>
+      team_review_decision_update(model, "request_changes", true)
+    TeamReviewReject =>
+      team_review_decision_update(model, "reject", true)
+    TeamArchiveNow =>
+      (
+        {
+          ..model,
+          team: {
+            ..model.team,
+            action_notice: tr(
+              model.lang,
+              "Archiving Team...",
+              "正在归档协作组...",
+            ),
+            action_error: "",
+          },
+        },
+        [TeamArchive(model.team.selected)],
+      )
+    TeamMergeRetryNow => {
+      let team = team_by_id(model.team.teams, model.team.selected)
+      let plan = team_selected_plan(model.team)
+      let decision = team_merge_decision(
+        model.team.decisions,
+        model.team.selected,
+      )
+      match (team, plan, decision) {
+        (Some(record), Some(plan_record), Some(decision_record)) =>
+          (
+            {
+              ..model,
+              team: {
+                ..model.team,
+                action_notice: tr(
+                  model.lang,
+                  "Retrying merge...",
+                  "正在重试合并...",
+                ),
+                action_error: "",
+              },
+            },
+            [
+              TeamMergeRetry(
+                record.id,
+                plan_record.id,
+                plan_record.version,
+                decision_record.plan_node_id,
+                decision_record.id,
+              ),
+            ],
+          )
+        _ => (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              action_error: tr(
+                model.lang,
+                "No merge conflict Decision to retry.",
+                "没有可重试的合并冲突 Decision。",
+              ),
+            },
+          },
+          none,
+        )
+      }
+    }
     CopyId(label, id) =>
       (
         {
@@ -9467,6 +10457,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       }
     }
     FloatNoop => (model, none)
+    UiNoop => (model, none)
     SearchQuery(value) =>
       ({ ..model, search: { ..model.search, query: value, }, }, none)
     SearchSubmit => {
