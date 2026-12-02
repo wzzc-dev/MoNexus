@@ -1,6 +1,6 @@
 # ADR-0020：Team / Plan / Handoff / Review 领域模型
 
-- 状态：Proposed（Phase 0 冻结候选；G0A 决策 1–9 已确认。S1–S4b 已实现并合并，S4c 已产出真实多 Bot 场景 1–5 的本地主路径证据；literal `unverifiable` 与 A1 paired runtime 上的 Team Task 仍未闭合，G0B 完全通过后转 Accepted）
+- 状态：Accepted（2026-12-02；G0A 决策 1–9 已确认，S1–S4c 已实现并合并。S4c 补齐两个严格边界：host SIGKILL/重启后的 literal `unverifiable`，以及 A1 paired runtime 上的真实 Team Task；Gate 0B 通过，Gate 0 成立）
 - 日期：2026-12-01
 - 依据：ADR-0004、0005、0006、0012、0014、0017；`packages/contracts/task.mbt`、`agent.mbt`、`bot_events.mbt`、`bots_rpc.mbt`；`services/host/tasks.mbt`、`agents.mbt`
 - 关系：本 ADR 在现有 Bot/Chat/AgentSession、Task/Run/Decision/Evidence/Worktree 之上增加 Team 协作层。不改变 ADR-0017 的 Bot 身份、Chat 线程和 Agent 执行器边界，不把 Team 做成组织/HR/群聊。
@@ -732,9 +732,14 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 
 #### 11.4.9 S4c：真实多 Bot 运行证据
 
-**已执行**：`docs/dogfood-team-lite-s4c.md` 记录场景 1/2/3 完整通过，场景 4 的 ACP error 失败路径与场景 5 的本地 Trigger pinned replay、Agent binding、高风险 permission Decision 通过。运行中发现并修复 6 个阻塞缺陷：Team Task 启动状态、verify retry rollup、Trigger Agent binding、ACP prompt error 边界、worktree base/diff、registered local machine 判定；另有嵌套 `sh -c` 引号、bwrap MoonBit cache、run-id branch 冲突修复。全部有回归测试。
+**已执行**：`docs/dogfood-team-lite-s4c.md` 记录场景 1/2/3 完整通过，场景 4 的 ACP error 与字面 `unverifiable` 两条真实失败路径，场景 5 的本地 Trigger pinned replay、Agent binding、高风险 permission Decision 与 A1 paired runtime Team Task 通过。运行中发现并修复 6 个阻塞缺陷：Team Task 启动状态、verify retry rollup、Trigger Agent binding、ACP prompt error 边界、worktree base/diff、registered local machine 判定；另有嵌套 `sh -c` 引号、bwrap MoonBit cache、run-id branch 冲突修复。全部有回归测试。
 
-**仍未闭合**：场景 4 尚未真实复现 SIGKILL/不可观察的 literal `unverifiable`（whitebox 已覆盖）；场景 5 尚未在 A1 paired runtime 上执行 Team Task（A1 e2e 129 pass/1 skip 只证明 paired runtime exec/replay，remote Team execution 仍 fail closed）。因此本节不把 G0B 标成通过。
+**两个严格边界已闭合**：
+
+- literal `unverifiable`：host SIGKILL/重启后 Run `run_01M8TN12E45WWPDSYF0000004K` 为 `lost`/`unverifiable`，Task `tsk_01M8TN12DY5WWPDSYF0000004D` 为 `waiting_owner`/`unverifiable`，recovery Decision `dec_01M8TN1KXH5WWPDSYF00000006` 等待 owner；6 秒后仍只有 1 个 Run，无自动 retry。
+- A1 paired runtime Team Task：Team `tm_01M8TPDZWV5WWPDSYF0000000F`、Plan `pln_01M8TPJ9PS5WWPDSYF0000000M`、Task `tsk_01M8TPJCY95WWPDSYF0000000R`；Run `run_01M8TPKDMR5WWPDSYF00000011` 在 runtime machine `mch_01M8TP8PSA5WWPDSYF00000009` 上 `succeeded`/`verified`；agent session `agt_01M8TPKDN05WWPDSYF0000001A` 的 `cwd=teamproj`；节点侧 `result.txt` 写入并由 Evidence `evd_01M8TPM2TE5WWPDSYF0000001W`（`passed=true`）验收。
+
+**S4c 保留限制**：runtime workspace 仅支持 non-git 根；SSH Team 执行与 environment Team Run 继续 fail closed；ACP tool calls 不在 bwrap 内，仅 command/verify shell 受约束。Gate 0B 通过，Gate 0 成立。
 
 ## 12. 安全与 redaction
 

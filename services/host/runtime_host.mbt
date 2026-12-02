@@ -1060,6 +1060,92 @@ async fn runtime_wait_process(
 }
 
 ///|
+/// Execute one shell string on a paired runtime node. The cwd is mapped from
+/// the primary-side workspace root into the node's rooted workspace. A
+/// mutating start that needs owner approval goes through the same Decision
+/// binding as `machine.exec`; a denial or expiry never returns success.
+async fn runtime_exec_checked(
+  state : HostState,
+  machine_id : String,
+  command : String,
+  cwd : String,
+  timeout_s : Int,
+) -> Result[@environment.ExecOutput, String] {
+  let machine = match runtime_machine_for(state, machine_id) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  let mapped_cwd = match runtime_cwd_for(state, cwd) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  let run_id = @contracts.new_id("proc", @async.now())
+  let client_request_id = @contracts.new_id("crid", @async.now())
+  let timeout_ms = timeout_s.to_int64() * 1_000L
+  let approval = runtime_approval_context(state, machine_id)
+  let started = machine.process_start_approved(
+    run_id~,
+    client_request_id~,
+    argv=["/bin/sh", "-c", command],
+    cwd=mapped_cwd,
+    inherit_env=["HOME", "PATH", "LANG"],
+    timeout_ms~,
+    max_output_bytes=1_048_576L,
+    approval~,
+  )
+  let process = match started {
+    Ok(value) => value.0
+    Err(failure) => return Err(failure.error_text())
+  }
+  let settled = if process.is_terminal() {
+    Ok(process)
+  } else {
+    runtime_wait_process(machine, run_id, timeout_ms)
+  }
+  let snapshot = match settled {
+    Ok(value) => value
+    Err(message) => {
+      let _ = machine.process_cancel(
+        run_id,
+        client_request_id=@contracts.new_id("crid", @async.now()),
+      )
+      return Err(message)
+    }
+  }
+  let stdout = match runtime_read_stream(machine, run_id, "stdout") {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  let stderr = match runtime_read_stream(machine, run_id, "stderr") {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  if snapshot.timed_out {
+    return Ok({
+      exit_code: -1,
+      stdout,
+      stderr,
+      timed_out: true,
+    })
+  }
+  let exit_code = match snapshot.exit_code {
+    Some(value) => value
+    None =>
+      return Err(
+        "runtime process ended without an exit code (status=" +
+        snapshot.status +
+        ")",
+      )
+  }
+  Ok({
+    exit_code,
+    stdout,
+    stderr,
+    timed_out: false,
+  })
+}
+
+///|
 async fn handle_machine_exec(
   state : HostState,
   sink : Sink,
