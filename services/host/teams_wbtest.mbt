@@ -771,6 +771,111 @@ async test "Plan proposal rejects a cycle without persisting anything" {
   state.store.close()
 }
 
+///|
+async test "Plan materialization prefers node verify over project verify" {
+  let state = host_test_state("/tmp/monexus-host-team-node-verify-test", false)
+    catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(
+    state,
+    verify=["moon check --target native"],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let node_one = {
+    ..teams_host_node("n1", "Reproduce", builder, [], false),
+    verify: ["sh -c 'grep -q failure ci.log'"],
+  }
+  let node_two = teams_host_node("n2", "Fix", builder, ["n1"], false)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (_, decision) = teams_host_propose(
+    state,
+    team.id,
+    [node_one, node_two],
+    [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let first = teams_host_task_for_node(tasks, "n1")
+  let second = teams_host_task_for_node(tasks, "n2")
+  assert_eq(first.verify.length(), 1)
+  assert_eq(first.verify[0], "sh -c 'grep -q failure ci.log'")
+  assert_eq(second.verify.length(), 1)
+  assert_eq(second.verify[0], "moon check --target native")
+  state.store.close()
+}
+
+///|
+async test "Plan proposal rejects invalid verify without persisting anything" {
+  let state = host_test_state("/tmp/monexus-host-team-invalid-verify-test", false)
+    catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let node = {
+    ..teams_host_node("n1", "One", builder, [], false),
+    verify: ["  "],
+  }
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_invalid_verify",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params("cid_invalid_verify", team.id, [node], []),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let error = teams_host_error(text)
+  assert_true(error.message.contains("verify contains an empty entry"))
+  let plans = match state.store.list_plans(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(plans.length(), 0)
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks.length(), 0)
+  let decisions = match state.store.list_decisions("", "") {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let approvals = decisions.filter(fn(item) {
+    item.kind == @contracts.DECISION_KIND_PLAN_APPROVAL &&
+    item.team_id == team.id
+  })
+  assert_eq(approvals.length(), 0)
+  state.store.close()
+}
+
 async test "Handoff accept requires verification, hash and submitted status" {
   let state = host_test_state("/tmp/monexus-host-team-handoff-test", false) catch {
     error => fail(error.to_string())

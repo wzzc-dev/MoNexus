@@ -62,6 +62,17 @@ fn team_store_test_plan(
   { ..plan, hash: @contracts.plan_compute_hash(plan) }
 }
 
+fn team_store_test_plan_with_verify(
+  id : String,
+  version : Int,
+  commands : Array[String],
+) -> @contracts.PlanRecord {
+  let plan = team_store_test_plan(id, version)
+  let nodes = plan.nodes.map(fn(node) { { ..node, verify: commands } })
+  let unhashed = { ..plan, nodes, hash: "" }
+  { ..unhashed, hash: @contracts.plan_compute_hash(unhashed) }
+}
+
 fn team_store_test_decision(id : String) -> @contracts.DecisionRecord {
   @contracts.DecisionRecord::new(
     id~,
@@ -1104,6 +1115,79 @@ test "budget reservation reserve settle release and stable_key uniqueness" {
       assert_eq(value.release_reason, @contracts.BUDGET_RELEASE_REASON_ABORTED)
     }
     _ => fail("replayed reservation is missing")
+  }
+  store.close()
+}
+
+///|
+test "legacy Plan JSON loads without verify and new verify round-trips" {
+  let store = team_store_test_open()
+  let team = team_store_test_team(1, ["bot_lead"])
+  let team_event = team_store_test_event(
+    1L,
+    @contracts.EVENT_TEAM_CREATED,
+    "team/" + team.id,
+    team.to_json(),
+  )
+  match store.record_team_event(team_event, team) {
+    Ok(_) => ()
+    Err(message) => fail("team seed failed: " + message)
+  }
+  let legacy = team_store_test_plan("pln_01TEST00000000000000000000", 1)
+  let legacy_event = team_store_test_event(
+    2L,
+    @contracts.EVENT_PLAN_PROPOSED,
+    "plan/" + legacy.id,
+    legacy.to_json(),
+  )
+  match store.record_plan_event(legacy_event, legacy) {
+    Ok(_) => ()
+    Err(message) => fail("legacy plan write failed: " + message)
+  }
+  let legacy_stmt = store.conn.prepare(
+    "SELECT record_json FROM team_plans WHERE id=?1",
+  )
+  legacy_stmt.bind(index=1, legacy.id)
+  let mut legacy_json = ""
+  if legacy_stmt.step() {
+    legacy_json = legacy_stmt.column(index=0)
+  }
+  legacy_stmt.finalize()
+  assert_true(!legacy_json.contains("\"verify\""))
+  match store.get_plan(legacy.id) {
+    Ok(Some(value)) => {
+      assert_eq(value.nodes[0].verify.length(), 0)
+      assert_eq(value.hash, legacy.hash)
+      assert_eq(@contracts.plan_compute_hash(value), value.hash)
+    }
+    _ => fail("legacy plan did not load")
+  }
+
+  let verified = team_store_test_plan_with_verify(
+    "pln_01TEST00000000000000000001",
+    2,
+    ["moon test --target native packages/machines"],
+  )
+  let verified_event = team_store_test_event(
+    3L,
+    @contracts.EVENT_PLAN_PROPOSED,
+    "plan/" + verified.id,
+    verified.to_json(),
+  )
+  match store.record_plan_event(verified_event, verified) {
+    Ok(_) => ()
+    Err(message) => fail("verified plan write failed: " + message)
+  }
+  match store.get_plan(verified.id) {
+    Ok(Some(value)) => {
+      assert_eq(value.nodes[0].verify.length(), 1)
+      assert_eq(
+        value.nodes[0].verify[0],
+        "moon test --target native packages/machines",
+      )
+      assert_eq(value.hash, verified.hash)
+    }
+    _ => fail("verified plan did not load")
   }
   store.close()
 }

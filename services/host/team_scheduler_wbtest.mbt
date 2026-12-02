@@ -1199,6 +1199,148 @@ async test "accepted Handoff releases the blocked downstream Task" {
 }
 
 ///|
+/// S4a: a succeeded Run whose verify Evidence failed is not verified
+/// evidence. The downstream Task must stay blocked with `evidence_missing`.
+async test "failed verify evidence never releases the downstream Task" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-failed-verify-sched-test",
+    false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(
+    state,
+    auto=true,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_401L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [
+    {
+      ..teams_host_node("node_a", "Reproduce", builder, [], false),
+      verify: ["sh -c 'grep -q failure ci.log'"],
+    },
+    teams_host_node("node_b", "Fix", builder, ["node_a"], false),
+  ]
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (_, decision) = teams_host_propose(
+    state,
+    team.id,
+    nodes,
+    [@contracts.PlanEdge::new(from_node_id="node_a", to_node_id="node_b")],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let task_a = sched_task_by_node(state, team.id, "node_a")
+  assert_eq(task_a.status, @contracts.TASK_STATUS_READY)
+  assert_eq(task_a.verify.length(), 1)
+  assert_eq(task_a.verify[0], "sh -c 'grep -q failure ci.log'")
+  match transition_task(
+    state,
+    task_a.id,
+    @contracts.TASK_STATUS_RUNNING,
+    summary="failed verify fixture",
+  ) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let run_a = sched_runs(state, task_a.id)[0]
+  for status in [
+    @contracts.RUN_STATUS_RUNNING,
+    @contracts.RUN_STATUS_VERIFYING,
+    @contracts.RUN_STATUS_SUCCEEDED,
+  ] {
+    match transition_run(
+      state,
+      run_a.id,
+      status,
+      stop_reason=if status == @contracts.RUN_STATUS_SUCCEEDED {
+        "verified"
+      } else {
+        ""
+      },
+    ) {
+      Ok(_) => ()
+      Err(message) => fail(message)
+    }
+  }
+  let now = "2026-12-01T01:00:00Z"
+  let evidence = {
+    ..@contracts.EvidenceRecord::new(
+      id="evd_01TEST000000000000000000V1",
+      run_id=run_a.id,
+      name="failed verify",
+      kind="command",
+      command="sh -c 'grep -q failure ci.log'",
+      started_at=now,
+    ),
+    exit_code: 1,
+    passed: false,
+    finished_at: now,
+  }
+  state.mutex.acquire()
+  let recorded = state.append_evidence_event(
+    @contracts.EVENT_RUN_EVIDENCE,
+    evidence.id,
+    evidence.to_json(),
+    evidence,
+    match state.store.get_run(run_a.id) {
+      Ok(Some(value)) => value
+      _ => run_a
+    },
+  )
+  state.mutex.release()
+  match recorded {
+    Ok(_) => ()
+    Err(message) => fail("cannot record failed evidence: " + message)
+  }
+  update_task_rollup_for_run(state, run_a.id)
+  let task_a_after = sched_task_by_node(state, team.id, "node_a")
+  assert_eq(task_a_after.status, @contracts.TASK_STATUS_SUCCEEDED)
+  match team_task_evidence_verified(state, task_a_after) {
+    Ok(value) => assert_true(!value)
+    Err(message) => fail(message)
+  }
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let task_b = sched_task_by_node(state, team.id, "node_b")
+  assert_eq(task_b.status, @contracts.TASK_STATUS_BLOCKED)
+  assert_eq(sched_runs(state, task_b.id).length(), 0)
+  let blocked_events = teams_host_events(
+    state,
+    @contracts.EVENT_TEAM_SCHEDULE_BLOCKED,
+  )
+  assert_true(blocked_events.length() > 0)
+  let latest = blocked_events[blocked_events.length() - 1]
+  assert_true(latest.payload.stringify().contains("evidence_missing"))
+  state.store.close()
+}
+
+///|
 /// A Team may be approved before its execution workspace is attached. The
 /// update that attaches the workspace must wake the scheduler; otherwise the
 /// approved Tasks stay blocked until an unrelated event triggers a pass.
