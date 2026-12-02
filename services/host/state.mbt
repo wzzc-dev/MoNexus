@@ -814,6 +814,228 @@ fn HostState::append_project_event(
 }
 
 ///|
+/// Append a Team lifecycle event and its Team/member projection atomically.
+fn HostState::append_team_event(
+  self : HostState,
+  event_type : String,
+  subject : String,
+  payload : @json.Json,
+  record : @contracts.TeamRecord,
+) -> Result[@contracts.EventEnvelope, String] {
+  let event = self.next_envelope(event_type, subject, payload)
+  match self.store.record_team_event(event, record) {
+    Ok(_) => {
+      self.publish(event)
+      Ok(event)
+    }
+    Err(message) => Err(message)
+  }
+}
+
+///|
+fn HostState::append_team_update_event(
+  self : HostState,
+  event_type : String,
+  subject : String,
+  payload : @json.Json,
+  record : @contracts.TeamRecord,
+  expected_version : Int,
+) -> Result[@contracts.TeamWriteOutcome, String] {
+  let event = self.next_envelope(event_type, subject, payload)
+  match self.store.record_team_update_event(event, record, expected_version) {
+    Ok(outcome) =>
+      match outcome {
+        @contracts.TeamApplied => {
+          self.publish(event)
+          Ok(outcome)
+        }
+        _ => Ok(outcome)
+      }
+    Err(message) => Err(message)
+  }
+}
+
+///|
+fn HostState::append_plan_event(
+  self : HostState,
+  event_type : String,
+  subject : String,
+  payload : @json.Json,
+  record : @contracts.PlanRecord,
+) -> Result[@contracts.EventEnvelope, String] {
+  let event = self.next_envelope(event_type, subject, payload)
+  match self.store.record_plan_event(event, record) {
+    Ok(_) => {
+      self.publish(event)
+      Ok(event)
+    }
+    Err(message) => Err(message)
+  }
+}
+
+///|
+/// Append `plan.proposed` and its plan_approval `decision.requested` in one
+/// transaction, then publish both in seq order.
+fn HostState::append_plan_proposal(
+  self : HostState,
+  plan : @contracts.PlanRecord,
+  decision : @contracts.DecisionRecord,
+) -> Result[(@contracts.EventEnvelope, @contracts.EventEnvelope), String] {
+  let plan_event = self.next_envelope(
+    @contracts.EVENT_PLAN_PROPOSED,
+    "plan/" + plan.id,
+    plan.to_json(),
+  )
+  let decision_event = self.next_envelope(
+    @contracts.EVENT_DECISION_REQUESTED,
+    decision.id,
+    @contracts.decision_payload(decision),
+  )
+  match
+    self.store.record_plan_proposal(
+      plan_event,
+      plan,
+      decision_event,
+      decision,
+    ) {
+    Ok(_) => {
+      let _ = self.store.search_index(
+        "decision/" + decision.id,
+        "decision",
+        decision.id,
+        decision.title,
+        decision.title + "\n" + decision.detail,
+        decision.created_at,
+      )
+      self.publish(plan_event)
+      self.publish(decision_event)
+      Ok((plan_event, decision_event))
+    }
+    Err(message) => Err(message)
+  }
+}
+
+///|
+/// Append a Plan decision plus the Tasks it materializes and the answering
+/// Decision atomically. Publish order is Plan, Tasks, Decision.
+fn HostState::append_plan_decision(
+  self : HostState,
+  plan : @contracts.PlanRecord,
+  tasks : Array[@contracts.TaskRecord],
+  decision : @contracts.DecisionRecord,
+) -> Result[Unit, String] {
+  let plan_event = self.next_envelope(
+    if plan.status == @contracts.PLAN_STATUS_APPROVED {
+      @contracts.EVENT_PLAN_APPROVED
+    } else {
+      @contracts.EVENT_PLAN_REJECTED
+    },
+    "plan/" + plan.id,
+    plan.to_json(),
+  )
+  let task_events : Array[@contracts.EventEnvelope] = []
+  for task in tasks {
+    task_events.push(
+      self.next_envelope(
+        @contracts.EVENT_TASK_PLAN_MATERIALIZED,
+        "task/" + task.id,
+        task.to_json(),
+      ),
+    )
+  }
+  let decision_event = self.next_envelope(
+    @contracts.EVENT_DECISION_RESPONDED,
+    decision.id,
+    @contracts.decision_payload(decision),
+  )
+  match
+    self.store.record_plan_decision(
+      plan_event,
+      plan,
+      task_events,
+      tasks,
+      decision_event,
+      decision,
+    ) {
+    Ok(_) => {
+      self.publish(plan_event)
+      for event in task_events {
+        self.publish(event)
+      }
+      self.publish(decision_event)
+      Ok(())
+    }
+    Err(message) => Err(message)
+  }
+}
+
+///|
+fn HostState::append_handoff_event(
+  self : HostState,
+  event_type : String,
+  subject : String,
+  payload : @json.Json,
+  record : @contracts.HandoffRecord,
+) -> Result[@contracts.EventEnvelope, String] {
+  let event = self.next_envelope(event_type, subject, payload)
+  match self.store.record_handoff_event(event, record) {
+    Ok(_) => {
+      self.publish(event)
+      Ok(event)
+    }
+    Err(message) => Err(message)
+  }
+}
+
+///|
+/// Append `review.requested` and its `review` Decision atomically, then
+/// publish both in seq order.
+fn HostState::append_review_request(
+  self : HostState,
+  team_id : String,
+  plan_id : String,
+  review_hash : String,
+  decision : @contracts.DecisionRecord,
+) -> Result[(@contracts.EventEnvelope, @contracts.EventEnvelope), String] {
+  let review_event = self.next_envelope(
+    @contracts.EVENT_REVIEW_REQUESTED,
+    "review/" + team_id,
+    @contracts.json_object([
+      ("team_id", @contracts.json_string(team_id)),
+      ("plan_id", @contracts.json_string(plan_id)),
+      ("review_hash", @contracts.json_string(review_hash)),
+      ("decision_id", @contracts.json_string(decision.id)),
+    ]),
+  )
+  let decision_event = self.next_envelope(
+    @contracts.EVENT_DECISION_REQUESTED,
+    decision.id,
+    @contracts.decision_payload(decision),
+  )
+  match
+    self.store.record_review_request(
+      review_event,
+      decision_event,
+      decision,
+    ) {
+    Ok(_) => {
+      let _ = self.store.search_index(
+        "decision/" + decision.id,
+        "decision",
+        decision.id,
+        decision.title,
+        decision.title + "\n" + decision.detail,
+        decision.created_at,
+      )
+      self.publish(review_event)
+      self.publish(decision_event)
+      Ok((review_event, decision_event))
+    }
+    Err(message) => Err(message)
+  }
+}
+
+///|
 /// Append a Task event and its projection in one transaction.
 fn HostState::append_task_event(
   self : HostState,

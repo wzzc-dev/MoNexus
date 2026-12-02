@@ -52,6 +52,129 @@ fn task_store_migrate(conn : @sqlite3.Connection) -> Unit raise @sqlite3.SqliteE
     "CREATE UNIQUE INDEX IF NOT EXISTS runs_idem_idx " +
     "ON runs(idempotency_key) WHERE idempotency_key <> ''",
   )
+  // Team Lite schema v2. SQLite has no `ADD COLUMN IF NOT EXISTS`; the
+  // baseline is re-run on every open, so an already-added column raises a
+  // duplicate-column error that is safe to swallow (same pattern as A3.1).
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN team_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN plan_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN plan_node_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN assignee_bot_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN depends_on_json TEXT NOT NULL DEFAULT '[]'",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN acceptance_json TEXT NOT NULL DEFAULT '[]'",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN evidence_required_json TEXT NOT NULL DEFAULT '[]'",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN handoff_required INTEGER NOT NULL DEFAULT 0",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN risk TEXT NOT NULL DEFAULT 'low'",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN budget_json TEXT NOT NULL DEFAULT '{}'",
+    )
+  } catch {
+    _ => ()
+  }
+  exec_raise(
+    conn,
+    "CREATE INDEX IF NOT EXISTS tasks_team_idx ON tasks(team_id)",
+  )
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE runs ADD COLUMN team_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE runs ADD COLUMN plan_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE runs ADD COLUMN plan_node_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE runs ADD COLUMN budget_reservation_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  exec_raise(
+    conn,
+    "CREATE INDEX IF NOT EXISTS runs_team_idx ON runs(team_id)",
+  )
   exec_raise(
     conn,
     "CREATE TABLE IF NOT EXISTS evidence (" +
@@ -119,11 +242,22 @@ fn task_put_raw(
 ) -> Unit raise @sqlite3.SqliteError {
   let stmt = conn.prepare(
     "INSERT INTO tasks (id,title,status,parent_id,project_id,record_json," +
-    "created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) " +
+    "created_at,updated_at,team_id,plan_id,plan_node_id,assignee_bot_id," +
+    "depends_on_json,acceptance_json,evidence_required_json," +
+    "handoff_required,risk,budget_json) " +
+    "VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18) " +
     "ON CONFLICT(id) DO UPDATE SET title=excluded.title," +
     "status=excluded.status,parent_id=excluded.parent_id," +
     "project_id=excluded.project_id,record_json=excluded.record_json," +
-    "created_at=excluded.created_at,updated_at=excluded.updated_at",
+    "created_at=excluded.created_at,updated_at=excluded.updated_at," +
+    "team_id=excluded.team_id,plan_id=excluded.plan_id," +
+    "plan_node_id=excluded.plan_node_id," +
+    "assignee_bot_id=excluded.assignee_bot_id," +
+    "depends_on_json=excluded.depends_on_json," +
+    "acceptance_json=excluded.acceptance_json," +
+    "evidence_required_json=excluded.evidence_required_json," +
+    "handoff_required=excluded.handoff_required,risk=excluded.risk," +
+    "budget_json=excluded.budget_json",
   )
   stmt.bind(index=1, record.id)
   stmt.bind(index=2, record.title)
@@ -133,6 +267,25 @@ fn task_put_raw(
   stmt.bind(index=6, record.to_json().stringify())
   stmt.bind(index=7, record.created_at)
   stmt.bind(index=8, record.updated_at)
+  stmt.bind(index=9, record.team_id)
+  stmt.bind(index=10, record.plan_id)
+  stmt.bind(index=11, record.plan_node_id)
+  stmt.bind(index=12, record.assignee_bot_id)
+  stmt.bind(
+    index=13,
+    @contracts.json_string_array(record.depends_on).stringify(),
+  )
+  stmt.bind(
+    index=14,
+    @contracts.json_string_array(record.acceptance).stringify(),
+  )
+  stmt.bind(
+    index=15,
+    @contracts.json_string_array(record.evidence_required).stringify(),
+  )
+  stmt.bind(index=16, if record.handoff_required { 1L } else { 0L })
+  stmt.bind(index=17, record.risk)
+  stmt.bind(index=18, record.budget.to_json().stringify())
   let _ = stmt.step()
   stmt.finalize()
 }
@@ -144,12 +297,15 @@ fn run_put_raw(
 ) -> Unit raise @sqlite3.SqliteError {
   let stmt = conn.prepare(
     "INSERT INTO runs (id,task_id,machine_id,status,idempotency_key," +
-    "record_json,created_at,updated_at) VALUES " +
-    "(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET " +
+    "record_json,created_at,updated_at,team_id,plan_id,plan_node_id," +
+    "budget_reservation_id) VALUES " +
+    "(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(id) DO UPDATE SET " +
     "task_id=excluded.task_id,machine_id=excluded.machine_id," +
     "status=excluded.status,idempotency_key=excluded.idempotency_key," +
     "record_json=excluded.record_json,created_at=excluded.created_at," +
-    "updated_at=excluded.updated_at",
+    "updated_at=excluded.updated_at,team_id=excluded.team_id," +
+    "plan_id=excluded.plan_id,plan_node_id=excluded.plan_node_id," +
+    "budget_reservation_id=excluded.budget_reservation_id",
   )
   stmt.bind(index=1, record.id)
   stmt.bind(index=2, record.task_id)
@@ -159,6 +315,10 @@ fn run_put_raw(
   stmt.bind(index=6, record.to_json().stringify())
   stmt.bind(index=7, record.created_at)
   stmt.bind(index=8, record.updated_at)
+  stmt.bind(index=9, record.team_id)
+  stmt.bind(index=10, record.plan_id)
+  stmt.bind(index=11, record.plan_node_id)
+  stmt.bind(index=12, record.budget_reservation_id)
   let _ = stmt.step()
   stmt.finalize()
 }
