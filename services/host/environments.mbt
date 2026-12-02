@@ -2813,7 +2813,12 @@ async fn run_exec_checked(
     Err(error) => return Err(error.message)
   }
   let confined = match
-    team_confined_shell_command(run, workspace.machine_id, cwd, command) {
+    team_confined_shell_command(
+      run,
+      machine_is_local(state, workspace.machine_id),
+      cwd,
+      command,
+    ) {
     Ok(value) => value
     Err(message) => return Err(message)
   }

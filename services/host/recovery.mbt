@@ -328,7 +328,7 @@ async fn create_team_retry_run(
       return Err(message)
     }
   }
-  if workspace.machine_id != "" {
+  if !machine_id_is_local_locked(state, workspace.machine_id) {
     state.mutex.release()
     return Err("remote Team retry is not supported in S3")
   }

@@ -10,6 +10,7 @@ const SCHED_TEST_WORKSPACE : String = "wsp_01TEST00000000000000000000"
 async fn sched_seed_workspace(
   state : HostState,
   machine_id : String,
+  machine_kind~ : String = "",
 ) -> @contracts.WorkspaceRecord raise {
   let now = "2026-12-01T00:00:00Z"
   let record : @contracts.WorkspaceRecord = {
@@ -17,6 +18,8 @@ async fn sched_seed_workspace(
     machine_id,
     kind: if machine_id == "" {
       @contracts.WORKSPACE_KIND_LOCAL
+    } else if machine_kind != "" {
+      machine_kind
     } else {
       @contracts.WORKSPACE_KIND_SSH
     },
@@ -42,6 +45,37 @@ async fn sched_seed_workspace(
     Err(message) => fail("cannot seed workspace: " + message)
   }
   record
+}
+
+///|
+fn sched_seed_local_machine(
+  state : HostState,
+  machine_id : String,
+) -> Unit raise {
+  let record : @contracts.MachineRecord = {
+    id: machine_id,
+    kind: @contracts.MACHINE_KIND_LOCAL,
+    name: "scheduler local machine",
+    host: "localhost",
+    port: 0,
+    user: "",
+    identity: "",
+    use_ssh_config: false,
+    host_key_policy: @contracts.MACHINE_HOST_KEY_POLICY_ACCEPT_NEW,
+    known_hosts_file: "",
+    status: @contracts.MACHINE_STATUS_ONLINE,
+    profile: None,
+    ssh_effective: Map([]),
+    ssh_effective_error: "",
+    last_seen: "",
+    last_error: "",
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  }
+  match state.store.put_machine(record) {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed local machine: " + message)
+  }
 }
 
 ///|
@@ -209,14 +243,22 @@ async test "scheduler orders the DAG, blocks on dependencies and is idempotent" 
   ignore(scheduled)
   let task_a = sched_task_by_node(state, team.id, "node_a")
   let task_b = sched_task_by_node(state, team.id, "node_b")
-  assert_eq(task_a.status, @contracts.TASK_STATUS_READY)
   assert_eq(task_b.status, @contracts.TASK_STATUS_BLOCKED)
   let runs_a = sched_runs(state, task_a.id)
   assert_eq(runs_a.length(), 1)
   // Attaching the workspace wakes the scheduler through `dispatch_queued`,
-  // which may already start the queued Run before this assertion.
+  // which may already start the queued Run before this assertion. Starting
+  // the Run also moves the Task from ready to running.
   assert_true(
     runs_a[0].status == @contracts.RUN_STATUS_QUEUED ||
+    runs_a[0].status == @contracts.RUN_STATUS_RUNNING,
+  )
+  assert_true(
+    task_a.status == @contracts.TASK_STATUS_READY ||
+    task_a.status == @contracts.TASK_STATUS_RUNNING,
+  )
+  assert_eq(
+    task_a.status == @contracts.TASK_STATUS_RUNNING,
     runs_a[0].status == @contracts.RUN_STATUS_RUNNING,
   )
   assert_eq(runs_a[0].plan_id, plan.id)
@@ -247,6 +289,141 @@ async test "scheduler orders the DAG, blocks on dependencies and is idempotent" 
     teams_host_events(state, @contracts.EVENT_TEAM_SCHEDULE_BLOCKED).length(),
     blocked_events.length(),
   )
+}
+
+///|
+async test "registered local machine workspaces schedule Team Tasks" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-sched-local-machine-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(
+    state, auto=true,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_050L) catch {
+    error => fail(error.to_string())
+  }
+  let machine_id = "mch_01TEST00000000000000000001"
+  sched_seed_local_machine(state, machine_id) catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(
+    state, machine_id, machine_kind=@contracts.WORKSPACE_KIND_LOCAL,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [teams_host_node("node_a", "Local Task", builder, [], false)]
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (_plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  match schedule_team_tasks_locked(state) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  let task = sched_task_by_node(state, team.id, "node_a")
+  let runs = sched_runs(state, task.id)
+  assert_eq(runs.length(), 1)
+  assert_eq(runs[0].machine_id, machine_id)
+  assert_true(
+    task.status == @contracts.TASK_STATUS_READY ||
+    task.status == @contracts.TASK_STATUS_RUNNING,
+  )
+  assert_eq(
+    task.status == @contracts.TASK_STATUS_RUNNING,
+    runs[0].status == @contracts.RUN_STATUS_RUNNING,
+  )
+  let blocked = teams_host_events(
+    state, @contracts.EVENT_TEAM_SCHEDULE_BLOCKED,
+  )
+  for event in blocked {
+    assert_true(!event.payload.stringify().contains("remote Team execution"))
+  }
+  state.store.close()
+}
+
+///|
+/// A queued Team Run starts with a ready Task. The dispatch path must move
+/// that Task to running; otherwise the success rollup attempts the illegal
+/// ready -> succeeded transition and the Task stays ready forever.
+async test "starting a queued Team Run lets the Task roll up to succeeded" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-run-start-rollup-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(
+    state, auto=true,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = sched_seed_agent(state, builder, 9_080L) catch {
+    error => fail(error.to_string())
+  }
+  let nodes = [teams_host_node("node_a", "Run Task", builder, [], false)]
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (_plan, decision) = teams_host_propose(state, team.id, nodes, []) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let _workspace = sched_seed_workspace(state, "") catch {
+    error => fail(error.to_string())
+  }
+  let team = sched_attach_workspace(state, team, SCHED_TEST_WORKSPACE) catch {
+    error => fail(error.to_string())
+  }
+  dispatch_queued(state)
+  let task = sched_task_by_node(state, team.id, "node_a")
+  let runs = sched_runs(state, task.id)
+  assert_eq(runs.length(), 1)
+  assert_eq(runs[0].status, @contracts.RUN_STATUS_RUNNING)
+  assert_eq(task.status, @contracts.TASK_STATUS_RUNNING)
+  let verifying = match
+    transition_run(
+      state,
+      runs[0].id,
+      @contracts.RUN_STATUS_VERIFYING,
+      summary="verification started",
+    ) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(verifying.status, @contracts.RUN_STATUS_VERIFYING)
+  let succeeded = match
+    transition_run(
+      state,
+      runs[0].id,
+      @contracts.RUN_STATUS_SUCCEEDED,
+      stop_reason="verified",
+      summary="verified by test",
+    ) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(succeeded.status, @contracts.RUN_STATUS_SUCCEEDED)
+  update_task_rollup_for_run(state, runs[0].id)
+  let settled = sched_task_by_node(state, team.id, "node_a")
+  assert_eq(settled.status, @contracts.TASK_STATUS_SUCCEEDED)
+  state.store.close()
 }
 
 ///|
@@ -291,23 +468,29 @@ async test "one Bot runs one Task and blocked candidates recover after capacity 
   }
   let task_a = sched_task_by_node(state, team.id, "node_a")
   let task_b = sched_task_by_node(state, team.id, "node_b")
-  let ready_count = if task_a.status == @contracts.TASK_STATUS_READY &&
-    task_b.status == @contracts.TASK_STATUS_READY {
+  let active_count = if
+    (task_a.status == @contracts.TASK_STATUS_READY ||
+      task_a.status == @contracts.TASK_STATUS_RUNNING) &&
+    (task_b.status == @contracts.TASK_STATUS_READY ||
+      task_b.status == @contracts.TASK_STATUS_RUNNING) {
     2
   } else if task_a.status == @contracts.TASK_STATUS_READY ||
-    task_b.status == @contracts.TASK_STATUS_READY {
+    task_a.status == @contracts.TASK_STATUS_RUNNING ||
+    task_b.status == @contracts.TASK_STATUS_READY ||
+    task_b.status == @contracts.TASK_STATUS_RUNNING {
     1
   } else {
     0
   }
-  assert_eq(ready_count, 1)
+  assert_eq(active_count, 1)
   let blocked = if task_a.status == @contracts.TASK_STATUS_BLOCKED {
     task_a
   } else {
     task_b
   }
   assert_eq(blocked.status, @contracts.TASK_STATUS_BLOCKED)
-  let ready = if task_a.status == @contracts.TASK_STATUS_READY {
+  let ready = if task_a.status == @contracts.TASK_STATUS_READY ||
+    task_a.status == @contracts.TASK_STATUS_RUNNING {
     task_a
   } else {
     task_b
@@ -430,8 +613,14 @@ async test "budget warns once, hard stops at 100%, and top_up resumes scheduling
   let task_a = sched_task_by_node(state, team.id, "node_a")
   let task_b = sched_task_by_node(state, team.id, "node_b")
   let task_c = sched_task_by_node(state, team.id, "node_c")
-  assert_eq(task_a.status, @contracts.TASK_STATUS_READY)
-  assert_eq(task_b.status, @contracts.TASK_STATUS_READY)
+  assert_true(
+    task_a.status == @contracts.TASK_STATUS_READY ||
+    task_a.status == @contracts.TASK_STATUS_RUNNING,
+  )
+  assert_true(
+    task_b.status == @contracts.TASK_STATUS_READY ||
+    task_b.status == @contracts.TASK_STATUS_RUNNING,
+  )
   assert_eq(task_c.status, @contracts.TASK_STATUS_BLOCKED)
   assert_eq(teams_host_events(state, @contracts.EVENT_BUDGET_WARNING).length(), 1)
   assert_eq(teams_host_events(state, @contracts.EVENT_BUDGET_EXCEEDED).length(), 1)
@@ -479,7 +668,10 @@ async test "budget warns once, hard stops at 100%, and top_up resumes scheduling
   }
   let _ = teams_host_result(top_up_text)
   let task_c_after = sched_task_by_node(state, team.id, "node_c")
-  assert_eq(task_c_after.status, @contracts.TASK_STATUS_READY)
+  assert_true(
+    task_c_after.status == @contracts.TASK_STATUS_READY ||
+    task_c_after.status == @contracts.TASK_STATUS_RUNNING,
+  )
   assert_eq(sched_runs(state, task_c_after.id).length(), 1)
   // The pre-existing hold plus the three scheduled nodes.
   assert_eq(sched_reservations(state, team.id).length(), 4)
@@ -1085,7 +1277,10 @@ async test "accepted Handoff releases the blocked downstream Task" {
   }
   let task_a = sched_task_by_node(state, team.id, "node_a")
   let task_b = sched_task_by_node(state, team.id, "node_b")
-  assert_eq(task_a.status, @contracts.TASK_STATUS_READY)
+  assert_true(
+    task_a.status == @contracts.TASK_STATUS_READY ||
+    task_a.status == @contracts.TASK_STATUS_RUNNING,
+  )
   assert_eq(task_b.status, @contracts.TASK_STATUS_BLOCKED)
   match transition_task(
     state,
@@ -1188,7 +1383,10 @@ async test "accepted Handoff releases the blocked downstream Task" {
   }
   ignore(accepted)
   let task_b_after = sched_task_by_node(state, team.id, "node_b")
-  assert_eq(task_b_after.status, @contracts.TASK_STATUS_READY)
+  assert_true(
+    task_b_after.status == @contracts.TASK_STATUS_READY ||
+    task_b_after.status == @contracts.TASK_STATUS_RUNNING,
+  )
   assert_eq(sched_runs(state, task_b_after.id).length(), 1)
   let ready_events = teams_host_events(
     state,
@@ -1254,7 +1452,10 @@ async test "failed verify evidence never releases the downstream Task" {
     Err(message) => fail(message)
   }
   let task_a = sched_task_by_node(state, team.id, "node_a")
-  assert_eq(task_a.status, @contracts.TASK_STATUS_READY)
+  assert_true(
+    task_a.status == @contracts.TASK_STATUS_READY ||
+    task_a.status == @contracts.TASK_STATUS_RUNNING,
+  )
   assert_eq(task_a.verify.length(), 1)
   assert_eq(task_a.verify[0], "sh -c 'grep -q failure ci.log'")
   match transition_task(
@@ -1341,6 +1542,19 @@ async test "failed verify evidence never releases the downstream Task" {
 }
 
 ///|
+/// Review diffs are shell commands, so a worktree base read from an old or
+/// corrupted record must never become another shell token.
+test "worktree diff base accepts only safe revisions" {
+  assert_true(is_safe_git_revision("e610874b"))
+  assert_true(is_safe_git_revision("0123456789abcdef0123456789abcdef01234567"))
+  assert_false(is_safe_git_revision(""))
+  assert_false(is_safe_git_revision("HEAD; rm -rf /"))
+  assert_false(is_safe_git_revision("-c"))
+  assert_false(is_safe_git_revision("main"))
+  assert_false(is_safe_git_revision("sha256:abc"))
+}
+
+///|
 /// A Team may be approved before its execution workspace is attached. The
 /// update that attaches the workspace must wake the scheduler; otherwise the
 /// approved Tasks stay blocked until an unrelated event triggers a pass.
@@ -1389,7 +1603,10 @@ async test "attaching a workspace wakes blocked Team Tasks" {
     error => fail(error.to_string())
   }
   let task_after = sched_task_by_node(state, team.id, "node_a")
-  assert_eq(task_after.status, @contracts.TASK_STATUS_READY)
+  assert_true(
+    task_after.status == @contracts.TASK_STATUS_READY ||
+    task_after.status == @contracts.TASK_STATUS_RUNNING,
+  )
   assert_eq(sched_runs(state, task_after.id).length(), 1)
   state.store.close()
 }

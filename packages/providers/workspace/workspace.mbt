@@ -949,6 +949,28 @@ pub async fn WorkspaceProvider::git_status(
 }
 
 ///|
+/// Current `HEAD` commit for a git workspace. Empty for non-git workspaces.
+/// The host stores this as the worktree base so Review can show committed
+/// Agent changes, not only the uncommitted diff.
+pub async fn WorkspaceProvider::head_commit(
+  self : WorkspaceProvider,
+) -> Result[String, @error.ProviderError] {
+  if !self.is_git() {
+    return Ok("")
+  }
+  let result = match run_git(self, ["rev-parse", "HEAD"], 30) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  if result.exit_code != 0 {
+    return Err(
+      remote_exit(result.exit_code, result.stderr, "git rev-parse HEAD failed"),
+    )
+  }
+  Ok(result.stdout.trim().to_owned())
+}
+
+///|
 fn truncate_text(text : String, limit : Int32) -> (String, Bool) {
   if text.length() <= limit {
     return (text, false)

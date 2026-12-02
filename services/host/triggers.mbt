@@ -920,6 +920,13 @@ async fn trigger_start_run_for_fire(
   } else {
     task.agent_id
   }
+  // A trigger target names an Agent record; the Run must launch that Agent's
+  // configured adapter, not the host default. Missing records keep the old
+  // fallback so pre-existing fixtures and legacy triggers stay runnable.
+  let (agent_command, agent_args) = match state.store.get_agent(agent_id) {
+    Ok(Some(record)) => chat_agent_launch_binding(record)
+    _ => ("", [])
+  }
   state.mutex.release()
   if workspace_id == "" || agent_id == "" {
     return Err("start_run target has no workspace_id/agent_id")
@@ -932,6 +939,8 @@ async fn trigger_start_run_for_fire(
     ("workspace_id", @contracts.json_string(workspace_id)),
     ("mode", @contracts.json_string(@contracts.RUN_MODE_AGENT)),
     ("agent_id", @contracts.json_string(agent_id)),
+    ("agent_command", @contracts.json_string(agent_command)),
+    ("agent_args", @contracts.json_string_array(agent_args)),
     ("prompt", @contracts.json_string(task.goal)),
     ("idempotency_key", @contracts.json_string(idempotency_key)),
   ])

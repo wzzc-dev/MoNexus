@@ -590,7 +590,32 @@ async fn dispatch_queued(state : HostState) -> Unit {
               record.id,
               @contracts.RUN_STATUS_RUNNING,
             ) {
-            Ok(_) => progressed = true
+            Ok(_) => {
+              // A Team Run is queued by the scheduler while its Task is
+              // ready. Move the Task to running when the Run actually
+              // starts; otherwise the later rollup would attempt the
+              // illegal ready -> succeeded transition and leave the Task
+              // ready forever.
+              if record.team_id != "" {
+                match
+                  transition_task(
+                    state,
+                    record.task_id,
+                    @contracts.TASK_STATUS_RUNNING,
+                    summary="run " + record.id + " started",
+                  ) {
+                  Ok(_) => ()
+                  Err(message) =>
+                    println(
+                      "monexus-host: cannot mark Team Task running for " +
+                      record.id +
+                      ": " +
+                      message,
+                    )
+                }
+              }
+              progressed = true
+            }
             Err(message) => {
               println("monexus-host: cannot start run " + record.id + ": " + message)
               let _ = transition_run(
@@ -694,8 +719,14 @@ async fn resolve_run_cwd(
   }
   let short = run.id[run.id.length() - 8:].to_owned()
   let path = workspace.root + "-monexus-" + short
-  let branch = "monexus/" + short
-  match provider.create_worktree(path, branch, "") {
+  // Run ids are globally unique; a short suffix is not. Branch names are
+  // shared by every worktree of the same repository, so use the full id.
+  let branch = "monexus/" + run.id
+  let base = match provider.head_commit() {
+    Ok(value) => value
+    Err(_) => ""
+  }
+  match provider.create_worktree(path, branch, base) {
     Ok(_) => ()
     Err(error) => return Err(error.to_string())
   }
@@ -706,7 +737,7 @@ async fn resolve_run_cwd(
     machine_id: workspace.machine_id,
     branch,
     path,
-    base: "",
+    base,
     state: @contracts.WORKTREE_STATE_READY,
     created_at: timestamp,
     updated_at: timestamp,
@@ -819,13 +850,18 @@ async fn execute_run_body(
       recovery_event(state, run_id, "run.recovery.handled", reason)
     }
     Err(message) => {
-      let _ = transition_run(
+      let failed = transition_run(
         state,
         run_id,
         @contracts.RUN_STATUS_FAILED,
         stop_reason="execution_failed",
         error_text=message,
       )
+      match failed {
+        Ok(_) =>
+          apply_stop_policy(state, run_id, "execution_failed", message)
+        Err(_) => ()
+      }
     }
   }
   Ok(())
@@ -898,7 +934,7 @@ async fn run_agent_step(
   run : @contracts.RunRecord,
   cwd : String,
 ) -> Result[String, String] {
-  if run.machine_id != "" {
+  if !machine_is_local(state, run.machine_id) {
     return Err("agent runs are local-only in M5 (M4 boundary)")
   }
   let spec = @agent.AgentSpec::new(
@@ -1015,6 +1051,10 @@ async fn run_agent_step(
         }
         if session.state == @contracts.AGENT_STATE_IDLE {
           stop_internal_session(state, session_id)
+          match agent_turn_failure(session) {
+            Some(message) => return Err(message)
+            None => ()
+          }
           return Ok(session_id)
         }
         if session.state == @contracts.AGENT_STATE_FAILED ||
@@ -1043,6 +1083,26 @@ async fn run_agent_step(
   }
   stop_internal_session(state, session_id)
   Err(failure)
+}
+
+///|
+/// ACP reports a prompt failure as an idle session with an error stop reason.
+/// A Run must never treat that turn as successful.
+fn agent_turn_failure(
+  session : @contracts.AgentSessionRecord,
+) -> String? {
+  if session.stop_reason != @contracts.AGENT_STOP_ERROR &&
+    session.last_error == "" {
+    return None
+  }
+  Some(
+    "agent turn failed" +
+    (if session.last_error == "" {
+      ""
+    } else {
+      ": " + session.last_error
+    }),
+  )
 }
 
 ///|
@@ -1237,7 +1297,7 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
           match
             team_confined_shell_command(
               run,
-              verify_machine_id,
+              machine_is_local(state, verify_machine_id),
               cwd,
               command,
             ) {
@@ -1620,7 +1680,11 @@ async fn handle_verify_decision_respond(
             Some(group) =>
               group.spawn_bg(
                 allow_failure=true,
-                () => run_verification(state, run_id, cwd)
+                async fn() {
+                  run_verification(state, run_id, cwd)
+                  update_task_rollup_for_run(state, run_id)
+                  dispatch_queued(state)
+                },
               )
             None => ()
           }
@@ -2796,7 +2860,8 @@ if @contracts.task_status_is_terminal(task.status) {
       return
     }
   }
-  if mode == @contracts.RUN_MODE_AGENT && machine_id != "" {
+  if mode == @contracts.RUN_MODE_AGENT &&
+    !machine_is_local(state, machine_id) {
     task_io_error(
       state,
       sink,
@@ -3128,11 +3193,19 @@ async fn run_diff_text(state : HostState, run : @contracts.RunRecord) -> String 
     Ok(value) => value
     Err(_) => return ""
   }
+  let mut base = ""
+  if run.worktree_id != "" {
+    match state.store.get_worktree(run.worktree_id) {
+      Ok(Some(record)) => base = record.base
+      _ => ()
+    }
+  }
+  let target = if is_safe_git_revision(base) { base } else { "HEAD" }
   let result = match
     run_exec_checked(
       state,
       run,
-      "git --no-pager diff --no-color HEAD",
+      "git --no-pager diff --no-color " + target,
       cwd,
       60,
     ) {
@@ -3140,6 +3213,29 @@ async fn run_diff_text(state : HostState, run : @contracts.RunRecord) -> String 
     Err(_) => return ""
   }
   truncate_output(result.stdout, RUN_OUTPUT_CAP)
+}
+
+///|
+/// The base is written by the host from `git rev-parse HEAD`; reject anything
+/// that could become another shell token if an old or corrupted record is read.
+fn is_safe_git_revision(value : String) -> Bool {
+  if value == "" || value.length() > 64 {
+    return false
+  }
+  for index = 0; index < value.length(); index = index + 1 {
+    let ch = match value.get_char(index) {
+      Some(value) => value
+      None => return false
+    }
+    let code = ch.to_int()
+    let hex = (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 70) ||
+      (code >= 97 && code <= 102)
+    if !hex {
+      return false
+    }
+  }
+  true
 }
 
 ///|
