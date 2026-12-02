@@ -143,8 +143,8 @@ node tests/runtime/rpc_client.mjs call /tmp/monexus-team-s4c-20261202h \
 ```sh
 moon check packages/contracts services/host --target native
 moon test --target native packages/contracts                 # 111/111
-moon test --target native services/host                      # 109/109
-moon test --target native $(bash scripts/native_packages.sh) # 825/825
+moon test --target native services/host                      # 110/110
+moon test --target native $(bash scripts/native_packages.sh) # 826/826
 python3 scripts/check_production_warnings.py                 # production warnings: none
 bash scripts/check_rpc_coverage.sh                           # 188/188 wired
 moon build --target native $(bash scripts/native_packages.sh)
