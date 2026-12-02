@@ -506,6 +506,25 @@ async fn handle_request(
       state.mutex.release()
       handle_machine_git(state, sink, request, client_request_id)
     }
+    @contracts.METHOD_TEAM_CREATE
+    | @contracts.METHOD_TEAM_GET
+    | @contracts.METHOD_TEAM_LIST
+    | @contracts.METHOD_TEAM_UPDATE
+    | @contracts.METHOD_TEAM_ARCHIVE
+    | @contracts.METHOD_PLAN_PROPOSE
+    | @contracts.METHOD_PLAN_GET
+    | @contracts.METHOD_PLAN_LIST
+    | @contracts.METHOD_PLAN_WITHDRAW
+    | @contracts.METHOD_HANDOFF_SUBMIT
+    | @contracts.METHOD_HANDOFF_GET
+    | @contracts.METHOD_HANDOFF_LIST
+    | @contracts.METHOD_HANDOFF_ACCEPT
+    | @contracts.METHOD_HANDOFF_REJECT
+    | @contracts.METHOD_REVIEW_GET
+    | @contracts.METHOD_REVIEW_REQUEST => {
+      state.mutex.release()
+      handle_team_rpc(state, sink, request, client_request_id)
+    }
     _ => {
       let text = error_response_text(
         request.id,

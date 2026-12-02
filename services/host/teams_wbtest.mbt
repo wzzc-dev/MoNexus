@@ -1,0 +1,765 @@
+///|
+/// S1 whitebox tests: Team/Plan/Handoff/Review RPCs and the one atomic
+/// materialization path (Plan + Tasks + answering Decision).
+
+fn teams_host_sink() -> Sink {
+  let queue : @aqueue.Queue[String] = @aqueue.Queue(kind=Unbounded)
+  { queue, subscribed: Ref(false), closed: Ref(false) }
+}
+
+fn teams_host_response(text : String) -> @contracts.RpcResponse raise {
+  let json = @json.parse(text) catch {
+    _ => fail("RPC response is not JSON: " + text)
+  }
+  match @contracts.parse_response(json) {
+    Ok(value) => value
+    Err(message) => fail("RPC response is malformed: " + message)
+  }
+}
+
+fn teams_host_result(text : String) -> @json.Json raise {
+  let response = teams_host_response(text)
+  match response.error {
+    Some(error) => fail("RPC error: " + error.message)
+    None => ()
+  }
+  match response.result {
+    Some(value) => value
+    None => fail("RPC response has no result")
+  }
+}
+
+fn teams_host_error(text : String) -> @contracts.RpcError raise {
+  let response = teams_host_response(text)
+  match response.error {
+    Some(error) => error
+    None => fail("RPC response has no error")
+  }
+}
+
+fn teams_host_field(json : @json.Json, key : String) -> @json.Json raise {
+  match @contracts.as_object(json) {
+    Some(object) =>
+      match object.get(key) {
+        Some(value) => value
+        None => fail("result has no field: " + key)
+      }
+    None => fail("result is not a JSON object")
+  }
+}
+
+async fn teams_host_call(
+  state : HostState,
+  request : @contracts.RpcRequest,
+) -> String raise {
+  let sink = teams_host_sink()
+  handle_request(state, sink, request)
+  sink.queue.get() catch { _ => fail("no RPC response") }
+}
+
+fn teams_host_events(
+  state : HostState,
+  event_type : String,
+) -> Array[@contracts.EventEnvelope] raise {
+  let events = match state.store.load_events_since(0L, 1_000) {
+    Ok(value) => value
+    Err(message) => fail("load_events_since failed: " + message)
+  }
+  events.filter(fn(event) { event.event_type == event_type })
+}
+
+async fn teams_host_seed_org(
+  state : HostState,
+) -> (String, String, String, String) raise {
+  let now = "2026-12-01T00:00:00Z"
+  let project_id = @contracts.new_project_id(8_000L)
+  let project = @contracts.ProjectRecord::new(
+    id=project_id,
+    name="Team Lite project",
+    repo_url="",
+    default_branch="main",
+    verify=[],
+    created_at=now,
+  )
+  state.mutex.acquire()
+  let appended = state.append_project_event(
+    @contracts.EVENT_PROJECT_CREATED,
+    "project/" + project_id,
+    project.to_json(),
+    project,
+  )
+  state.mutex.release()
+  match appended {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed project: " + message)
+  }
+  let lead = @contracts.new_bot_id(8_001L)
+  let builder = @contracts.new_bot_id(8_002L)
+  let reviewer = @contracts.new_bot_id(8_003L)
+  let seeded : Array[@contracts.BotRecord] = [
+    @contracts.BotRecord::new(
+      id=lead,
+      org_id=@contracts.ORG_LOCAL,
+      name="Team Lead",
+      created_at=now,
+    ),
+    @contracts.BotRecord::new(
+      id=builder,
+      org_id=@contracts.ORG_LOCAL,
+      name="Team Builder",
+      created_at=now,
+    ),
+    @contracts.BotRecord::new(
+      id=reviewer,
+      org_id=@contracts.ORG_LOCAL,
+      name="Team Reviewer",
+      created_at=now,
+    ),
+  ]
+  state.mutex.acquire()
+  for bot in seeded {
+    match state.store.create_bot(bot, "owner", "test", now) {
+      Ok(_) => ()
+      Err(message) => {
+        state.mutex.release()
+        fail("cannot seed bot: " + message)
+      }
+    }
+  }
+  state.mutex.release()
+  (project_id, lead, builder, reviewer)
+}
+
+fn teams_host_team_params(
+  cid : String,
+  project_id : String,
+  lead : String,
+  members : Array[String],
+) -> Map[String, @json.Json] {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string(cid))
+  params.set("name", @contracts.json_string("Fix CI Team"))
+  params.set("goal", @contracts.json_string("Reproduce, repair and verify CI"))
+  params.set("project_id", @contracts.json_string(project_id))
+  params.set("lead_bot_id", @contracts.json_string(lead))
+  params.set(
+    "budget",
+    @contracts.BudgetPolicy::new(
+      wall_ms=1_800_000L,
+      model_tokens=4_000_000L,
+      cost_micros=0L,
+    ).to_json(),
+  )
+  params.set(
+    "member_bot_ids",
+    @contracts.json_array(members.map(fn(id) { @contracts.json_string(id) })),
+  )
+  params
+}
+
+async fn teams_host_create_team(
+  state : HostState,
+  project_id : String,
+  lead : String,
+  members : Array[String],
+) -> @contracts.TeamRecord raise {
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_team_create",
+      @contracts.METHOD_TEAM_CREATE,
+      teams_host_team_params("cid_team_create", project_id, lead, members),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match @contracts.team_from_json(teams_host_field(teams_host_result(text), "team")) {
+    Some(value) => value
+    None => fail("malformed team result")
+  }
+}
+
+fn teams_host_node(
+  node_id : String,
+  title : String,
+  assignee : String,
+  deps : Array[String],
+  handoff : Bool,
+) -> @contracts.PlanNode {
+  @contracts.PlanNode::new(
+    node_id~,
+    title~,
+    goal="goal of " + title,
+    assignee_bot_id=assignee,
+    depends_on=deps,
+    acceptance=["reproduced and tested"],
+    evidence_required=["command output"],
+    budget=@contracts.BudgetPolicy::new(
+      wall_ms=0L,
+      model_tokens=0L,
+      cost_micros=0L,
+    ),
+    handoff_required=handoff,
+  )
+}
+
+fn teams_host_plan_params(
+  cid : String,
+  team_id : String,
+  nodes : Array[@contracts.PlanNode],
+  edges : Array[@contracts.PlanEdge],
+) -> Map[String, @json.Json] {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string(cid))
+  params.set("team_id", @contracts.json_string(team_id))
+  params.set("goal", @contracts.json_string("Fix the failing CI pipeline"))
+  params.set(
+    "nodes",
+    @contracts.json_array(nodes.map(fn(node) { node.to_json() })),
+  )
+  params.set(
+    "edges",
+    @contracts.json_array(edges.map(fn(edge) { edge.to_json() })),
+  )
+  params
+}
+
+async fn teams_host_propose(
+  state : HostState,
+  team_id : String,
+  nodes : Array[@contracts.PlanNode],
+  edges : Array[@contracts.PlanEdge],
+) -> (@contracts.PlanRecord, @contracts.DecisionRecord) raise {
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_plan_propose",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params("cid_plan_propose", team_id, nodes, edges),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let result = teams_host_result(text)
+  let plan = match
+    @contracts.plan_from_json(teams_host_field(result, "plan")) {
+    Some(value) => value
+    None => fail("malformed plan result")
+  }
+  let decision = match
+    @contracts.decision_from_json(teams_host_field(result, "decision")) {
+    Some(value) => value
+    None => fail("malformed decision result")
+  }
+  (plan, decision)
+}
+
+async fn teams_host_respond(
+  state : HostState,
+  decision_id : String,
+  option_id : String,
+) -> @json.Json raise {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string("cid_respond_" + decision_id))
+  params.set("decision_id", @contracts.json_string(decision_id))
+  params.set("option_id", @contracts.json_string(option_id))
+  params.set("text", @contracts.json_string("owner " + option_id))
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_respond_" + decision_id,
+      @contracts.METHOD_DECISION_RESPOND,
+      params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  teams_host_result(text)
+}
+
+fn teams_host_task_for_node(
+  tasks : Array[@contracts.TaskRecord],
+  node_id : String,
+) -> @contracts.TaskRecord raise {
+  for task in tasks {
+    if task.plan_node_id == node_id {
+      return task
+    }
+  }
+  fail("no Task materialized for node " + node_id)
+}
+
+async test "Plan approval materializes the whole DAG and rejects stale teams" {
+  let state = host_test_state("/tmp/monexus-host-team-approval-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state,
+    project_id,
+    lead,
+    [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_eq(team.version, 1)
+  assert_eq(team.member_bot_ids.length(), 3)
+
+  let stale_params : Map[String, @json.Json] = Map([])
+  stale_params.set("client_request_id", @contracts.json_string("cid_team_stale"))
+  stale_params.set("team_id", @contracts.json_string(team.id))
+  stale_params.set("expected_version", @contracts.json_int(99))
+  stale_params.set("name", @contracts.json_string("Stale rename"))
+  let stale_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_team_stale",
+      @contracts.METHOD_TEAM_UPDATE,
+      stale_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let stale_error = teams_host_error(stale_text)
+  assert_true(stale_error.message.contains("stale"))
+
+  let node_one = teams_host_node("n1", "Reproduce", builder, [], false)
+  let node_two = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (plan, decision) = teams_host_propose(
+    state,
+    team.id,
+    [node_one, node_two],
+    [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_eq(plan.status, @contracts.PLAN_STATUS_PROPOSED)
+  assert_eq(decision.status, @contracts.DECISION_STATUS_PENDING)
+  assert_eq(decision.kind, @contracts.DECISION_KIND_PLAN_APPROVAL)
+
+  let before = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(before.length(), 0)
+
+  let approved_result = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let approved = match
+    @contracts.plan_from_json(teams_host_field(approved_result, "plan")) {
+    Some(value) => value
+    None => fail("malformed approved plan")
+  }
+  assert_eq(approved.status, @contracts.PLAN_STATUS_APPROVED)
+  assert_eq(approved.decision_id, decision.id)
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks.length(), 2)
+  let first = teams_host_task_for_node(tasks, "n1")
+  let second = teams_host_task_for_node(tasks, "n2")
+  assert_eq(first.status, @contracts.TASK_STATUS_PLANNED)
+  assert_eq(second.depends_on.length(), 1)
+  assert_eq(second.depends_on[0], first.id)
+  assert_eq(second.assignee_bot_id, reviewer)
+  assert_eq(second.handoff_required, true)
+  assert_eq(teams_host_events(state, @contracts.EVENT_PLAN_APPROVED).length(), 1)
+  assert_eq(
+    teams_host_events(state, @contracts.EVENT_TASK_PLAN_MATERIALIZED).length(),
+    2,
+  )
+
+  let duplicate = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_respond_again",
+      @contracts.METHOD_DECISION_RESPOND,
+      teams_host_respond_params("cid_respond_again", decision.id, "approve"),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let duplicate_error = teams_host_error(duplicate)
+  assert_true(duplicate_error.message.contains("already"))
+  let after_duplicate = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(after_duplicate.length(), 2)
+  state.store.close()
+}
+
+///|
+fn teams_host_respond_params(
+  cid : String,
+  decision_id : String,
+  option_id : String,
+) -> Map[String, @json.Json] {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string(cid))
+  params.set("decision_id", @contracts.json_string(decision_id))
+  params.set("option_id", @contracts.json_string(option_id))
+  params
+}
+
+async test "Plan proposal rejects a cycle without persisting anything" {
+  let state = host_test_state("/tmp/monexus-host-team-cycle-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "One", builder, ["n2"], false)
+  let second = teams_host_node("n2", "Two", builder, ["n1"], false)
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_cycle",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params("cid_cycle", team.id, [first, second], []),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let error = teams_host_error(text)
+  assert_true(error.message.contains("cycle"))
+  let plans = match state.store.list_plans(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(plans.length(), 0)
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks.length(), 0)
+  state.store.close()
+}
+
+async test "Handoff accept requires verification, hash and submitted status" {
+  let state = host_test_state("/tmp/monexus-host-team-handoff-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let (_, decision) = teams_host_propose(
+    state,
+    team.id,
+    [first, second],
+    [@contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let source = teams_host_task_for_node(tasks, "n1")
+  let target = teams_host_task_for_node(tasks, "n2")
+
+  let unverified = teams_host_handoff_submit(
+    state,
+    source.id,
+    target.id,
+    @contracts.HandoffVerification::new(
+      status=@contracts.HANDOFF_VERIFICATION_UNVERIFIED,
+      evidence_ids=[],
+      commands=[],
+    ),
+    "cid_handoff_v1",
+    "req_handoff_v1",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_eq(unverified.version, 1)
+  let accept_v1 = teams_host_handoff_accept(
+    state, unverified.id, unverified.hash, "cid_accept_v1",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_true(teams_host_error(accept_v1).message.contains("not acceptable"))
+
+  let reject_params : Map[String, @json.Json] = Map([])
+  reject_params.set("client_request_id", @contracts.json_string("cid_reject_v1"))
+  reject_params.set("handoff_id", @contracts.json_string(unverified.id))
+  reject_params.set("reason", @contracts.json_string("no proof"))
+  let rejected_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_reject_v1",
+      @contracts.METHOD_HANDOFF_REJECT,
+      reject_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let rejected = match
+    @contracts.handoff_from_json(teams_host_field(teams_host_result(rejected_text), "handoff")) {
+    Some(value) => value
+    None => fail("malformed rejected handoff")
+  }
+  assert_eq(rejected.status, @contracts.HANDOFF_STATUS_REJECTED)
+  assert_eq(rejected.reject_reason, "no proof")
+
+  let verified = teams_host_handoff_submit(
+    state,
+    source.id,
+    target.id,
+    @contracts.HandoffVerification::new(
+      status=@contracts.HANDOFF_VERIFICATION_VERIFIED,
+      evidence_ids=["evd_handoff_proof"],
+      commands=["moon test"],
+    ),
+    "cid_handoff_v2",
+    "req_handoff_v2",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_eq(verified.version, 2)
+  let accepted_text = teams_host_handoff_accept(
+    state, verified.id, verified.hash, "cid_accept_v2",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let accepted = match
+    @contracts.handoff_from_json(teams_host_field(teams_host_result(accepted_text), "handoff")) {
+    Some(value) => value
+    None => fail("malformed accepted handoff")
+  }
+  assert_eq(accepted.status, @contracts.HANDOFF_STATUS_ACCEPTED)
+  assert_eq(accepted.accepted_by, "owner")
+  let accept_again = teams_host_handoff_accept(
+    state, verified.id, verified.hash, "cid_accept_again",
+  ) catch {
+    error => fail(error.to_string())
+  }
+  assert_true(teams_host_error(accept_again).message.contains("not acceptable"))
+
+  let list_params : Map[String, @json.Json] = Map([])
+  list_params.set("client_request_id", @contracts.json_string("cid_handoff_list"))
+  list_params.set("task_id", @contracts.json_string(target.id))
+  let list_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_handoff_list",
+      @contracts.METHOD_HANDOFF_LIST,
+      list_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let listed = match @contracts.as_object(teams_host_result(list_text)) {
+    Some(object) =>
+      match object.get("handoffs") {
+        Some(@json.Json::Array(items)) => items
+        _ => fail("handoff.list has no handoffs array")
+      }
+    None => fail("handoff.list result is not an object")
+  }
+  assert_eq(listed.length(), 2)
+  state.store.close()
+}
+
+async fn teams_host_handoff_submit(
+  state : HostState,
+  from_task_id : String,
+  to_task_id : String,
+  verification : @contracts.HandoffVerification,
+  cid : String,
+  request_id : String,
+) -> @contracts.HandoffRecord raise {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string(cid))
+  params.set("from_task_id", @contracts.json_string(from_task_id))
+  params.set("to_task_id", @contracts.json_string(to_task_id))
+  params.set("summary", @contracts.json_string("reproduction log and diff"))
+  params.set("verification", verification.to_json())
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      request_id,
+      @contracts.METHOD_HANDOFF_SUBMIT,
+      params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match
+    @contracts.handoff_from_json(
+      teams_host_field(teams_host_result(text), "handoff"),
+    ) {
+    Some(value) => value
+    None => fail("malformed handoff result")
+  }
+}
+
+async fn teams_host_handoff_accept(
+  state : HostState,
+  handoff_id : String,
+  hash : String,
+  cid : String,
+) -> String raise {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string(cid))
+  params.set("handoff_id", @contracts.json_string(handoff_id))
+  params.set("expected_hash", @contracts.json_string(hash))
+  teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_" + cid,
+      @contracts.METHOD_HANDOFF_ACCEPT,
+      params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+}
+
+async test "Review is a read-only projection and review.request is idempotent" {
+  let state = host_test_state("/tmp/monexus-host-team-review-test", false) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let (plan, decision) = teams_host_propose(
+    state,
+    team.id,
+    [first, second],
+    [@contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+
+  let before = teams_host_events(state, @contracts.EVENT_REVIEW_REQUESTED).length()
+  let review_params : Map[String, @json.Json] = Map([])
+  review_params.set("client_request_id", @contracts.json_string("cid_review_get"))
+  review_params.set("team_id", @contracts.json_string(team.id))
+  let review_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_review_get",
+      @contracts.METHOD_REVIEW_GET,
+      review_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let review = teams_host_field(teams_host_result(review_text), "review")
+  let review_tasks = match @contracts.as_object(review) {
+    Some(object) =>
+      match object.get("tasks") {
+        Some(@json.Json::Array(items)) => items
+        _ => fail("review has no tasks array")
+      }
+    None => fail("review is not an object")
+  }
+  assert_eq(review_tasks.length(), 2)
+  let review_hash = @contracts.string_field_or(
+    match @contracts.as_object(review) {
+      Some(object) => object
+      None => fail("review is not an object")
+    },
+    "review_hash",
+    "",
+  )
+  assert_true(review_hash.has_prefix("sha256:"))
+  let after = teams_host_events(state, @contracts.EVENT_REVIEW_REQUESTED).length()
+  assert_eq(before, after)
+
+  let request_params : Map[String, @json.Json] = Map([])
+  request_params.set("client_request_id", @contracts.json_string("cid_review_request"))
+  request_params.set("team_id", @contracts.json_string(team.id))
+  request_params.set("plan_id", @contracts.json_string(plan.id))
+  let first_request = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_review_request",
+      @contracts.METHOD_REVIEW_REQUEST,
+      request_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first_decision = match
+    @contracts.decision_from_result(teams_host_result(first_request)) {
+    Ok(value) => value
+    Err(message) => fail("review.request: " + message)
+  }
+  assert_eq(first_decision.kind, @contracts.DECISION_KIND_REVIEW)
+  assert_eq(first_decision.team_id, team.id)
+  assert_eq(first_decision.plan_id, plan.id)
+  assert_true(first_decision.review_hash.has_prefix("sha256:"))
+  let created_first = @contracts.bool_field_or(
+    match @contracts.as_object(teams_host_result(first_request)) {
+      Some(object) => object
+      None => fail("review.request result is not an object")
+    },
+    "created",
+    false,
+  )
+  assert_eq(created_first, true)
+
+  let second_params : Map[String, @json.Json] = Map([])
+  second_params.set("client_request_id", @contracts.json_string("cid_review_request_2"))
+  second_params.set("team_id", @contracts.json_string(team.id))
+  second_params.set("plan_id", @contracts.json_string(plan.id))
+  let second_request = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_review_request_2",
+      @contracts.METHOD_REVIEW_REQUEST,
+      second_params,
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let second_decision = match
+    @contracts.decision_from_result(teams_host_result(second_request)) {
+    Ok(value) => value
+    Err(message) => fail("review.request: " + message)
+  }
+  assert_eq(second_decision.id, first_decision.id)
+  let created_second = @contracts.bool_field_or(
+    match @contracts.as_object(teams_host_result(second_request)) {
+      Some(object) => object
+      None => fail("review.request result is not an object")
+    },
+    "created",
+    true,
+  )
+  assert_eq(created_second, false)
+  assert_eq(teams_host_events(state, @contracts.EVENT_REVIEW_REQUESTED).length(), 1)
+  state.store.close()
+}

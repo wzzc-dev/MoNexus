@@ -554,6 +554,21 @@ pub const DECISION_KIND_READINESS : String = "readiness"
 pub const DECISION_KIND_QUESTION : String = "question"
 
 ///|
+/// Team Lite: owner approval of an immutable Plan version. Options are
+/// `approve`, `request_changes` and `reject`.
+pub const DECISION_KIND_PLAN_APPROVAL : String = "plan_approval"
+
+///|
+/// Team Lite: unified Review decision. It is bound to a review_hash snapshot;
+/// options are the same as plan approval.
+pub const DECISION_KIND_REVIEW : String = "review"
+
+///|
+/// Team Lite: budget top-up or termination. The host must not start new Runs
+/// for the Team while a budget Decision is pending.
+pub const DECISION_KIND_BUDGET : String = "budget"
+
+///|
 pub const DECISION_STATUS_PENDING : String = "pending"
 
 ///|
@@ -591,6 +606,13 @@ pub(all) struct DecisionRecord {
   nonce : String
   expires_at : String
   consumed_at : String
+  // Team Lite scope (ADR-0020 §5.3). Empty on every pre-Team Decision so old
+  // records round-trip byte-compatibly.
+  team_id : String
+  plan_id : String
+  plan_hash : String
+  review_hash : String
+  budget_dimension : String
 }
 
 ///|
@@ -630,6 +652,33 @@ pub fn DecisionRecord::new(
     nonce: "",
     expires_at: "",
     consumed_at: "",
+    team_id: "",
+    plan_id: "",
+    plan_hash: "",
+    review_hash: "",
+    budget_dimension: "",
+  }
+}
+
+///|
+/// Bind a Team Decision to the exact Plan version or Review snapshot it
+/// answers. The binding is immutable; a new Plan version needs a new
+/// Decision.
+pub fn DecisionRecord::with_team_scope(
+  self : DecisionRecord,
+  team_id~ : String,
+  plan_id~ : String,
+  plan_hash~ : String = "",
+  review_hash~ : String = "",
+  budget_dimension~ : String = "",
+) -> DecisionRecord {
+  {
+    ..self,
+    team_id,
+    plan_id,
+    plan_hash,
+    review_hash,
+    budget_dimension,
   }
 }
 
@@ -662,7 +711,7 @@ pub fn DecisionRecord::to_json(self : DecisionRecord) -> @json.Json {
   let options = json_array(
     self.options.map(fn(option) { option.to_json() }),
   )
-  json_object([
+  let entries : Array[(String, @json.Json)] = [
     ("id", json_string(self.id)),
     ("kind", json_string(self.kind)),
     ("status", json_string(self.status)),
@@ -687,7 +736,15 @@ pub fn DecisionRecord::to_json(self : DecisionRecord) -> @json.Json {
     ("nonce", json_string(self.nonce)),
     ("expires_at", json_string(self.expires_at)),
     ("consumed_at", json_string(self.consumed_at)),
-  ])
+  ]
+  if self.team_id != "" {
+    entries.push(("team_id", json_string(self.team_id)))
+    entries.push(("plan_id", json_string(self.plan_id)))
+    entries.push(("plan_hash", json_string(self.plan_hash)))
+    entries.push(("review_hash", json_string(self.review_hash)))
+    entries.push(("budget_dimension", json_string(self.budget_dimension)))
+  }
+  json_object(entries)
 }
 
 ///|
@@ -737,6 +794,11 @@ pub fn decision_from_json(json : @json.Json) -> DecisionRecord? {
     nonce: string_field_or(object, "nonce", ""),
     expires_at: string_field_or(object, "expires_at", ""),
     consumed_at: string_field_or(object, "consumed_at", ""),
+    team_id: string_field_or(object, "team_id", ""),
+    plan_id: string_field_or(object, "plan_id", ""),
+    plan_hash: string_field_or(object, "plan_hash", ""),
+    review_hash: string_field_or(object, "review_hash", ""),
+    budget_dimension: string_field_or(object, "budget_dimension", ""),
   })
 }
 

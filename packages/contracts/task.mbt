@@ -263,6 +263,18 @@ pub(all) struct TaskRecord {
   /// Present only for Tasks created by a trigger (ADR-0014 §2.4). Ordinary
   /// Tasks keep `None`, so their events stay byte-identical to pre-A3 hosts.
   origin : TriggerOrigin?
+  /// Team Lite linkage (ADR-0020 §3.2). Ordinary Tasks keep every field empty
+  /// so their JSON remains byte-identical to pre-Team hosts.
+  team_id : String
+  plan_id : String
+  plan_node_id : String
+  assignee_bot_id : String
+  depends_on : Array[String]
+  acceptance : Array[String]
+  evidence_required : Array[String]
+  handoff_required : Bool
+  risk : String
+  budget : BudgetPolicy
 }
 
 ///|
@@ -279,6 +291,20 @@ pub fn TaskRecord::new(
   status~ : String = TASK_STATUS_DRAFT,
   skills~ : Array[SkillBinding] = [],
   origin~ : TriggerOrigin? = None,
+  team_id~ : String = "",
+  plan_id~ : String = "",
+  plan_node_id~ : String = "",
+  assignee_bot_id~ : String = "",
+  depends_on~ : Array[String] = [],
+  acceptance~ : Array[String] = [],
+  evidence_required~ : Array[String] = [],
+  handoff_required~ : Bool = false,
+  risk~ : String = TEAM_RISK_LOW,
+  budget~ : BudgetPolicy = BudgetPolicy::new(
+    wall_ms=0L,
+    model_tokens=0L,
+    cost_micros=0L,
+  ),
 ) -> TaskRecord {
   {
     id,
@@ -296,6 +322,16 @@ pub fn TaskRecord::new(
     updated_at: created_at,
     skills,
     origin,
+    team_id,
+    plan_id,
+    plan_node_id,
+    assignee_bot_id,
+    depends_on,
+    acceptance,
+    evidence_required,
+    handoff_required,
+    risk,
+    budget,
   }
 }
 
@@ -327,6 +363,20 @@ pub fn TaskRecord::to_json(self : TaskRecord) -> @json.Json {
   match self.origin {
     Some(origin) => entries.push(("origin", origin.to_json()))
     None => ()
+  }
+  if self.team_id != "" {
+    entries.push(("team_id", json_string(self.team_id)))
+    entries.push(("plan_id", json_string(self.plan_id)))
+    entries.push(("plan_node_id", json_string(self.plan_node_id)))
+    entries.push(("assignee_bot_id", json_string(self.assignee_bot_id)))
+    entries.push(("depends_on", json_string_array(self.depends_on)))
+    entries.push(("acceptance", json_string_array(self.acceptance)))
+    entries.push(
+      ("evidence_required", json_string_array(self.evidence_required)),
+    )
+    entries.push(("handoff_required", json_bool(self.handoff_required)))
+    entries.push(("risk", json_string(self.risk)))
+    entries.push(("budget", self.budget.to_json()))
   }
   json_object(entries)
 }
@@ -363,6 +413,29 @@ pub fn task_from_json(json : @json.Json) -> TaskRecord? {
       Some(value) => trigger_origin_from_json(value)
       None => None
     },
+    team_id: string_field_or(object, "team_id", ""),
+    plan_id: string_field_or(object, "plan_id", ""),
+    plan_node_id: string_field_or(object, "plan_node_id", ""),
+    assignee_bot_id: string_field_or(object, "assignee_bot_id", ""),
+    depends_on: string_array_field(object, "depends_on"),
+    acceptance: string_array_field(object, "acceptance"),
+    evidence_required: string_array_field(object, "evidence_required"),
+    handoff_required: bool_field_or(object, "handoff_required", false),
+    risk: string_field_or(object, "risk", TEAM_RISK_LOW),
+    budget: match object.get("budget") {
+      Some(value) =>
+        match team_budget_from_json(value) {
+          Some(parsed) => parsed
+          None =>
+            BudgetPolicy::new(
+              wall_ms=0L,
+              model_tokens=0L,
+              cost_micros=0L,
+            )
+        }
+      None =>
+        BudgetPolicy::new(wall_ms=0L, model_tokens=0L, cost_micros=0L)
+    },
   })
 }
 
@@ -398,6 +471,12 @@ pub(all) struct RunRecord {
   started_at : String
   finished_at : String
   updated_at : String
+  /// Team Lite linkage. A plain Run serializes none of these fields, keeping
+  /// pre-Team run events byte-compatible.
+  team_id : String
+  plan_id : String
+  plan_node_id : String
+  budget_reservation_id : String
 }
 
 ///|
@@ -417,6 +496,10 @@ pub fn RunRecord::new(
   agent_args~ : Array[String] = [],
   agent_env~ : Map[String, String] = Map([]),
   environment_id~ : String = "",
+  team_id~ : String = "",
+  plan_id~ : String = "",
+  plan_node_id~ : String = "",
+  budget_reservation_id~ : String = "",
 ) -> RunRecord {
   {
     id,
@@ -449,12 +532,16 @@ pub fn RunRecord::new(
     started_at: "",
     finished_at: "",
     updated_at: created_at,
+    team_id,
+    plan_id,
+    plan_node_id,
+    budget_reservation_id,
   }
 }
 
 ///|
 pub fn RunRecord::to_json(self : RunRecord) -> @json.Json {
-  json_object([
+  let entries : Array[(String, @json.Json)] = [
     ("id", json_string(self.id)),
     ("task_id", json_string(self.task_id)),
     ("agent_id", json_string(self.agent_id)),
@@ -485,7 +572,16 @@ pub fn RunRecord::to_json(self : RunRecord) -> @json.Json {
     ("started_at", json_string(self.started_at)),
     ("finished_at", json_string(self.finished_at)),
     ("updated_at", json_string(self.updated_at)),
-  ])
+  ]
+  if self.team_id != "" || self.budget_reservation_id != "" {
+    entries.push(("team_id", json_string(self.team_id)))
+    entries.push(("plan_id", json_string(self.plan_id)))
+    entries.push(("plan_node_id", json_string(self.plan_node_id)))
+    entries.push(
+      ("budget_reservation_id", json_string(self.budget_reservation_id)),
+    )
+  }
+  json_object(entries)
 }
 
 ///|
@@ -529,6 +625,14 @@ pub fn run_from_json(json : @json.Json) -> RunRecord? {
     started_at: string_field_or(object, "started_at", ""),
     finished_at: string_field_or(object, "finished_at", ""),
     updated_at: string_field_or(object, "updated_at", ""),
+    team_id: string_field_or(object, "team_id", ""),
+    plan_id: string_field_or(object, "plan_id", ""),
+    plan_node_id: string_field_or(object, "plan_node_id", ""),
+    budget_reservation_id: string_field_or(
+      object,
+      "budget_reservation_id",
+      "",
+    ),
   })
 }
 

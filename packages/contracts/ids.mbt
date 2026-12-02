@@ -78,6 +78,17 @@ pub const AGENT_SESSION_ID_PREFIX : String = "asn"
 pub const PROJECT_ID_PREFIX : String = "prj"
 
 ///|
+/// ADR-0020 Team Lite object prefixes. Team members have no independent id;
+/// a Plan node is addressed as `<plan_id>:<node_id>`.
+pub const TEAM_ID_PREFIX : String = "tm"
+
+pub const TEAM_PLAN_ID_PREFIX : String = "pln"
+
+pub const HANDOFF_ID_PREFIX : String = "hnd"
+
+pub const BUDGET_RESERVATION_ID_PREFIX : String = "brs"
+
+///|
 pub const LEGACY_AGENT_ID_PREFIX : String = "agt"
 
 ///|
@@ -107,6 +118,26 @@ pub fn new_agent_session_id(ms : Int64) -> String {
 /// Existing Project IDs keep the frozen `prj_` prefix.
 pub fn new_project_id(ms : Int64) -> String {
   new_id(PROJECT_ID_PREFIX, ms)
+}
+
+///|
+pub fn new_team_id(ms : Int64) -> String {
+  new_id(TEAM_ID_PREFIX, ms)
+}
+
+///|
+pub fn new_team_plan_id(ms : Int64) -> String {
+  new_id(TEAM_PLAN_ID_PREFIX, ms)
+}
+
+///|
+pub fn new_handoff_id(ms : Int64) -> String {
+  new_id(HANDOFF_ID_PREFIX, ms)
+}
+
+///|
+pub fn new_budget_reservation_id(ms : Int64) -> String {
+  new_id(BUDGET_RESERVATION_ID_PREFIX, ms)
 }
 
 ///|
