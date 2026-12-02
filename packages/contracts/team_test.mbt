@@ -581,6 +581,41 @@ test "review hash binds the exact projection snapshot" {
   let empty_hash = review_compute_hash(team, Some(plan), [], [], [], [])
   let same_hash = review_compute_hash(team, Some(plan), [], [], [], [])
   assert_eq(empty_hash, same_hash)
+  let snapshot = json_object([
+    ("evidence", json_array([])),
+    ("artifacts", json_array([])),
+    ("worktrees", json_array([])),
+    (
+      "budget",
+      json_object([
+        ("cap", json_object([])),
+        ("reserved", json_object([])),
+        ("spent", json_object([])),
+        ("remaining", json_object([])),
+        ("warning_percent", json_int(80)),
+      ]),
+    ),
+  ])
+  let snapshot_hash = review_compute_hash_with_snapshot(
+    team,
+    Some(plan),
+    [],
+    [],
+    [],
+    [],
+    snapshot,
+  )
+  let same_snapshot_hash = review_compute_hash_with_snapshot(
+    team,
+    Some(plan),
+    [],
+    [],
+    [],
+    [],
+    snapshot,
+  )
+  assert_eq(snapshot_hash, same_snapshot_hash)
+  assert_true(snapshot_hash != empty_hash)
   let task = TaskRecord::new(
     id="tsk_review",
     title="review",

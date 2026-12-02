@@ -2453,18 +2453,20 @@ pub fn parse_handoff_list(
 // ---------------------------------------------------------------------------
 
 ///|
-/// Canonical payload for the read-only Review projection. Review has no
-/// record and no lifecycle; the hash binds a Decision to the exact snapshot
-/// of Plan/Tasks/Runs/Handoffs/Decisions the owner saw.
-pub fn review_hash_payload(
+/// Canonical payload for the durable part of the Review projection. Review
+/// has no record and no lifecycle; the hash binds a Decision to the exact
+/// snapshot of Plan/Tasks/Runs/Handoffs/Decisions plus the host-supplied
+/// evidence/artifact/worktree/budget snapshot the owner saw.
+fn review_hash_payload_internal(
   team : TeamRecord,
   plan : PlanRecord?,
   tasks : Array[TaskRecord],
   runs : Array[RunRecord],
   handoffs : Array[HandoffRecord],
   decisions : Array[DecisionRecord],
+  snapshot : @json.Json?,
 ) -> @json.Json {
-  json_object([
+  let entries : Array[(String, @json.Json)] = [
     ("team", team.to_json()),
     (
       "plan",
@@ -2483,7 +2485,58 @@ pub fn review_hash_payload(
       "decisions",
       json_array(decisions.map(fn(record) { record.to_json() })),
     ),
-  ])
+  ]
+  match snapshot {
+    Some(value) => entries.push(("snapshot", value))
+    None => ()
+  }
+  json_object(entries)
+}
+
+///|
+/// Legacy shape used by callers that only have durable domain records. It is
+/// byte-compatible with the pre-S4 Review hash.
+pub fn review_hash_payload(
+  team : TeamRecord,
+  plan : PlanRecord?,
+  tasks : Array[TaskRecord],
+  runs : Array[RunRecord],
+  handoffs : Array[HandoffRecord],
+  decisions : Array[DecisionRecord],
+) -> @json.Json {
+  review_hash_payload_internal(
+    team,
+    plan,
+    tasks,
+    runs,
+    handoffs,
+    decisions,
+    None,
+  )
+}
+
+///|
+/// Canonical payload for the full read-only Review projection. The snapshot
+/// contains host-owned Evidence/Artifacts/Worktrees/Budget and is folded into
+/// the same hash so `review.request` and `review.get` bind the same view.
+pub fn review_hash_payload_with_snapshot(
+  team : TeamRecord,
+  plan : PlanRecord?,
+  tasks : Array[TaskRecord],
+  runs : Array[RunRecord],
+  handoffs : Array[HandoffRecord],
+  decisions : Array[DecisionRecord],
+  snapshot : @json.Json,
+) -> @json.Json {
+  review_hash_payload_internal(
+    team,
+    plan,
+    tasks,
+    runs,
+    handoffs,
+    decisions,
+    Some(snapshot),
+  )
 }
 
 ///|
@@ -2499,6 +2552,32 @@ pub fn review_compute_hash(
   trigger_sha256_hex(
     trigger_canonical_json(
       review_hash_payload(team, plan, tasks, runs, handoffs, decisions),
+    ),
+  )
+}
+
+///|
+pub fn review_compute_hash_with_snapshot(
+  team : TeamRecord,
+  plan : PlanRecord?,
+  tasks : Array[TaskRecord],
+  runs : Array[RunRecord],
+  handoffs : Array[HandoffRecord],
+  decisions : Array[DecisionRecord],
+  snapshot : @json.Json,
+) -> String {
+  "sha256:" +
+  trigger_sha256_hex(
+    trigger_canonical_json(
+      review_hash_payload_with_snapshot(
+        team,
+        plan,
+        tasks,
+        runs,
+        handoffs,
+        decisions,
+        snapshot,
+      ),
     ),
   )
 }
