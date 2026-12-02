@@ -164,6 +164,10 @@ async test "Team Task without verify commands waits for an owner waiver" {
 /// up to succeeded; otherwise the Task stays runnable and downstream DAG nodes
 /// remain blocked even though the retry passed.
 async test "verify retry rolls the Team Task up and releases the scheduler" {
+  if !bwrap_available() {
+    println("verify retry e2e skipped: bwrap is not available")
+    return
+  }
   let dir = @fs.tmpdir(prefix="monexus-team-verify-retry-")
   defer @fs.rmdir(dir, recursive=true)
   let workspace_root = dir + "/workspace"
