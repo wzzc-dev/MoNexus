@@ -23,5 +23,5 @@
 | [0017](0017-bot-chat-agent-session.md) | Bot/Chat/AgentSession 模型：身份、执行与迁移 | Accepted |
 | [0018](0018-smoke-harness.md) | 冒烟测试：原生 MoonBit harness 与 shell OS 边界 | Proposed |
 | [0019](0019-chat-transcript-recovery.md) | Chat transcript 恢复与续聊上下文 | Accepted |
-| [0020](0020-team-plan-handoff-review.md) | Team / Plan / Handoff / Review 领域模型 | Proposed |
-| [0021](0021-team-scheduler-budget-failure.md) | Team 调度、预算、失败与 Worktree 集成 | Proposed |
+| [0020](0020-team-plan-handoff-review.md) | Team / Plan / Handoff / Review 领域模型 | Accepted |
+| [0021](0021-team-scheduler-budget-failure.md) | Team 调度、预算、失败与 Worktree 集成 | Accepted |

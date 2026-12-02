@@ -1,6 +1,6 @@
 # ADR-0021：Team 调度、预算、失败与 Worktree 集成
 
-- 状态：Proposed（Phase 0 冻结候选；G0A 决策已确认。S3/S4 已实现调度、预算硬停与失败路径，S4c 真实场景 1–5 的本地主路径已通过；literal `unverifiable` 与 A1 远端 Team Task 仍未闭合，G0B 完全通过后转 Accepted）
+- 状态：Accepted（2026-12-02；G0A 决策已确认，S3/S4c 已实现调度、预算硬停、失败路径与 A1 paired runtime Team 执行。S4c 补齐 literal `unverifiable` 与运行时 Team Task 两个边界；Gate 0B 通过，Gate 0 成立。SSH 远程 Team 执行与 environment Team Run 仍 fail closed）
 - 日期：2026-12-01
 - 依据：ADR-0004、0006、0012、0014、0017、0020；`packages/contracts/task.mbt`、`trigger.mbt`；`services/host/tasks.mbt`、`recovery.mbt`、`triggers.mbt`
 - 关系：本 ADR 定义 Team Lite 如何在现有 Task/Run、每机器容量、Worktree lease、policy/Decision、A1 远端 runtime 和 A3 Trigger 之上调度。**不新增第二套 scheduler、executor、approval queue 或 event store。**

@@ -167,6 +167,26 @@ fn team_active_agent(
 }
 
 ///|
+/// S4c closes the A1 boundary for Team execution: local and paired runtime
+/// machines are executable, while SSH stays fail-closed until a remote Team
+/// transport and confinement path exist. This checks only the machine record;
+/// a runtime record without a live channel still fails at execution time.
+fn machine_id_is_team_executable_locked(
+  state : HostState,
+  machine_id : String,
+) -> Bool {
+  if machine_id == "" {
+    return true
+  }
+  match state.store.get_machine(machine_id) {
+    Ok(Some(record)) =>
+      record.kind == @contracts.MACHINE_KIND_LOCAL ||
+      record.kind == @contracts.MACHINE_KIND_RUNTIME
+    _ => false
+  }
+}
+
+///|
 fn team_schedule_blocked_event(
   state : HostState,
   team : @contracts.TeamRecord,
@@ -539,14 +559,14 @@ fn team_schedule_one(
     )
     return Ok(false)
   }
-  if !machine_id_is_local_locked(state, workspace.machine_id) {
+  if !machine_id_is_team_executable_locked(state, workspace.machine_id) {
     team_schedule_blocked_event(
       state,
       team,
       plan,
       task,
       SCHEDULE_BLOCK_CAPACITY,
-      "remote Team execution is not supported in S3",
+      "remote Team execution over SSH is not supported in S3",
     )
     return Ok(false)
   }

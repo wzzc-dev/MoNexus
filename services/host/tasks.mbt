@@ -934,8 +934,13 @@ async fn run_agent_step(
   run : @contracts.RunRecord,
   cwd : String,
 ) -> Result[String, String] {
-  if !machine_is_local(state, run.machine_id) {
-    return Err("agent runs are local-only in M5 (M4 boundary)")
+  let kind = machine_kind_of(state, run.machine_id)
+  let is_local =
+    run.machine_id == "" || kind == @contracts.MACHINE_KIND_LOCAL
+  if !is_local && kind != @contracts.MACHINE_KIND_RUNTIME {
+    return Err(
+      "agent runs are local or paired-runtime only in S4; SSH stays fail-closed",
+    )
   }
   let spec = @agent.AgentSpec::new(
     agent_id=run.agent_id,
@@ -945,13 +950,18 @@ async fn run_agent_step(
     cwd~,
     env=run.agent_env,
   )
-  let readiness = @agent.probe_agent(spec) catch {
-    error => return Err("agent readiness probe failed: " + error.to_string())
-  }
-  if !readiness.ok {
-    return Err(
-      "agent readiness failed: " + readiness.error,
-    )
+  // A runtime Agent cannot be probed from the primary: its stdio and
+  // toolchain live on the node. agent.start owns readiness for that path and
+  // fails closed through the registered runtime launcher.
+  if is_local {
+    let readiness = @agent.probe_agent(spec) catch {
+      error => return Err("agent readiness probe failed: " + error.to_string())
+    }
+    if !readiness.ok {
+      return Err(
+        "agent readiness failed: " + readiness.error,
+      )
+    }
   }
   let queue : @aqueue.Queue[String] = @aqueue.Queue(kind=Unbounded)
   let sink : Sink = {
@@ -971,6 +981,7 @@ async fn run_agent_step(
     run.prompt,
     4096,
     run.agent_env,
+    machine_id=run.machine_id,
     task_id=run.task_id,
   )
   let request : @contracts.RpcRequest = {
@@ -979,8 +990,16 @@ async fn run_agent_step(
     params: request_params,
   }
   handle_agent_start(state, sink, request, "run:" + run.id + ":agent-start")
+  // A runtime start may wait for an owner Decision (runtime.process.start)
+  // before the ACP handshake. Do not turn that wait into a false local-only
+  // timeout; the Run timeout bounds it.
+  let start_timeout_ms = if is_local {
+    5_000
+  } else {
+    RUN_DEFAULT_TIMEOUT_S * 1_000
+  }
   let response = @async.with_timeout_opt(
-    5_000,
+    start_timeout_ms,
     async fn() { queue.get() },
   )
   let text = match response {
@@ -1248,6 +1267,7 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
   // environment container when the Run carries one, otherwise on the
   // workspace transport (opened once for all verify commands).
   let mut verify_machine_id = ""
+  let mut runtime_verify = false
   let provider : @workspace.WorkspaceProvider? = if run.environment_id == "" {
     let workspace = match state.load_workspace(run.workspace_id) {
       Ok(value) => value
@@ -1263,17 +1283,24 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
       }
     }
     verify_machine_id = workspace.machine_id
-    match open_provider(state, workspace.machine_id, workspace.root) {
-      Ok(value) => Some(value)
-      Err(error) => {
-        let _ = transition_run(
-          state,
-          run_id,
-          @contracts.RUN_STATUS_FAILED,
-          stop_reason="verify_setup_failed",
-          error_text=error.message,
-        )
-        return
+    runtime_verify =
+      machine_kind_of(state, workspace.machine_id) ==
+      @contracts.MACHINE_KIND_RUNTIME
+    if runtime_verify {
+      None
+    } else {
+      match open_provider(state, workspace.machine_id, workspace.root) {
+        Ok(value) => Some(value)
+        Err(error) => {
+          let _ = transition_run(
+            state,
+            run_id,
+            @contracts.RUN_STATUS_FAILED,
+            stop_reason="verify_setup_failed",
+            error_text=error.message,
+          )
+          return
+        }
       }
     }
   } else {
@@ -1291,6 +1318,14 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
     let evidence_id = @contracts.new_id("evd", @async.now())
     let exec_result = if run.environment_id != "" {
       run_exec_in_environment(state, run, command, VERIFY_DEFAULT_TIMEOUT_S)
+    } else if runtime_verify {
+      run_exec_checked(
+        state,
+        run,
+        command,
+        cwd,
+        VERIFY_DEFAULT_TIMEOUT_S,
+      )
     } else {
       match provider {
         Some(value) => {
