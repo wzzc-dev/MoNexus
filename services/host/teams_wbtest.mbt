@@ -2538,7 +2538,9 @@ async test "Plan approval cancels and keeps Tasks in one transaction" {
   let run = {
     ..run_base,
     status: @contracts.RUN_STATUS_RUNNING,
-    started_at: @contracts.format_rfc3339(@async.now()),
+    // Start one second in the past so the immediate replan cancellation
+    // always settles with a non-zero measured wall time.
+    started_at: @contracts.format_rfc3339(@async.now() - 1_000L),
   }
   state.mutex.acquire()
   let run_event = state.append_run_event(
