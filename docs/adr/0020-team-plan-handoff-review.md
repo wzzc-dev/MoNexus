@@ -276,7 +276,8 @@ AND 下游 Task 的预算/容量已预占
 ### 7.3 Handoff 内容边界
 
 - `summary`、`constraints`、`open_questions` 经过 redaction；不得含 secret/token/私钥。
-- `artifact_refs` 必须是当前 Team/Project/Run 可读的 Artifact；坏引用整体拒绝。
+- `artifact_refs` 必须是当前 Team/Project 且属于来源 Task 的 Run 所产出的 Artifact；`verification.evidence_ids` 必须属于来源 Task 的 Run；坏引用整体拒绝。
+- `decision_refs` 必须是同 Team/Plan 的 Decision；若带 `run_id` 或 `plan_node_id`，必须落在来源 Task 的 Run/节点上；未知或越界 Decision 整体拒绝。
 - `commit_ref` 的 sha 必须存在于来源 Worktree 的可读 ref；合并前不可变。
 - 大文件只放 Artifact，不把全文塞进 Handoff；Handoff 总大小默认 ≤32 KiB。
 - 下游 reject 必须有 reason；reason 也进入事件，供 owner 决定重派或换 Bot。
@@ -307,16 +308,17 @@ Review 没有 `review` 表、没有 `rvw_` ID、没有独立生命周期。`revi
   "review_hash": "sha256:...",
   "generated_at": "RFC3339",
   "state": "not_ready|ready|changes_requested|approved|blocked",
-  "sections": {"plan":{}, "dag":{}, "workers":[], "evidence":[], "handoffs":[], "budget":{}, "decisions":[]},
+  "sections": {"plan":{}, "dag":{}, "workers":[], "evidence":[], "artifacts":[], "worktrees":[], "handoffs":[], "budget":{}, "decisions":[], "runs":[{"run":{}, "diff":""}]},
   "blockers": [],
   "review_decision_id": "dec_...",
   "stale": false
 }
 ```
 
-- `review_hash` 由当前快照 canonical hash 派生；UI 只能把它当“查看的是哪一版”。
+- `review_hash` 由当前 Plan/Task/Run/Handoff/非 Review Decision + host-owned Evidence/Artifact/Worktree/Budget 快照的 canonical hash 派生；UI 只能把它当“查看的是哪一版”。
+- `review_hash` 排除 `kind=review` 的 Decision，避免 `review.request` 创建 Decision 后立即改变自身 hash；Review Decision 仍出现在 `sections.decisions` 和顶层 `decisions`，供 UI 展示。
 - 允许短期缓存；缓存不得成为可写权威；事件/重连后必须可重建。
-- `stale=true` 只表示读取快照落后于事件游标，不得自动批准或拒绝。
+- `stale=true` 表示当前快照的 `review_hash` 与 pending Review Decision 绑定的 hash 不一致（例如新 Evidence/Artifact/Worktree/Budget 已到达）；不得自动批准或拒绝。
 
 ### 8.3 Review 动作
 
@@ -670,7 +672,7 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 
 证据必须记录测试名、命令、退出码、迁移前后 schema 版本，以及涉及的 Team/Plan/Task/Run/Reservation/Decision id；只报“测试全绿”不算通过。
 
-#### 11.4.7 S4a：PlanNode per-node verify（候选，待 owner 批准 S4）
+#### 11.4.7 S4a：PlanNode per-node verify（已实现，PR #62）
 
 **问题**：S3 物化 Team Task 时一律使用 `project.verify`。场景 1 的“复现失败 → 修复通过”要求复现节点断言“失败已复现”（该断言应通过），修复节点再跑全套 CI；同一个 `project.verify` 无法同时满足两个阶段，会把复现阶段误送进 `waiting_approval`。这不是测试缺口，是 Plan 契约缺字段。
 
@@ -703,6 +705,30 @@ JSON key 与字段同名：`replan_from_plan_id`、`replan_from_version`、`repl
 - `packages/machines/team_store_test.mbt`：旧 Plan JSON（无 verify key）加载后 `verify=[]`，存储 hash 仍匹配；新 Plan 带 verify 原样 round-trip。
 - `services/host/teams_wbtest.mbt`：批准后 `task.verify` 取 node verify；node verify 为空时回退 `project.verify`；两者都空时生成 manual Evidence 与 `verify_missing` Decision；非法 verify 提案零 Plan/Task/Decision 落库。
 - `services/host/team_scheduler_wbtest.mbt`：per-node verify 的 Task 在 verify 失败时进入 `waiting_approval`，不会被下游当作 verified evidence。
+
+#### 11.4.8 S4b：Handoff 引用所有权与 Review 投影（已实现，`wzzc-dev/team-s4-closure`）
+
+**Handoff 引用所有权**：`handoff.submit` 在 shape/secret 校验后、落库前执行 host-side 所有权检查：
+
+- `artifact_refs` 必须属于来源 Task 的任一 Run；不能引用其他 Task/Team 的 Artifact。
+- `verification.evidence_ids` 必须属于来源 Task 的任一 Run。
+- `decision_refs` 必须存在且属于同一 Team/Plan；若 Decision 带 `run_id`，该 Run 必须属于来源 Task；若带 `plan_node_id`，必须等于来源 Task 的节点。
+- 任一坏引用整体返回 `invalid`，不写 Handoff/Event；错误信息列出具体字段和引用，不把无关内容拼进错误。
+
+**Review 投影**：`review.get` 仍不创建 `rvw_` 对象，只读组合并返回：
+
+- 顶层：`team_id/plan_id/plan_version/plan_hash/review_hash/generated_at/state/sections/blockers/review_decision_id/stale`，以及 Plan/Task/Run/Handoff/Decision 的完整记录。
+- `sections.plan`、`sections.dag{nodes,edges}`、`sections.workers`（Lead/Worker 的 idle/running/blocked 与 active Task）、`sections.evidence`、`sections.artifacts`、`sections.worktrees`、`sections.handoffs`、`sections.budget`、`sections.decisions`、`sections.runs[{run,diff}]`。
+- `state` 取值：`not_ready`（仍有非终态 Task）、`ready`（全部终态且无失败/预算硬停）、`changes_requested`、`approved`、`blocked`；`blockers` 包含 blocked/waiting Task、dead_letter、budget_exceeded 与 pending Decision。
+- `review.request` 与 `review.get` 使用同一 canonical snapshot helper；`review_hash` 排除 `kind=review` Decision，避免创建 Review Decision 本身改变 hash。若 pending Review Decision 绑定的 hash 与当前快照不同，`review.get` 返回 `stale=true`。
+
+**S4b 回归测试**：
+
+- `Handoff accept requires verification, hash and submitted status`：新增真实来源 Run/Evidence/Artifact/Decision fixture；坏 `artifact_refs`、`evidence_ids`、`decision_refs` 三项同时被拒，错误信息逐项出现。
+- `Review is a read-only projection and review.request is idempotent`：断言 `review.get` 暴露 DAG/workers/evidence/artifacts/worktrees/runs/budget/blockers/state；`review.request` 的 hash 与 `review.get` 完全相同；创建 Review Decision 后再次读取不误报 stale；新 Evidence/Artifact/Worktree/Reservation 到达后 `stale=true`，且 sections 中对应计数为 1。
+- `review hash binds the exact projection snapshot`：同一 snapshot 哈希稳定，带 snapshot 与 legacy durable-only 哈希不同，旧 `review_compute_hash` 形状保留。
+
+**S4b 明确未做**：真实多 Bot 场景 1–5、Team UI（S5）和 ACP tool-call sandbox。它们仍是 G0B/Gate 0 的未完成项，不能用本节的 unit/whitebox 绿灯替代。
 
 ## 12. 安全与 redaction
 
