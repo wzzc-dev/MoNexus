@@ -1060,6 +1060,7 @@ fn page_refresh_msg(model : Model) -> Msg? {
       match model.manage_tab {
         ManageProjects => Some(ProjectRefresh)
         ManageBots => Some(BotRefresh)
+        ManageTeams => Some(TeamRefresh)
         ManageMachines => Some(RefreshMachines)
       }
     _ => None
@@ -2640,6 +2641,11 @@ fn manage_page(model : Model) -> @moui.View[Msg] {
         SelectManageTab(ManageBots),
       ),
       ui_choice_segment(
+        tr(model.lang, "Teams", "协作组"),
+        model.manage_tab == ManageTeams,
+        SelectManageTab(ManageTeams),
+      ),
+      ui_choice_segment(
         tr(model.lang, "Machines", "机器"),
         model.manage_tab == ManageMachines,
         SelectManageTab(ManageMachines),
@@ -2651,6 +2657,7 @@ fn manage_page(model : Model) -> @moui.View[Msg] {
   let body = match model.manage_tab {
     ManageProjects => projects_page(model)
     ManageBots => bots_page(model)
+    ManageTeams => teams_page(model)
     ManageMachines => machines_page(model)
   }
   column(
@@ -2661,8 +2668,8 @@ fn manage_page(model : Model) -> @moui.View[Msg] {
           ui_muted_wrapped(
             tr(
               model.lang,
-              "Projects, Bots and machines are the context Chats run in, not separate destinations.",
-              "项目、Bot 与机器是对话运行的上下文，而不是并列的顶级页面。",
+              "Projects, Bots, Teams and machines are the context Chats run in, not separate destinations.",
+              "项目、Bot、协作组与机器是对话运行的上下文，而不是并列的顶级页面。",
             ),
             960.0,
           ),
@@ -3144,6 +3151,20 @@ fn inbox_decision_card(
     Some(name) => name
     None => tr(model.lang, "Agent", "智能体")
   }
+  let team_suffix = if decision.team_id == "" {
+    ""
+  } else {
+    let team_name = match team_by_id(model.team.teams, decision.team_id) {
+      Some(team) => team.name
+      None =>
+        if model.team.teams_loaded {
+          tr(model.lang, "not loaded", "未加载")
+        } else {
+          tr(model.lang, "loading", "加载中")
+        }
+    }
+    tr(model.lang, " · Team ", " · 协作组 ") + team_name
+  }
   let meta = tr(model.lang, "Chat · ", "对话 · ") +
     chat_title +
     tr(model.lang, " · agent ", " · 智能体 ") +
@@ -3152,7 +3173,8 @@ fn inbox_decision_card(
       ""
     } else {
       tr(model.lang, " · run ", " · 运行 ") + decision.run_id
-    })
+    }) +
+    team_suffix
   let body : Array[@moui.View[Msg]] = [
     row(
       [
@@ -3193,6 +3215,36 @@ fn inbox_decision_card(
         ),
       )
     None => ()
+  }
+  if decision.team_id != "" {
+    answers.push(
+      ui_ghost_small(
+        tr(model.lang, "Open Team", "打开协作组"),
+        match decision.kind {
+          @contracts.DECISION_KIND_PLAN_APPROVAL =>
+            TeamOpenNow(
+              decision.team_id,
+              TeamPlan,
+              false,
+              decision.plan_id,
+            )
+          @contracts.DECISION_KIND_REVIEW =>
+            TeamOpenNow(
+              decision.team_id,
+              TeamWorkReview,
+              true,
+              decision.plan_id,
+            )
+          _ =>
+            TeamOpenNow(
+              decision.team_id,
+              TeamWorkReview,
+              false,
+              decision.plan_id,
+            )
+        },
+      ),
+    )
   }
   if actionable {
     for option in decision.options {
@@ -3374,6 +3426,12 @@ fn task_card(model : Model, record : @contracts.TaskRecord) -> @moui.View[Msg] {
   let selected = model.task.selected_task == record.id
   let meta = tr(model.lang, "workspace ", "工作区 ") +
     workspace_name_for(model, record.workspace_id) +
+    (if record.team_id == "" {
+      ""
+    } else {
+      tr(model.lang, " · Team ", " · 协作组 ") +
+      team_name_or_id(model.team.teams, record.team_id)
+    }) +
     (if record.parent_id == "" {
       ""
     } else {
@@ -3383,6 +3441,20 @@ fn task_card(model : Model, record : @contracts.TaskRecord) -> @moui.View[Msg] {
     tr(model.lang, " · verify ", " · 验证 ") +
     record.verify.length().to_string() +
     (if record.goal == "" { "" } else { " · " + record.goal })
+  let actions : Array[@moui.View[Msg]] = [
+    ui_ghost_small(tr(model.lang, "Select", "选择"), TaskSelect(record.id)),
+  ]
+  if record.team_id != "" {
+    actions.push(
+      ui_ghost_small(
+        tr(model.lang, "Open Team", "打开协作组"),
+        TeamOpenTask(record.team_id, record.id),
+      ),
+    )
+  }
+  actions.push(
+    ui_ghost_small(tr(model.lang, "Cancel", "取消"), TaskCancelNow(record.id)),
+  )
   let child = column(
     [
       row(
@@ -3390,14 +3462,7 @@ fn task_card(model : Model, record : @contracts.TaskRecord) -> @moui.View[Msg] {
           ui_row_title_wrapped(record.title, 500.0),
           ui_tag(record.status),
           spacer(weight=1.0),
-          ui_ghost_small(
-            tr(model.lang, "Select", "选择"),
-            TaskSelect(record.id),
-          ),
-          ui_ghost_small(
-            tr(model.lang, "Cancel", "取消"),
-            TaskCancelNow(record.id),
-          ),
+          row(actions, spacing=6.0, align=@style.CrossAlign::Center),
         ],
         spacing=8.0,
         align=@style.CrossAlign::Center,
@@ -3913,14 +3978,38 @@ fn tasks_page(model : Model) -> @moui.View[Msg] {
   if state.message != "" {
     create.push(ui_muted_wrapped(state.message, 960.0))
   }
+  let visible_tasks = tasks_for_team_filter(state.tasks, state.team_filter)
+  let filter_chips : Array[@moui.View[Msg]] = [
+    ui_choice_segment(
+      tr(model.lang, "All", "全部"),
+      state.team_filter == "",
+      TaskTeamFilter(""),
+    ),
+  ]
+  for team in teams_sorted(model.team.teams) {
+    filter_chips.push(
+      ui_choice_segment(
+        team.name,
+        state.team_filter == team.id,
+        TaskTeamFilter(team.id),
+      ),
+    )
+  }
+  filter_chips.push(
+    ui_choice_segment(
+      tr(model.lang, "Unassigned", "未归属"),
+      state.team_filter == TASK_TEAM_FILTER_UNASSIGNED,
+      TaskTeamFilter(TASK_TEAM_FILTER_UNASSIGNED),
+    ),
+  )
   let board : Array[@moui.View[Msg]] = [
     row(
       [
         ui_section(tr(model.lang, "Board", "看板")),
         spacer(weight=1.0),
         ui_meta(
-          state.tasks.length().to_string() +
-          (if state.tasks.length() == 1 {
+          visible_tasks.length().to_string() +
+          (if visible_tasks.length() == 1 {
             tr(model.lang, " task", " 个任务")
           } else {
             tr(model.lang, " tasks", " 个任务")
@@ -3931,15 +4020,51 @@ fn tasks_page(model : Model) -> @moui.View[Msg] {
       align=@style.CrossAlign::Center,
     ).frame(width=960.0),
   ]
-  if state.tasks.is_empty() {
+  board.push(
+    row(
+      [
+        ui_meta(tr(model.lang, "Team filter", "协作组筛选")),
+        row(filter_chips, spacing=6.0, align=@style.CrossAlign::Center),
+        spacer(weight=1.0),
+        if state.team_filter != "" &&
+          state.team_filter != TASK_TEAM_FILTER_UNASSIGNED {
+          ui_ghost_small(
+            tr(model.lang, "Open Team", "打开协作组"),
+            TeamOpenNow(state.team_filter, TeamWorkReview, false, ""),
+          )
+        } else {
+          ui_meta("")
+        },
+      ],
+      spacing=8.0,
+      align=@style.CrossAlign::Center,
+    ).frame(width=960.0),
+  )
+  if visible_tasks.is_empty() {
     board.push(
       ui_muted_wrapped(
-        tr(model.lang, "No tasks yet.", "暂无任务。"),
+        if state.tasks.is_empty() {
+          tr(model.lang, "No tasks yet.", "暂无任务。")
+        } else if state.team_filter == TASK_TEAM_FILTER_UNASSIGNED {
+          tr(
+            model.lang,
+            "No Tasks outside a Team.",
+            "没有不属于协作组的任务。",
+          )
+        } else if state.team_filter != "" {
+          tr(
+            model.lang,
+            "No Tasks for this Team yet. An approved Plan materializes them.",
+            "此协作组尚无任务。计划批准后才会物化。",
+          )
+        } else {
+          tr(model.lang, "No tasks yet.", "暂无任务。")
+        },
         960.0,
       ),
     )
   } else {
-    for record in state.tasks {
+    for record in visible_tasks {
       board.push(task_card(model, record))
     }
   }
