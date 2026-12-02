@@ -1267,6 +1267,7 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
   // environment container when the Run carries one, otherwise on the
   // workspace transport (opened once for all verify commands).
   let mut verify_machine_id = ""
+  let mut verify_workspace_root = ""
   let mut runtime_verify = false
   let provider : @workspace.WorkspaceProvider? = if run.environment_id == "" {
     let workspace = match state.load_workspace(run.workspace_id) {
@@ -1283,6 +1284,7 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
       }
     }
     verify_machine_id = workspace.machine_id
+    verify_workspace_root = workspace.root
     runtime_verify =
       machine_kind_of(state, workspace.machine_id) ==
       @contracts.MACHINE_KIND_RUNTIME
@@ -1335,6 +1337,7 @@ async fn run_verification(state : HostState, run_id : String, cwd : String) -> U
               machine_is_local(state, verify_machine_id),
               cwd,
               command,
+              workspace_root=verify_workspace_root,
             ) {
             Ok(confined_command) =>
               match
@@ -3222,7 +3225,8 @@ async fn handle_run_get(
 }
 
 ///|
-/// Uncommitted diff of the Run's worktree. Empty for non-git workspaces.
+/// Working-tree diff of the Run's worktree since its creation, including
+/// commits made during the Run. Empty for non-git workspaces.
 async fn run_diff_text(state : HostState, run : @contracts.RunRecord) -> String {
   let cwd = match run_worktree_path(state, run) {
     Ok(value) => value
@@ -3235,6 +3239,10 @@ async fn run_diff_text(state : HostState, run : @contracts.RunRecord) -> String 
       _ => ()
     }
   }
+  // `git diff <base>` compares the base commit with the working tree, so it
+  // includes both committed Run work and uncommitted edits. Falling back to
+  // `HEAD` keeps the command safe for old records without a usable base, even
+  // though that fallback can only show uncommitted changes.
   let target = if is_safe_git_revision(base) { base } else { "HEAD" }
   let result = match
     run_exec_checked(

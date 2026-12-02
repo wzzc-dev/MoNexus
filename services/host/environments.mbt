@@ -2832,6 +2832,7 @@ async fn run_exec_checked(
       machine_is_local(state, workspace.machine_id),
       cwd,
       command,
+      workspace_root=workspace.root,
     ) {
     Ok(value) => value
     Err(message) => return Err(message)
