@@ -663,3 +663,127 @@ test "runtime approval decisions are not ACP deliveries" {
   let agent = { ..base, action: "fs.write", machine_id: "" }
   assert_false(is_runtime_approval_decision(agent))
 }
+
+///|
+async test "durable run exit codes persist through progress and terminal states" {
+  let state = host_test_state("/tmp/monexus-host-run-exit-code-test", false)
+    catch {
+    error => fail(error.to_string())
+  }
+  let queued = @contracts.RunRecord::new(
+    id="run_01TEST000000000000000000E1",
+    task_id="tsk_01TEST00000000000000000000",
+    agent_id="",
+    machine_id="",
+    workspace_id="",
+    worktree_id="",
+    mode=@contracts.RUN_MODE_COMMAND,
+    command="true",
+    prompt="",
+    idempotency_key="exit-code/success",
+    created_at="2026-12-01T02:00:00Z",
+  )
+  state.mutex.acquire()
+  let seeded = state.append_run_event(
+    @contracts.EVENT_RUN_QUEUED,
+    "run/" + queued.id,
+    queued.to_json(),
+    queued,
+  )
+  state.mutex.release()
+  match seeded {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed queued run: " + message)
+  }
+  match transition_run(
+    state,
+    queued.id,
+    @contracts.RUN_STATUS_RUNNING,
+  ) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  match attach_run_fields(
+    state,
+    queued.id,
+    exit_code=Some(0),
+    summary="exit 0",
+  ) {
+    Ok(value) => {
+      assert_eq(value.exit_code, 0)
+      assert_eq(value.output_summary, "exit 0")
+    }
+    Err(message) => fail(message)
+  }
+  match transition_run(
+    state,
+    queued.id,
+    @contracts.RUN_STATUS_VERIFYING,
+  ) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  match transition_run(
+    state,
+    queued.id,
+    @contracts.RUN_STATUS_SUCCEEDED,
+  ) {
+    Ok(value) => assert_eq(value.exit_code, 0)
+    Err(message) => fail(message)
+  }
+  let succeeded = match state.store.get_run(queued.id) {
+    Ok(Some(value)) => value
+    _ => fail("succeeded run disappeared")
+  }
+  assert_eq(succeeded.exit_code, 0)
+
+  let failed = @contracts.RunRecord::new(
+    id="run_01TEST000000000000000000E2",
+    task_id="tsk_01TEST00000000000000000000",
+    agent_id="",
+    machine_id="",
+    workspace_id="",
+    worktree_id="",
+    mode=@contracts.RUN_MODE_COMMAND,
+    command="false",
+    prompt="",
+    idempotency_key="exit-code/failure",
+    created_at="2026-12-01T02:01:00Z",
+  )
+  state.mutex.acquire()
+  let seeded_failed = state.append_run_event(
+    @contracts.EVENT_RUN_QUEUED,
+    "run/" + failed.id,
+    failed.to_json(),
+    failed,
+  )
+  state.mutex.release()
+  match seeded_failed {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed failed run: " + message)
+  }
+  match transition_run(
+    state,
+    failed.id,
+    @contracts.RUN_STATUS_RUNNING,
+  ) {
+    Ok(_) => ()
+    Err(message) => fail(message)
+  }
+  match transition_run(
+    state,
+    failed.id,
+    @contracts.RUN_STATUS_FAILED,
+    stop_reason=@contracts.STOP_REASON_EXITED,
+    exit_code=Some(7),
+  ) {
+    Ok(value) => assert_eq(value.exit_code, 7)
+    Err(message) => fail(message)
+  }
+  let failed_after = match state.store.get_run(failed.id) {
+    Ok(Some(value)) => value
+    _ => fail("failed run disappeared")
+  }
+  assert_eq(failed_after.exit_code, 7)
+  state.store.close()
+}

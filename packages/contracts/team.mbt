@@ -88,6 +88,10 @@ pub const TEAM_PLAN_EDGE_LIMIT : Int = 64
 
 pub const TEAM_NODE_DEPENDENCY_LIMIT : Int = 8
 
+pub const TEAM_NODE_VERIFY_LIMIT : Int = 8
+
+pub const TEAM_NODE_VERIFY_COMMAND_LIMIT : Int = 1000
+
 pub const TEAM_HANDOFF_TEXT_LIMIT : Int = 32_768
 
 pub const TEAM_HANDOFF_SUMMARY_LIMIT : Int = 8_000
@@ -827,6 +831,7 @@ pub(all) struct PlanNode {
   depends_on : Array[String]
   acceptance : Array[String]
   evidence_required : Array[String]
+  verify : Array[String]
   risk : String
   budget : BudgetPolicy
   handoff_required : Bool
@@ -842,6 +847,7 @@ pub fn PlanNode::new(
   depends_on~ : Array[String],
   acceptance~ : Array[String],
   evidence_required~ : Array[String],
+  verify~ : Array[String] = [],
   budget~ : BudgetPolicy,
   risk~ : String = TEAM_RISK_LOW,
   handoff_required~ : Bool = false,
@@ -855,6 +861,7 @@ pub fn PlanNode::new(
     depends_on,
     acceptance,
     evidence_required,
+    verify,
     risk,
     budget,
     handoff_required,
@@ -864,7 +871,7 @@ pub fn PlanNode::new(
 
 ///|
 pub fn PlanNode::to_json(self : PlanNode) -> @json.Json {
-  json_object([
+  let entries : Array[(String, @json.Json)] = [
     ("node_id", json_string(self.node_id)),
     ("title", json_string(self.title)),
     ("goal", json_string(self.goal)),
@@ -876,7 +883,11 @@ pub fn PlanNode::to_json(self : PlanNode) -> @json.Json {
     ("budget", self.budget.to_json()),
     ("handoff_required", json_bool(self.handoff_required)),
     ("task_id", json_string(self.task_id)),
-  ])
+  ]
+  if !self.verify.is_empty() {
+    entries.push(("verify", json_string_array(self.verify)))
+  }
+  json_object(entries)
 }
 
 ///|
@@ -899,6 +910,20 @@ pub fn plan_node_from_json(json : @json.Json) -> PlanNode? {
     None =>
       BudgetPolicy::new(wall_ms=0L, model_tokens=0L, cost_micros=0L)
   }
+  let verify = match object.get("verify") {
+    None => []
+    Some(@json.Json::Array(items)) => {
+      let commands : Array[String] = []
+      for item in items {
+        match as_string(item) {
+          Some(value) => commands.push(value)
+          None => return None
+        }
+      }
+      commands
+    }
+    Some(_) => return None
+  }
   Some({
     node_id,
     title: string_field_or(object, "title", ""),
@@ -907,6 +932,7 @@ pub fn plan_node_from_json(json : @json.Json) -> PlanNode? {
     depends_on: string_array_field(object, "depends_on"),
     acceptance: string_array_field(object, "acceptance"),
     evidence_required: string_array_field(object, "evidence_required"),
+    verify,
     risk: string_field_or(object, "risk", TEAM_RISK_LOW),
     budget,
     handoff_required: bool_field_or(object, "handoff_required", false),
@@ -1332,7 +1358,7 @@ pub fn plan_edge_is_declared(
 
 ///|
 fn plan_node_hash_payload(node : PlanNode) -> @json.Json {
-  json_object([
+  let entries : Array[(String, @json.Json)] = [
     ("node_id", json_string(node.node_id)),
     ("title", json_string(node.title)),
     ("goal", json_string(node.goal)),
@@ -1343,7 +1369,11 @@ fn plan_node_hash_payload(node : PlanNode) -> @json.Json {
     ("risk", json_string(node.risk)),
     ("budget", node.budget.to_json()),
     ("handoff_required", json_bool(node.handoff_required)),
-  ])
+  ]
+  if !node.verify.is_empty() {
+    entries.push(("verify", json_string_array(node.verify)))
+  }
+  json_object(entries)
 }
 
 ///|
@@ -1512,6 +1542,30 @@ pub fn plan_validate(
         }
       }
     }
+    if node.verify.length() > TEAM_NODE_VERIFY_LIMIT {
+      issues.push(
+        "node " + node.node_id + ": verify exceeds the command limit",
+      )
+    }
+    for command in node.verify {
+      if command.trim() == "" {
+        issues.push(
+          "node " + node.node_id + ": verify contains an empty entry",
+        )
+      }
+      if command.length() > TEAM_NODE_VERIFY_COMMAND_LIMIT {
+        issues.push(
+          "node " + node.node_id + ": verify command is too long",
+        )
+      }
+      if team_contains_secret(command) {
+        issues.push(
+          "node " +
+          node.node_id +
+          ": verify contains a credential-shaped value",
+        )
+      }
+    }
     if !node.budget.is_non_negative() {
       issues.push("node " + node.node_id + ": budget is negative")
     }
@@ -1658,6 +1712,7 @@ fn plan_node_carry_is_unchanged(old : PlanNode, next : PlanNode) -> Bool {
   old.assignee_bot_id == next.assignee_bot_id &&
   team_string_arrays_equal(old.acceptance, next.acceptance) &&
   team_string_arrays_equal(old.evidence_required, next.evidence_required) &&
+  team_string_arrays_equal(old.verify, next.verify) &&
   team_budgets_equal(old.budget, next.budget) &&
   team_string_arrays_equal(old.depends_on, next.depends_on)
 }
@@ -1787,7 +1842,7 @@ pub fn plan_validate_replan(
                     if !plan_node_carry_is_unchanged(old_node, target) {
                       issues.push(
                         "keep target changed assignee/acceptance/evidence/" +
-                        "budget/depends_on: " +
+                        "verify/budget/depends_on: " +
                         disposition.task_id,
                       )
                     }

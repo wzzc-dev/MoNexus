@@ -815,10 +815,10 @@ async fn monitor_durable_run(
         "text/plain",
       )
       if poll.exit_code == 0 {
-        let _ = transition_run(
+        let _ = attach_run_fields(
           state,
           run_id,
-          @contracts.RUN_STATUS_RUNNING,
+          exit_code=Some(0),
           summary="exit 0",
         )
         // The marker is authoritative; drop the (possibly remain-on-exit)
@@ -834,6 +834,7 @@ async fn monitor_durable_run(
         @contracts.RUN_STATUS_FAILED,
         stop_reason=@contracts.STOP_REASON_EXITED,
         error_text=detail,
+        exit_code=Some(poll.exit_code),
       )
       provider.durable_stop(handle)
       apply_stop_policy(
@@ -1185,6 +1186,12 @@ pub async fn reconcile_runs(state : HostState) -> Unit {
           "run_output",
           "text/plain",
         )
+        let _ = attach_run_fields(
+          state,
+          run.id,
+          exit_code=Some(0),
+          summary="exit 0",
+        )
         provider.durable_stop(handle)
         run_verification(state, run.id, cwd)
       } else {
@@ -1196,6 +1203,7 @@ pub async fn reconcile_runs(state : HostState) -> Unit {
           @contracts.RUN_STATUS_FAILED,
           stop_reason=@contracts.STOP_REASON_EXITED,
           error_text=detail,
+          exit_code=Some(first.exit_code),
         )
         provider.durable_stop(handle)
         apply_stop_policy(
