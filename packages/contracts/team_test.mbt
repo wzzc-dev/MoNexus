@@ -280,6 +280,34 @@ test "plan rejects missing acceptance, evidence and oversize budgets" {
 }
 
 ///|
+test "plan rejects blank acceptance and evidence entries" {
+  let team = team_test_team()
+  let plan = team_test_plan()
+  let nodes = plan.nodes.map(fn(node) {
+    if node.node_id == "n1" {
+      { ..node, acceptance: ["  "], evidence_required: [""] }
+    } else {
+      node
+    }
+  })
+  let unhashed = { ..plan, nodes, hash: "" }
+  let blank = { ..unhashed, hash: plan_compute_hash(unhashed) }
+  let issues = plan_validate(blank, team)
+  let mut acceptance_seen = false
+  let mut evidence_seen = false
+  for issue in issues {
+    if issue.contains("acceptance contains an empty entry") {
+      acceptance_seen = true
+    }
+    if issue.contains("evidence_required contains an empty entry") {
+      evidence_seen = true
+    }
+  }
+  assert_true(acceptance_seen)
+  assert_true(evidence_seen)
+}
+
+///|
 test "handoff gates blocking questions, secrets and verification" {
   let verified = team_test_handoff(HANDOFF_STATUS_SUBMITTED)
   assert_true(handoff_validate_ok(verified))
@@ -470,4 +498,45 @@ test "handoff verification requires evidence or an owner waiver" {
   }
   let waived = { ..waived, hash: handoff_compute_hash(waived) }
   assert_true(!handoff_validate_ok(waived))
+}
+
+///|
+test "plan version chain requires the immediate terminal predecessor" {
+  let v1 = team_test_plan()
+  assert_true(plan_validate_version_chain(v1, None).is_empty())
+
+  let v2 = {
+    ..v1,
+    id: "pln_01TEST00000000000000000002",
+    version: 2,
+    supersedes: v1.id,
+  }
+  let approved_v1 = { ..v1, status: PLAN_STATUS_APPROVED }
+  assert_true(plan_validate_version_chain(v2, Some(approved_v1)).is_empty())
+  let withdrawn_v1 = { ..v1, status: PLAN_STATUS_WITHDRAWN }
+  assert_true(plan_validate_version_chain(v2, Some(withdrawn_v1)).is_empty())
+
+  let previous_still_proposed = plan_validate_version_chain(
+    v2,
+    Some({ ..v1, status: PLAN_STATUS_PROPOSED }),
+  )
+  assert_true(previous_still_proposed.length() > 0)
+
+  let missing_supersedes = plan_validate_version_chain(
+    { ..v2, supersedes: "" },
+    Some(approved_v1),
+  )
+  assert_true(missing_supersedes.length() > 0)
+
+  let skipped_version = plan_validate_version_chain(
+    { ..v2, version: 3 },
+    Some(approved_v1),
+  )
+  assert_true(skipped_version.length() > 0)
+
+  let first_version_with_predecessor = plan_validate_version_chain(
+    { ..v1, supersedes: "pln_01TEST00000000000000000009" },
+    None,
+  )
+  assert_true(first_version_with_predecessor.length() > 0)
 }

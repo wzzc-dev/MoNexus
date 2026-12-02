@@ -1037,9 +1037,27 @@ pub fn plan_validate(
     }
     if node.acceptance.is_empty() {
       issues.push("node " + node.node_id + ": acceptance is required")
+    } else {
+      for item in node.acceptance {
+        if item.trim() == "" {
+          issues.push(
+            "node " + node.node_id + ": acceptance contains an empty entry",
+          )
+        }
+      }
     }
     if node.evidence_required.is_empty() {
       issues.push("node " + node.node_id + ": evidence_required is required")
+    } else {
+      for item in node.evidence_required {
+        if item.trim() == "" {
+          issues.push(
+            "node " +
+            node.node_id +
+            ": evidence_required contains an empty entry",
+          )
+        }
+      }
     }
     if !node.budget.is_non_negative() {
       issues.push("node " + node.node_id + ": budget is negative")
@@ -1115,6 +1133,43 @@ fn node_ids_contains(nodes : Array[PlanNode], node_id : String) -> Bool {
 ///|
 pub fn plan_validate_ok(plan : PlanRecord, team : TeamRecord) -> Bool {
   plan_validate(plan, team).is_empty()
+}
+
+///|
+/// Check the version chain against the immediately preceding Plan. A new
+/// version may only follow a terminal Plan (approved, rejected, superseded or
+/// withdrawn); a still-proposed predecessor must be withdrawn or decided
+/// first. `supersedes` must point at that predecessor.
+pub fn plan_validate_version_chain(
+  plan : PlanRecord,
+  previous : PlanRecord?,
+) -> Array[String] {
+  let issues : Array[String] = []
+  match previous {
+    None => {
+      if plan.version != 1 {
+        issues.push("version must start at 1")
+      }
+      if plan.supersedes != "" {
+        issues.push("supersedes must be empty for the first version")
+      }
+    }
+    Some(prior) => {
+      if prior.team_id != plan.team_id {
+        issues.push("previous Plan belongs to another Team")
+      }
+      if prior.version + 1 != plan.version {
+        issues.push("version must be the next integer after the previous Plan")
+      }
+      if prior.status == PLAN_STATUS_PROPOSED {
+        issues.push("previous Plan is still proposed")
+      }
+      if plan.supersedes != prior.id {
+        issues.push("supersedes must reference the previous Plan")
+      }
+    }
+  }
+  issues
 }
 
 ///|

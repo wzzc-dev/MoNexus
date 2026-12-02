@@ -66,6 +66,25 @@ fn team_validate_member_bots(
   Ok(())
 }
 
+///|
+/// Re-check the references a Team depends on. Bot state and Project
+/// membership can change after Team creation, so both proposal and approval
+/// run this instead of trusting the snapshot taken when the Team was created.
+fn team_runtime_refs_error(
+  state : HostState,
+  team : @contracts.TeamRecord,
+) -> @contracts.RpcError? {
+  match state.store.get_project(team.project_id) {
+    Ok(Some(_)) => ()
+    Ok(None) => return Some(team_not_found("project not found"))
+    Err(message) => return Some(team_invalid("cannot read project: " + message))
+  }
+  match team_validate_member_bots(state, team.member_bot_ids) {
+    Ok(_) => None
+    Err(message) => Some(team_not_found(message))
+  }
+}
+
 fn team_decision_options() -> Array[@contracts.DecisionOption] {
   [
     @contracts.DecisionOption::new(
@@ -790,6 +809,14 @@ async fn handle_plan_propose(
     )
     return
   }
+  match team_runtime_refs_error(state, team) {
+    Some(error) => {
+      state.mutex.release()
+      team_rpc_error(state, sink, request, client_request_id, error)
+      return
+    }
+    None => ()
+  }
   match expected_team_version {
     Some(value) =>
       if value != team.version {
@@ -819,6 +846,39 @@ async fn handle_plan_propose(
       return
     }
   }
+  let previous = match state.store.get_plan_version(team_id, version - 1) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read previous plan: " + message),
+      )
+      return
+    }
+  }
+  match previous {
+    None =>
+      if version > 1 {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_conflict("previous Plan version is missing"),
+        )
+        return
+      }
+    Some(_) => ()
+  }
+  let supersedes = match previous {
+    Some(prior) => prior.id
+    None => ""
+  }
   let budget = match @contracts.budget_param(request.params, "budget") {
     Some(value) => value
     None => team.budget
@@ -839,10 +899,14 @@ async fn handle_plan_propose(
       "created_by_bot_id",
       team.lead_bot_id,
     ),
+    supersedes~,
     created_at~,
   )
   let plan = { ..base, hash: @contracts.plan_compute_hash(base) }
   let issues = @contracts.plan_validate(plan, team)
+  for issue in @contracts.plan_validate_version_chain(plan, previous) {
+    issues.push(issue)
+  }
   if !issues.is_empty() {
     state.mutex.release()
     team_rpc_error(
@@ -2315,7 +2379,13 @@ async fn handle_plan_approval_respond(
       updated_at: timestamp,
     }
     let empty_tasks : Array[@contracts.TaskRecord] = []
-    let appended = state.append_plan_decision(rejected, empty_tasks, answered)
+    let no_superseded : Array[@contracts.PlanRecord] = []
+    let appended = state.append_plan_decision(
+      rejected,
+      empty_tasks,
+      no_superseded,
+      answered,
+    )
     state.mutex.release()
     match appended {
       Ok(_) => {
@@ -2352,6 +2422,100 @@ async fn handle_plan_approval_respond(
         )
     }
     return
+  }
+  if team.status != @contracts.TEAM_STATUS_ACTIVE {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_conflict("archived teams cannot decide plans"),
+    )
+    return
+  }
+  match team_runtime_refs_error(state, team) {
+    Some(error) => {
+      state.mutex.release()
+      team_rpc_error(state, sink, request, client_request_id, error)
+      return
+    }
+    None => ()
+  }
+  if answered_by == team.lead_bot_id {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_conflict("the Lead Bot cannot approve its own Plan"),
+    )
+    return
+  }
+  let approval_issues = @contracts.plan_validate(plan, team)
+  if !approval_issues.is_empty() {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid(team_issue_text(approval_issues)),
+    )
+    return
+  }
+  let previous = match state.store.get_plan_version(team.id, plan.version - 1) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read previous plan: " + message),
+      )
+      return
+    }
+  }
+  let chain_issues = @contracts.plan_validate_version_chain(plan, previous)
+  if !chain_issues.is_empty() {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid(team_issue_text(chain_issues)),
+    )
+    return
+  }
+  let superseded_plans : Array[@contracts.PlanRecord] = []
+  let currently_approved = match
+    state.store.get_latest_approved_plan(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read the approved plan: " + message),
+      )
+      return
+    }
+  }
+  match currently_approved {
+    Some(prior) =>
+      superseded_plans.push({
+        ..prior,
+        status: @contracts.PLAN_STATUS_SUPERSEDED,
+        superseded_by: plan.id,
+        updated_at: timestamp,
+      })
+    None => ()
   }
   let now = @async.now()
   let task_ids : Map[String, String] = Map([])
@@ -2422,10 +2586,28 @@ async fn handle_plan_approval_respond(
     updated_at: timestamp,
     decision_id: record.id,
   }
-  let appended = state.append_plan_decision(approved, tasks, answered)
+  let appended = state.append_plan_decision(
+    approved,
+    tasks,
+    superseded_plans,
+    answered,
+  )
   state.mutex.release()
   match appended {
     Ok(_) => {
+      for prior in superseded_plans {
+        audit(
+          state,
+          "plan.superseded",
+          answered_by,
+          "plan/" + prior.id,
+          "approve",
+          target=team.id,
+          policy=record.kind,
+          detail="superseded_by=" + approved.id,
+          decision_id=record.id,
+        )
+      }
       audit(
         state,
         "plan.approved",
