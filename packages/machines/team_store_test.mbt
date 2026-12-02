@@ -326,6 +326,139 @@ test "plan proposal and approval Decision commit or roll back together" {
 }
 
 ///|
+test "plan decision rolls back superseded Plan, Tasks and Decision together" {
+  let store = team_store_test_open()
+  let team = team_store_test_team(1, ["bot_lead"])
+  let team_event = team_store_test_event(
+    1L,
+    @contracts.EVENT_TEAM_CREATED,
+    "team/" + team.id,
+    team.to_json(),
+  )
+  match store.record_team_event(team_event, team) {
+    Ok(_) => ()
+    Err(message) => fail("team seed failed: " + message)
+  }
+  let approved_v1 = {
+    ..team_store_test_plan("pln_01TEST00000000000000000000", 1),
+    status: @contracts.PLAN_STATUS_APPROVED,
+  }
+  let approved_event = team_store_test_event(
+    2L,
+    @contracts.EVENT_PLAN_APPROVED,
+    "plan/" + approved_v1.id,
+    approved_v1.to_json(),
+  )
+  match store.record_plan_event(approved_event, approved_v1) {
+    Ok(_) => ()
+    Err(message) => fail("approved Plan seed failed: " + message)
+  }
+  // The superseded row claims v2 as well, so the main v2 insert violates the
+  // UNIQUE(team_id, version) constraint after the supersede row was written.
+  let conflicting_superseded = {
+    ..approved_v1,
+    id: "pln_01TEST00000000000000000002",
+    version: 2,
+    status: @contracts.PLAN_STATUS_SUPERSEDED,
+  }
+  let approved_v2 = {
+    ..team_store_test_plan("pln_01TEST00000000000000000001", 2),
+    supersedes: approved_v1.id,
+  }
+  let task = @contracts.TaskRecord::new(
+    id="tsk_01TEST00000000000000000000",
+    title="Reproduce",
+    goal="Capture the failure.",
+    parent_id="",
+    project_id=team.project_id,
+    agent_id="",
+    workspace_id="",
+    verify=[],
+    status=@contracts.TASK_STATUS_PLANNED,
+    created_at="2026-12-01T00:00:02Z",
+    team_id=team.id,
+    plan_id=approved_v2.id,
+    plan_node_id="n1",
+    assignee_bot_id="bot_lead",
+    acceptance=["log attached"],
+    evidence_required=["output"],
+  )
+  let superseded_event = team_store_test_event(
+    3L,
+    @contracts.EVENT_PLAN_SUPERSEDED,
+    "plan/" + conflicting_superseded.id,
+    conflicting_superseded.to_json(),
+  )
+  let plan_event = team_store_test_event(
+    4L,
+    @contracts.EVENT_PLAN_APPROVED,
+    "plan/" + approved_v2.id,
+    approved_v2.to_json(),
+  )
+  let task_event = team_store_test_event(
+    5L,
+    @contracts.EVENT_TASK_PLAN_MATERIALIZED,
+    "task/" + task.id,
+    task.to_json(),
+  )
+  let decision = @contracts.DecisionRecord::new(
+    id="dec_01TEST00000000000000000002",
+    kind=@contracts.DECISION_KIND_PLAN_APPROVAL,
+    title="Approve Plan v2",
+    detail="plan v2",
+    session_id="",
+    agent_id="",
+    options=[],
+    created_at="2026-12-01T00:00:02Z",
+  )
+  let decision_event = team_store_test_event(
+    6L,
+    @contracts.EVENT_DECISION_RESPONDED,
+    decision.id,
+    @contracts.decision_payload(decision),
+  )
+  match
+    store.record_plan_decision(
+      plan_event,
+      approved_v2,
+      [task_event],
+      [task],
+      [superseded_event],
+      [conflicting_superseded],
+      decision_event,
+      decision,
+    ) {
+    Ok(_) => fail("conflicting Plan decision was accepted")
+    Err(_) => ()
+  }
+  match store.get_plan(conflicting_superseded.id) {
+    Ok(None) => ()
+    _ => fail("failed decision left a superseded Plan row")
+  }
+  match store.get_plan(approved_v2.id) {
+    Ok(None) => ()
+    _ => fail("failed decision left an approved Plan row")
+  }
+  match store.get_plan(approved_v1.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.PLAN_STATUS_APPROVED)
+    _ => fail("failed decision changed the previous Plan")
+  }
+  match store.list_team_tasks(team.id) {
+    Ok(value) => assert_eq(value.length(), 0)
+    Err(message) => fail("list_team_tasks failed: " + message)
+  }
+  match store.get_decision(decision.id) {
+    Ok(None) => ()
+    _ => fail("failed decision left a Decision row")
+  }
+  match store.last_seq() {
+    Ok(value) => assert_eq(value, 2L)
+    Err(message) => fail("last_seq failed: " + message)
+  }
+  store.close()
+}
+
+///|
 test "handoff projection updates in place and advances its version" {
   let store = team_store_test_open()
   let handoff = team_store_test_handoff(@contracts.HANDOFF_STATUS_SUBMITTED)

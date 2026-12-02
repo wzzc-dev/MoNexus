@@ -917,13 +917,25 @@ fn HostState::append_plan_proposal(
 
 ///|
 /// Append a Plan decision plus the Tasks it materializes and the answering
-/// Decision atomically. Publish order is Plan, Tasks, Decision.
+/// Decision atomically. Approval may supersede the previous approved Plan in
+/// the same transaction; publish order is Superseded, Plan, Tasks, Decision.
 fn HostState::append_plan_decision(
   self : HostState,
   plan : @contracts.PlanRecord,
   tasks : Array[@contracts.TaskRecord],
+  superseded_plans : Array[@contracts.PlanRecord],
   decision : @contracts.DecisionRecord,
 ) -> Result[Unit, String] {
+  let superseded_events : Array[@contracts.EventEnvelope] = []
+  for superseded in superseded_plans {
+    superseded_events.push(
+      self.next_envelope(
+        @contracts.EVENT_PLAN_SUPERSEDED,
+        "plan/" + superseded.id,
+        superseded.to_json(),
+      ),
+    )
+  }
   let plan_event = self.next_envelope(
     if plan.status == @contracts.PLAN_STATUS_APPROVED {
       @contracts.EVENT_PLAN_APPROVED
@@ -954,10 +966,15 @@ fn HostState::append_plan_decision(
       plan,
       task_events,
       tasks,
+      superseded_events,
+      superseded_plans,
       decision_event,
       decision,
     ) {
     Ok(_) => {
+      for event in superseded_events {
+        self.publish(event)
+      }
       self.publish(plan_event)
       for event in task_events {
         self.publish(event)
