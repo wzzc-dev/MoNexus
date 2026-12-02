@@ -521,7 +521,10 @@ async fn handle_request(
     | @contracts.METHOD_HANDOFF_ACCEPT
     | @contracts.METHOD_HANDOFF_REJECT
     | @contracts.METHOD_REVIEW_GET
-    | @contracts.METHOD_REVIEW_REQUEST => {
+    | @contracts.METHOD_REVIEW_REQUEST
+    | @contracts.METHOD_TEAM_RUN_STATUS
+    | @contracts.METHOD_BUDGET_GET
+    | @contracts.METHOD_TEAM_MERGE_RETRY => {
       state.mutex.release()
       handle_team_rpc(state, sink, request, client_request_id)
     }

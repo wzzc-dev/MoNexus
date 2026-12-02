@@ -48,6 +48,27 @@ fn teams_host_field(json : @json.Json, key : String) -> @json.Json raise {
   }
 }
 
+fn teams_host_json_string(json : @json.Json, key : String) -> String? {
+  match @contracts.as_object(json) {
+    Some(object) => @contracts.string_field(object, key)
+    None => None
+  }
+}
+
+fn teams_host_json_int(json : @json.Json, key : String) -> Int? {
+  match @contracts.as_object(json) {
+    Some(object) => @contracts.int_field(object, key)
+    None => None
+  }
+}
+
+fn teams_host_json_int64(json : @json.Json, key : String) -> Int64? {
+  match @contracts.as_object(json) {
+    Some(object) => @contracts.int64_field(object, key)
+    None => None
+  }
+}
+
 async fn teams_host_call(
   state : HostState,
   request : @contracts.RpcRequest,
@@ -208,6 +229,7 @@ fn teams_host_plan_params(
   team_id : String,
   nodes : Array[@contracts.PlanNode],
   edges : Array[@contracts.PlanEdge],
+  replan_dispositions~ : Array[@contracts.ReplanDisposition] = [],
 ) -> Map[String, @json.Json] {
   let params : Map[String, @json.Json] = Map([])
   params.set("client_request_id", @contracts.json_string(cid))
@@ -221,6 +243,16 @@ fn teams_host_plan_params(
     "edges",
     @contracts.json_array(edges.map(fn(edge) { edge.to_json() })),
   )
+  if !replan_dispositions.is_empty() {
+    params.set(
+      "replan_dispositions",
+      @contracts.json_array(
+        replan_dispositions.map(fn(disposition) {
+          disposition.to_json()
+        }),
+      ),
+    )
+  }
   params
 }
 
@@ -245,13 +277,20 @@ async fn teams_host_propose_cid(
   team_id : String,
   nodes : Array[@contracts.PlanNode],
   edges : Array[@contracts.PlanEdge],
+  replan_dispositions~ : Array[@contracts.ReplanDisposition] = [],
 ) -> (@contracts.PlanRecord, @contracts.DecisionRecord) raise {
   let text = teams_host_call(
     state,
     @contracts.RpcRequest::new(
       "req_" + cid,
       @contracts.METHOD_PLAN_PROPOSE,
-      teams_host_plan_params(cid, team_id, nodes, edges),
+      teams_host_plan_params(
+        cid,
+        team_id,
+        nodes,
+        edges,
+        replan_dispositions=replan_dispositions,
+      ),
     ),
   ) catch {
     error => fail(error.to_string())
@@ -384,6 +423,178 @@ fn teams_host_task_for_node(
     }
   }
   fail("no Task materialized for node " + node_id)
+}
+
+///|
+fn teams_host_event_count(state : HostState) -> Int raise {
+  let events = match state.store.load_events_since(0L, 10_000) {
+    Ok(value) => value
+    Err(message) => fail("load_events_since failed: " + message)
+  }
+  events.length()
+}
+
+///|
+fn teams_host_run_status_params(
+  cid : String,
+  team_id : String,
+  plan_id : String,
+  plan_version : Int,
+) -> Map[String, @json.Json] {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string(cid))
+  params.set("team_id", @contracts.json_string(team_id))
+  if plan_id != "" {
+    params.set("plan_id", @contracts.json_string(plan_id))
+  }
+  if plan_version != 0 {
+    params.set("plan_version", @contracts.json_int(plan_version))
+  }
+  params
+}
+
+///|
+fn teams_host_budget_params(
+  cid : String,
+  team_id : String,
+  plan_id : String,
+  task_id : String,
+  run_id : String,
+) -> Map[String, @json.Json] {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string(cid))
+  if team_id != "" {
+    params.set("team_id", @contracts.json_string(team_id))
+  }
+  if plan_id != "" {
+    params.set("plan_id", @contracts.json_string(plan_id))
+  }
+  if task_id != "" {
+    params.set("task_id", @contracts.json_string(task_id))
+  }
+  if run_id != "" {
+    params.set("run_id", @contracts.json_string(run_id))
+  }
+  params
+}
+
+///|
+fn teams_host_merge_retry_params(
+  team_id : String,
+  plan_id : String,
+  plan_version : Int,
+  node_id : String,
+  decision_id : String,
+  cid : String,
+) -> Map[String, @json.Json] {
+  let params : Map[String, @json.Json] = Map([])
+  params.set("client_request_id", @contracts.json_string(cid))
+  params.set("team_id", @contracts.json_string(team_id))
+  params.set("plan_id", @contracts.json_string(plan_id))
+  params.set("plan_version", @contracts.json_int(plan_version))
+  params.set("node_id", @contracts.json_string(node_id))
+  params.set("decision_id", @contracts.json_string(decision_id))
+  params
+}
+
+///|
+async fn teams_host_seed_reservation(
+  state : HostState,
+  team : @contracts.TeamRecord,
+  plan : @contracts.PlanRecord,
+  task : @contracts.TaskRecord,
+  run_id : String,
+) -> @contracts.BudgetReservation raise {
+  let reservation = @contracts.BudgetReservation::new(
+    id="brs_01TEST00000000000000000000",
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_version=plan.version,
+    plan_node_id=task.plan_node_id,
+    task_id=task.id,
+    run_id~,
+    stable_key="run/" + run_id,
+    reserved=@contracts.BudgetUsage::new(
+      wall_ms=300_000L,
+      model_tokens=10_000L,
+      cost_micros=200_000L,
+    ),
+    created_at="2026-12-01T00:10:00Z",
+  )
+  state.mutex.acquire()
+  let event = state.next_envelope(
+    @contracts.EVENT_BUDGET_RESERVED,
+    "budget/" + reservation.id,
+    reservation.to_json(),
+  )
+  let stored = state.store.record_budget_reservation_event(
+    event,
+    reservation,
+  )
+  state.mutex.release()
+  match stored {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed reservation: " + message)
+  }
+  reservation
+}
+
+///|
+async fn teams_host_seed_merge_decision(
+  state : HostState,
+  team : @contracts.TeamRecord,
+  plan : @contracts.PlanRecord,
+  node_id : String,
+  decision_id : String,
+  option_id : String,
+) -> @contracts.DecisionRecord raise {
+  let pending = @contracts.DecisionRecord::new(
+    id=decision_id,
+    kind=@contracts.DECISION_KIND_MERGE_CONFLICT,
+    title="Merge conflict",
+    detail="The worker branch conflicts with the base branch.",
+    session_id="",
+    agent_id="",
+    options=[
+      @contracts.DecisionOption::new(
+        option_id=@contracts.DECISION_OPTION_RETRY,
+        name="Retry merge",
+        kind="allow_once",
+      ),
+      @contracts.DecisionOption::new(
+        option_id=@contracts.DECISION_OPTION_CANCEL,
+        name="Cancel",
+        kind="reject_once",
+      ),
+    ],
+    created_at="2026-12-01T00:11:00Z",
+  ).with_team_scope(
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_hash=plan.hash,
+    plan_version=plan.version,
+    plan_node_id=node_id,
+  )
+  let answered = {
+    ..pending,
+    status: @contracts.DECISION_STATUS_ANSWERED,
+    option_id: option_id,
+    answered_by: "owner",
+    answered_at: "2026-12-01T00:12:00Z",
+  }
+  state.mutex.acquire()
+  let appended = state.append_decision_event(
+    @contracts.EVENT_DECISION_RESPONDED,
+    answered.id,
+    @contracts.decision_payload(answered),
+    answered,
+  )
+  state.mutex.release()
+  match appended {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed merge Decision: " + message)
+  }
+  answered
 }
 
 async test "Plan approval materializes the whole DAG and rejects stale teams" {
@@ -1014,8 +1225,24 @@ async test "new Plan versions supersede the previous approved Plan" {
   ) catch {
     error => fail(error.to_string())
   }
+  let v1_tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let keep_v1_tasks = v1_tasks.map(fn(task) {
+    @contracts.ReplanDisposition::new(
+      task_id=task.id,
+      action=@contracts.REPLAN_ACTION_KEEP,
+      to_node_id=task.plan_node_id,
+    )
+  })
   let (v2, decision_v2) = teams_host_propose_cid(
-    state, "cid_plan_v2", team.id, [first, second], [edge],
+    state,
+    "cid_plan_v2",
+    team.id,
+    [first, second],
+    [edge],
+    replan_dispositions=keep_v1_tasks,
   ) catch {
     error => fail(error.to_string())
   }
@@ -1286,5 +1513,655 @@ async test "archived Team blocks approval but still allows rejection" {
     Err(message) => fail(message)
   }
   assert_eq(tasks_after_rejection.length(), 0)
+  state.store.close()
+}
+
+///|
+async test "team.run.status reads the latest approved Plan without writing" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-run-status-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (plan, decision) = teams_host_propose(
+    state, team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let approved_result = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let approved = match
+    @contracts.plan_from_json(teams_host_field(approved_result, "plan")) {
+    Some(value) => value
+    None => fail("malformed approved Plan")
+  }
+  assert_eq(approved.status, @contracts.PLAN_STATUS_APPROVED)
+
+  let before = teams_host_event_count(state)
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_team_run_status",
+      @contracts.METHOD_TEAM_RUN_STATUS,
+      teams_host_run_status_params(
+        "cid_run_status_latest", team.id, "", 0,
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let result = teams_host_result(text)
+  let plan_result = teams_host_field(result, "plan")
+  match teams_host_json_string(plan_result, "plan_id") {
+    Some(value) => assert_eq(value, plan.id)
+    None => fail("team.run.status has no plan_id")
+  }
+  match teams_host_json_int(plan_result, "plan_version") {
+    Some(value) => assert_eq(value, 1)
+    None => fail("team.run.status has no plan_version")
+  }
+  match teams_host_json_string(plan_result, "status") {
+    Some(value) => assert_eq(value, @contracts.PLAN_STATUS_APPROVED)
+    None => fail("team.run.status has no plan status")
+  }
+  let dag = teams_host_field(result, "dag")
+  match teams_host_field(dag, "nodes") {
+    @json.Json::Array(nodes) => assert_eq(nodes.length(), 2)
+    _ => fail("team.run.status dag.nodes is not an array")
+  }
+  match teams_host_field(dag, "edges") {
+    @json.Json::Array(edges) => assert_eq(edges.length(), 1)
+    _ => fail("team.run.status dag.edges is not an array")
+  }
+  let after = teams_host_event_count(state)
+  assert_eq(before, after)
+
+  let mismatch_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_team_run_status_bad_version",
+      @contracts.METHOD_TEAM_RUN_STATUS,
+      teams_host_run_status_params(
+        "cid_run_status_bad_version", team.id, plan.id, 99,
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let mismatch = teams_host_error(mismatch_text)
+  assert_true(mismatch.message.contains("plan_version does not match"))
+  assert_eq(teams_host_event_count(state), after)
+  state.store.close()
+}
+
+///|
+async test "budget.get applies scope precedence and rejects disagreements" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-budget-get-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (plan, decision) = teams_host_propose(
+    state, team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let task_one = teams_host_task_for_node(tasks, "n1")
+  let task_two = teams_host_task_for_node(tasks, "n2")
+  let run = @contracts.RunRecord::new(
+    id="run_01TEST00000000000000000000",
+    task_id=task_one.id,
+    agent_id="",
+    machine_id="",
+    workspace_id="",
+    worktree_id="",
+    mode=@contracts.RUN_MODE_COMMAND,
+    command="true",
+    prompt="",
+    idempotency_key="budget-get",
+    created_at="2026-12-01T00:10:00Z",
+    team_id=team.id,
+    plan_id=plan.id,
+    plan_node_id="n1",
+    plan_version=plan.version,
+  )
+  state.mutex.acquire()
+  let run_event = state.append_run_event(
+    @contracts.EVENT_RUN_QUEUED,
+    "run/" + run.id,
+    run.to_json(),
+    run,
+  )
+  state.mutex.release()
+  match run_event {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed Run: " + message)
+  }
+  let _reservation = teams_host_seed_reservation(
+    state, team, plan, task_one, run.id,
+  ) catch {
+    error => fail(error.to_string())
+  }
+
+  let all_scope_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_budget_all",
+      @contracts.METHOD_BUDGET_GET,
+      teams_host_budget_params(
+        "cid_budget_all", team.id, plan.id, task_one.id, run.id,
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let all_scope = teams_host_result(all_scope_text)
+  match teams_host_json_string(all_scope, "scope") {
+    Some(value) => assert_eq(value, "run")
+    None => fail("budget.get has no scope")
+  }
+  match teams_host_json_string(all_scope, "scope_id") {
+    Some(value) => assert_eq(value, run.id)
+    None => fail("budget.get has no scope_id")
+  }
+  let reserved = teams_host_field(all_scope, "reserved")
+  match teams_host_json_int64(reserved, "wall_ms") {
+    Some(value) => assert_eq(value, 300_000L)
+    None => fail("budget.get has no reserved.wall_ms")
+  }
+
+  let team_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_budget_team",
+      @contracts.METHOD_BUDGET_GET,
+      teams_host_budget_params("cid_budget_team", team.id, "", "", ""),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match teams_host_json_string(teams_host_result(team_text), "scope") {
+    Some(value) => assert_eq(value, "team")
+    None => fail("team budget.get has no scope")
+  }
+  let plan_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_budget_plan",
+      @contracts.METHOD_BUDGET_GET,
+      teams_host_budget_params("cid_budget_plan", "", plan.id, "", ""),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match teams_host_json_string(teams_host_result(plan_text), "scope") {
+    Some(value) => assert_eq(value, "plan")
+    None => fail("Plan budget.get has no scope")
+  }
+  let task_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_budget_task",
+      @contracts.METHOD_BUDGET_GET,
+      teams_host_budget_params(
+        "cid_budget_task", "", "", task_one.id, "",
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match teams_host_json_string(teams_host_result(task_text), "scope") {
+    Some(value) => assert_eq(value, "task")
+    None => fail("Task budget.get has no scope")
+  }
+
+  let mismatch_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_budget_mismatch",
+      @contracts.METHOD_BUDGET_GET,
+      teams_host_budget_params(
+        "cid_budget_mismatch", "", "", task_two.id, run.id,
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let mismatch = teams_host_error(mismatch_text)
+  assert_true(mismatch.message.contains("run.task_id does not match"))
+  state.store.close()
+}
+
+///|
+async test "team.merge.retry consumes one answered merge_conflict Decision" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-merge-retry-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (plan, decision) = teams_host_propose(
+    state, team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let task_one = teams_host_task_for_node(tasks, "n1")
+  let merge_decision = teams_host_seed_merge_decision(
+    state,
+    team,
+    plan,
+    "n1",
+    "dec_01TEST00000000000000000010",
+    @contracts.DECISION_OPTION_RETRY,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_merge_retry_first",
+      @contracts.METHOD_TEAM_MERGE_RETRY,
+      teams_host_merge_retry_params(
+        team.id, plan.id, plan.version, "n1", merge_decision.id,
+        "cid_merge_retry_first",
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first_result = teams_host_result(first_text)
+  match teams_host_json_string(first_result, "task_id") {
+    Some(value) => assert_eq(value, task_one.id)
+    None => fail("merge.retry has no task_id")
+  }
+  match teams_host_json_string(first_result, "state") {
+    Some(value) => assert_eq(value, "queued")
+    None => fail("merge.retry has no state")
+  }
+  let expected_merge_id = "mrg_" + merge_decision.id
+  match teams_host_json_string(first_result, "merge_id") {
+    Some(value) => assert_eq(value, expected_merge_id)
+    None => fail("merge.retry has no merge_id")
+  }
+  match state.store.get_decision(merge_decision.id) {
+    Ok(Some(value)) => assert_true(value.consumed_at != "")
+    _ => fail("merge.retry did not consume the Decision")
+  }
+  assert_eq(
+    teams_host_events(state, @contracts.EVENT_DECISION_CONSUMED).length(),
+    1,
+  )
+  let second_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_merge_retry_second",
+      @contracts.METHOD_TEAM_MERGE_RETRY,
+      teams_host_merge_retry_params(
+        team.id, plan.id, plan.version, "n1", merge_decision.id,
+        "cid_merge_retry_second",
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  match teams_host_json_string(teams_host_result(second_text), "merge_id") {
+    Some(value) => assert_eq(value, expected_merge_id)
+    None => fail("repeated merge.retry has no merge_id")
+  }
+  assert_eq(
+    teams_host_events(state, @contracts.EVENT_DECISION_CONSUMED).length(),
+    1,
+  )
+  let cancel_decision = teams_host_seed_merge_decision(
+    state,
+    team,
+    plan,
+    "n1",
+    "dec_01TEST00000000000000000011",
+    @contracts.DECISION_OPTION_CANCEL,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let cancel_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_merge_retry_cancel",
+      @contracts.METHOD_TEAM_MERGE_RETRY,
+      teams_host_merge_retry_params(
+        team.id, plan.id, plan.version, "n1", cancel_decision.id,
+        "cid_merge_retry_cancel",
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let cancel_error = teams_host_error(cancel_text)
+  assert_true(
+    cancel_error.message.contains("merge_conflict retry Decision"),
+  )
+  let wrong_node_text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_merge_retry_wrong_node",
+      @contracts.METHOD_TEAM_MERGE_RETRY,
+      teams_host_merge_retry_params(
+        team.id, plan.id, plan.version, "n2", merge_decision.id,
+        "cid_merge_retry_wrong_node",
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let wrong_node = teams_host_error(wrong_node_text)
+  assert_true(
+    wrong_node.message.contains("decision scope does not match"),
+  )
+  state.store.close()
+}
+
+///|
+async test "Plan approval cancels and keeps Tasks in one transaction" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-replan-cancel-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (v1, decision_v1) = teams_host_propose(
+    state, team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision_v1.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let keep_task = teams_host_task_for_node(tasks, "n1")
+  let cancel_task = teams_host_task_for_node(tasks, "n2")
+  let run_base = @contracts.RunRecord::new(
+    id="run_01TEST00000000000000000002",
+    task_id=cancel_task.id,
+    agent_id="",
+    machine_id="",
+    workspace_id="",
+    worktree_id="",
+    mode=@contracts.RUN_MODE_COMMAND,
+    command="sleep 1",
+    prompt="",
+    idempotency_key="replan-cancel",
+    created_at="2026-12-01T00:20:00Z",
+    team_id=team.id,
+    plan_id=v1.id,
+    plan_node_id="n2",
+    plan_version=v1.version,
+  )
+  let run = { ..run_base, status: @contracts.RUN_STATUS_RUNNING }
+  state.mutex.acquire()
+  let run_event = state.append_run_event(
+    @contracts.EVENT_RUN_STARTED,
+    "run/" + run.id,
+    run.to_json(),
+    run,
+  )
+  state.mutex.release()
+  match run_event {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed active Run: " + message)
+  }
+  let (v2, decision_v2) = teams_host_propose_cid(
+    state,
+    "cid_replan_cancel",
+    team.id,
+    [first],
+    [],
+    replan_dispositions=[
+      @contracts.ReplanDisposition::new(
+        task_id=keep_task.id,
+        action=@contracts.REPLAN_ACTION_KEEP,
+        to_node_id="n1",
+      ),
+      @contracts.ReplanDisposition::new(
+        task_id=cancel_task.id,
+        action=@contracts.REPLAN_ACTION_CANCEL,
+        to_node_id="",
+      ),
+    ],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision_v2.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks_after = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks_after.length(), 2)
+  let retained = teams_host_task_for_node(tasks_after, "n1")
+  assert_eq(retained.id, keep_task.id)
+  assert_eq(retained.plan_id, v2.id)
+  assert_eq(retained.plan_version, 2)
+  match state.store.get_task(cancel_task.id) {
+    Ok(Some(value)) => {
+      assert_eq(value.status, @contracts.TASK_STATUS_CANCELLED)
+      assert_eq(value.plan_id, v1.id)
+    }
+    _ => fail("cancelled Task disappeared")
+  }
+  match state.store.get_run(run.id) {
+    Ok(Some(value)) => {
+      assert_eq(value.status, @contracts.RUN_STATUS_CANCELLED)
+      assert_eq(value.stop_reason, "cancelled")
+    }
+    _ => fail("active Run was not cancelled by replan")
+  }
+  match state.store.get_plan(v1.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.PLAN_STATUS_SUPERSEDED)
+    _ => fail("previous Plan was not superseded")
+  }
+  state.store.close()
+}
+
+///|
+async test "Plan approval rebases a Task onto a new node" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-replan-rebase-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (v1, decision_v1) = teams_host_propose(
+    state, team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision_v1.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let keep_task = teams_host_task_for_node(tasks, "n1")
+  let rebase_task = teams_host_task_for_node(tasks, "n2")
+  let moved = teams_host_node("n2b", "Verify again", reviewer, ["n1"], true)
+  let moved_edge = @contracts.PlanEdge::new(
+    from_node_id="n1",
+    to_node_id="n2b",
+  )
+  let (v2, decision_v2) = teams_host_propose_cid(
+    state,
+    "cid_replan_rebase",
+    team.id,
+    [first, moved],
+    [moved_edge],
+    replan_dispositions=[
+      @contracts.ReplanDisposition::new(
+        task_id=keep_task.id,
+        action=@contracts.REPLAN_ACTION_KEEP,
+        to_node_id="n1",
+      ),
+      @contracts.ReplanDisposition::new(
+        task_id=rebase_task.id,
+        action=@contracts.REPLAN_ACTION_REBASE,
+        to_node_id="n2b",
+      ),
+    ],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision_v2.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks_after = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks_after.length(), 2)
+  let rebased = teams_host_task_for_node(tasks_after, "n2b")
+  assert_eq(rebased.id, rebase_task.id)
+  assert_eq(rebased.plan_id, v2.id)
+  assert_eq(rebased.plan_version, 2)
+  match state.store.get_plan(v1.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.PLAN_STATUS_SUPERSEDED)
+    _ => fail("previous Plan was not superseded")
+  }
+  state.store.close()
+}
+
+///|
+async test "incomplete replan is rejected with zero writes" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-replan-invalid-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let (project_id, lead, builder, reviewer) = teams_host_seed_org(state) catch {
+    error => fail(error.to_string())
+  }
+  let team = teams_host_create_team(
+    state, project_id, lead, [lead, builder, reviewer],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let first = teams_host_node("n1", "Reproduce", builder, [], false)
+  let second = teams_host_node("n2", "Verify", reviewer, ["n1"], true)
+  let edge = @contracts.PlanEdge::new(from_node_id="n1", to_node_id="n2")
+  let (v1, decision_v1) = teams_host_propose(
+    state, team.id, [first, second], [edge],
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let _ = teams_host_respond(state, decision_v1.id, "approve") catch {
+    error => fail(error.to_string())
+  }
+  let tasks_before = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let plans_before = match state.store.list_plans(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  let events_before = teams_host_event_count(state)
+  let text = teams_host_call(
+    state,
+    @contracts.RpcRequest::new(
+      "req_replan_invalid",
+      @contracts.METHOD_PLAN_PROPOSE,
+      teams_host_plan_params(
+        "cid_replan_invalid", team.id, [first, second], [edge],
+      ),
+    ),
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let error = teams_host_error(text)
+  assert_true(error.message.contains("no disposition"))
+  assert_eq(teams_host_event_count(state), events_before)
+  let plans_after = match state.store.list_plans(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(plans_after.length(), plans_before.length())
+  let tasks_after = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => fail(message)
+  }
+  assert_eq(tasks_after.length(), tasks_before.length())
+  match state.store.get_plan(v1.id) {
+    Ok(Some(value)) => assert_eq(value.status, @contracts.PLAN_STATUS_APPROVED)
+    _ => fail("invalid replan changed the approved Plan")
+  }
   state.store.close()
 }

@@ -29,6 +29,48 @@ pub const TASK_STATUS_SUCCEEDED : String = "succeeded"
 
 pub const TASK_STATUS_CANCELLED : String = "cancelled"
 
+// ADR-0021 §4.1 persisted failure classification. Empty means unclassified.
+// `invalid_plan` is a whole-request rejection and never reaches a Task/Run.
+pub const FAILURE_KIND_TRANSIENT_EXIT : String = "transient_exit"
+
+pub const FAILURE_KIND_TIMEOUT : String = "timeout"
+
+pub const FAILURE_KIND_LOST : String = "lost"
+
+pub const FAILURE_KIND_UNVERIFIABLE : String = "unverifiable"
+
+pub const FAILURE_KIND_POLICY_DENIED : String = "policy_denied"
+
+pub const FAILURE_KIND_APPROVAL_DENIED : String = "approval_denied"
+
+pub const FAILURE_KIND_BUDGET_EXCEEDED : String = "budget_exceeded"
+
+pub const FAILURE_KIND_DEPENDENCY_FAILED : String = "dependency_failed"
+
+pub const FAILURE_KIND_HANDOFF_REJECTED : String = "handoff_rejected"
+
+pub const FAILURE_KIND_MERGE_CONFLICT : String = "merge_conflict"
+
+pub const FAILURE_KIND_READINESS_FAILED : String = "readiness_failed"
+
+///|
+/// Whether a `failure_kind` may be persisted. The empty string is the
+/// explicit "unclassified" value; `invalid_plan` is deliberately rejected.
+pub fn failure_kind_is_known(kind : String) -> Bool {
+  kind == "" ||
+  kind == FAILURE_KIND_TRANSIENT_EXIT ||
+  kind == FAILURE_KIND_TIMEOUT ||
+  kind == FAILURE_KIND_LOST ||
+  kind == FAILURE_KIND_UNVERIFIABLE ||
+  kind == FAILURE_KIND_POLICY_DENIED ||
+  kind == FAILURE_KIND_APPROVAL_DENIED ||
+  kind == FAILURE_KIND_BUDGET_EXCEEDED ||
+  kind == FAILURE_KIND_DEPENDENCY_FAILED ||
+  kind == FAILURE_KIND_HANDOFF_REJECTED ||
+  kind == FAILURE_KIND_MERGE_CONFLICT ||
+  kind == FAILURE_KIND_READINESS_FAILED
+}
+
 ///|
 pub fn task_status_is_known(status : String) -> Bool {
   match status {
@@ -275,6 +317,11 @@ pub(all) struct TaskRecord {
   handoff_required : Bool
   risk : String
   budget : BudgetPolicy
+  plan_version : Int
+  failure_kind : String
+  dead_lettered : Bool
+  budget_reserved : BudgetUsage
+  budget_spent : BudgetUsage
 }
 
 ///|
@@ -305,6 +352,11 @@ pub fn TaskRecord::new(
     model_tokens=0L,
     cost_micros=0L,
   ),
+  plan_version~ : Int = 0,
+  failure_kind~ : String = "",
+  dead_lettered~ : Bool = false,
+  budget_reserved~ : BudgetUsage = BudgetUsage::new(),
+  budget_spent~ : BudgetUsage = BudgetUsage::new(),
 ) -> TaskRecord {
   {
     id,
@@ -332,6 +384,11 @@ pub fn TaskRecord::new(
     handoff_required,
     risk,
     budget,
+    plan_version,
+    failure_kind,
+    dead_lettered,
+    budget_reserved,
+    budget_spent,
   }
 }
 
@@ -377,6 +434,21 @@ pub fn TaskRecord::to_json(self : TaskRecord) -> @json.Json {
     entries.push(("handoff_required", json_bool(self.handoff_required)))
     entries.push(("risk", json_string(self.risk)))
     entries.push(("budget", self.budget.to_json()))
+    if self.plan_version != 0 {
+      entries.push(("plan_version", json_int(self.plan_version)))
+    }
+    if self.failure_kind != "" {
+      entries.push(("failure_kind", json_string(self.failure_kind)))
+    }
+    if self.dead_lettered {
+      entries.push(("dead_lettered", json_bool(true)))
+    }
+    if !self.budget_reserved.is_zero() {
+      entries.push(("budget_reserved", self.budget_reserved.to_json()))
+    }
+    if !self.budget_spent.is_zero() {
+      entries.push(("budget_spent", self.budget_spent.to_json()))
+    }
   }
   json_object(entries)
 }
@@ -436,6 +508,25 @@ pub fn task_from_json(json : @json.Json) -> TaskRecord? {
       None =>
         BudgetPolicy::new(wall_ms=0L, model_tokens=0L, cost_micros=0L)
     },
+    plan_version: int_field_or(object, "plan_version", 0),
+    failure_kind: string_field_or(object, "failure_kind", ""),
+    dead_lettered: bool_field_or(object, "dead_lettered", false),
+    budget_reserved: match object.get("budget_reserved") {
+      Some(value) =>
+        match budget_usage_from_json(value) {
+          Some(parsed) => parsed
+          None => BudgetUsage::new()
+        }
+      None => BudgetUsage::new()
+    },
+    budget_spent: match object.get("budget_spent") {
+      Some(value) =>
+        match budget_usage_from_json(value) {
+          Some(parsed) => parsed
+          None => BudgetUsage::new()
+        }
+      None => BudgetUsage::new()
+    },
   })
 }
 
@@ -477,6 +568,10 @@ pub(all) struct RunRecord {
   plan_id : String
   plan_node_id : String
   budget_reservation_id : String
+  plan_version : Int
+  fencing_token : String
+  cost_unknown : Bool
+  settled_at : String
 }
 
 ///|
@@ -500,6 +595,10 @@ pub fn RunRecord::new(
   plan_id~ : String = "",
   plan_node_id~ : String = "",
   budget_reservation_id~ : String = "",
+  plan_version~ : Int = 0,
+  fencing_token~ : String = "",
+  cost_unknown~ : Bool = false,
+  settled_at~ : String = "",
 ) -> RunRecord {
   {
     id,
@@ -536,6 +635,10 @@ pub fn RunRecord::new(
     plan_id,
     plan_node_id,
     budget_reservation_id,
+    plan_version,
+    fencing_token,
+    cost_unknown,
+    settled_at,
   }
 }
 
@@ -580,6 +683,18 @@ pub fn RunRecord::to_json(self : RunRecord) -> @json.Json {
     entries.push(
       ("budget_reservation_id", json_string(self.budget_reservation_id)),
     )
+    if self.plan_version != 0 {
+      entries.push(("plan_version", json_int(self.plan_version)))
+    }
+    if self.fencing_token != "" {
+      entries.push(("fencing_token", json_string(self.fencing_token)))
+    }
+    if self.cost_unknown {
+      entries.push(("cost_unknown", json_bool(true)))
+    }
+    if self.settled_at != "" {
+      entries.push(("settled_at", json_string(self.settled_at)))
+    }
   }
   json_object(entries)
 }
@@ -633,6 +748,10 @@ pub fn run_from_json(json : @json.Json) -> RunRecord? {
       "budget_reservation_id",
       "",
     ),
+    plan_version: int_field_or(object, "plan_version", 0),
+    fencing_token: string_field_or(object, "fencing_token", ""),
+    cost_unknown: bool_field_or(object, "cost_unknown", false),
+    settled_at: string_field_or(object, "settled_at", ""),
   })
 }
 

@@ -33,6 +33,12 @@ pub const METHOD_REVIEW_GET : String = "review.get"
 
 pub const METHOD_REVIEW_REQUEST : String = "review.request"
 
+pub const METHOD_TEAM_RUN_STATUS : String = "team.run.status"
+
+pub const METHOD_BUDGET_GET : String = "budget.get"
+
+pub const METHOD_TEAM_MERGE_RETRY : String = "team.merge.retry"
+
 // ---------------------------------------------------------------------------
 // Parameter helpers
 // ---------------------------------------------------------------------------
@@ -88,6 +94,26 @@ pub fn expected_hash_param(
 }
 
 ///|
+pub fn plan_version_param(
+  params : Map[String, @json.Json],
+) -> Result[Int, String] {
+  match int_field(params, "plan_version") {
+    Some(value) if value >= 1 => Ok(value)
+    _ => Err("missing or invalid plan_version")
+  }
+}
+
+///|
+pub fn node_id_param(
+  params : Map[String, @json.Json],
+) -> Result[String, String] {
+  match string_field(params, "node_id") {
+    Some(value) if value.trim() != "" => Ok(value)
+    _ => Err("missing node_id")
+  }
+}
+
+///|
 pub fn budget_param(
   params : Map[String, @json.Json],
   key : String,
@@ -135,6 +161,27 @@ pub fn plan_edges_param(
     }
   }
   Ok(edges)
+}
+
+///|
+/// Parse the optional `replan_dispositions` array. Missing means an empty
+/// array; a malformed entry rejects the whole proposal.
+pub fn plan_replan_dispositions_param(
+  params : Map[String, @json.Json],
+) -> Result[Array[ReplanDisposition], String] {
+  let items = match params.get("replan_dispositions") {
+    Some(@json.Json::Array(values)) => values
+    None => return Ok([])
+    _ => return Err("replan_dispositions must be an array")
+  }
+  let out : Array[ReplanDisposition] = []
+  for item in items {
+    match replan_disposition_from_json(item) {
+      Some(disposition) => out.push(disposition)
+      None => return Err("malformed replan disposition")
+    }
+  }
+  Ok(out)
 }
 
 ///|

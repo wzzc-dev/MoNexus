@@ -883,6 +883,46 @@ async fn handle_plan_propose(
     Some(value) => value
     None => team.budget
   }
+  let provided_replan_from_plan_id = @contracts.string_field_or(
+    request.params,
+    "replan_from_plan_id",
+    "",
+  )
+  let provided_replan_from_version = @contracts.int_field(
+    request.params,
+    "replan_from_version",
+  )
+  let replan_from_plan_id = if provided_replan_from_plan_id != "" {
+    provided_replan_from_plan_id
+  } else {
+    match previous {
+      Some(prior) => prior.id
+      None => ""
+    }
+  }
+  let replan_from_version = match provided_replan_from_version {
+    Some(value) => value
+    None =>
+      match previous {
+        Some(prior) => prior.version
+        None => 0
+      }
+  }
+  let replan_dispositions = match
+    @contracts.plan_replan_dispositions_param(request.params) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
   let now = @async.now()
   let created_at = @contracts.format_rfc3339(now)
   let base = @contracts.PlanRecord::new(
@@ -901,10 +941,34 @@ async fn handle_plan_propose(
     ),
     supersedes~,
     created_at~,
+    replan_from_plan_id~,
+    replan_from_version~,
+    replan_dispositions~,
   )
   let plan = { ..base, hash: @contracts.plan_compute_hash(base) }
   let issues = @contracts.plan_validate(plan, team)
   for issue in @contracts.plan_validate_version_chain(plan, previous) {
+    issues.push(issue)
+  }
+  let previous_tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot list team tasks: " + message),
+      )
+      return
+    }
+  }
+  for issue in @contracts.plan_validate_replan(
+    plan,
+    previous,
+    previous_tasks,
+  ) {
     issues.push(issue)
   }
   if !issues.is_empty() {
@@ -2383,6 +2447,8 @@ async fn handle_plan_approval_respond(
     let appended = state.append_plan_decision(
       rejected,
       empty_tasks,
+      [],
+      [],
       no_superseded,
       answered,
     )
@@ -2491,6 +2557,36 @@ async fn handle_plan_approval_respond(
     )
     return
   }
+  let previous_tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot list team tasks: " + message),
+      )
+      return
+    }
+  }
+  let replan_issues = @contracts.plan_validate_replan(
+    plan,
+    previous,
+    previous_tasks,
+  )
+  if !replan_issues.is_empty() {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid(team_issue_text(replan_issues)),
+    )
+    return
+  }
   let superseded_plans : Array[@contracts.PlanRecord] = []
   let currently_approved = match
     state.store.get_latest_approved_plan(team.id) {
@@ -2518,13 +2614,28 @@ async fn handle_plan_approval_respond(
     None => ()
   }
   let now = @async.now()
+  let task_by_id : Map[String, @contracts.TaskRecord] = Map([])
+  for task in previous_tasks {
+    task_by_id.set(task.id, task)
+  }
+  let carried_node_to_task : Map[String, String] = Map([])
+  for disposition in plan.replan_dispositions {
+    if disposition.action != @contracts.REPLAN_ACTION_CANCEL {
+      carried_node_to_task.set(disposition.to_node_id, disposition.task_id)
+    }
+  }
   let task_ids : Map[String, String] = Map([])
   for node in plan.nodes {
-    task_ids.set(node.node_id, @contracts.new_id("tsk", now))
+    match carried_node_to_task.get(node.node_id) {
+      Some(task_id) => task_ids.set(node.node_id, task_id)
+      None => task_ids.set(node.node_id, @contracts.new_id("tsk", now))
+    }
   }
   let tasks : Array[@contracts.TaskRecord] = []
-  for node in plan.nodes {
-    let task_id = match task_ids.get(node.node_id) {
+  let task_event_types : Array[String] = []
+  let runs_to_cancel : Array[@contracts.RunRecord] = []
+  for disposition in plan.replan_dispositions {
+    let old_task = match task_by_id.get(disposition.task_id) {
       Some(value) => value
       None => {
         state.mutex.release()
@@ -2533,42 +2644,108 @@ async fn handle_plan_approval_respond(
           sink,
           request,
           client_request_id,
-          team_conflict("cannot materialize plan: missing node id"),
+          team_conflict(
+            "cannot replan missing Task: " + disposition.task_id,
+          ),
         )
         return
       }
     }
-    let depends_on : Array[String] = []
-    for dependency in node.depends_on {
-      match task_ids.get(dependency) {
-        Some(value) => depends_on.push(value)
-        None => ()
+    if disposition.action == @contracts.REPLAN_ACTION_CANCEL {
+      tasks.push({
+        ..old_task,
+        status: @contracts.TASK_STATUS_CANCELLED,
+        cancel_reason: "replan: " + plan.id,
+        updated_at: timestamp,
+      })
+      task_event_types.push(@contracts.EVENT_TASK_STATUS_CHANGED)
+      let runs = match state.store.list_runs(old_task.id, "") {
+        Ok(value) => value
+        Err(message) => {
+          state.mutex.release()
+          team_rpc_error(
+            state,
+            sink,
+            request,
+            client_request_id,
+            team_invalid("cannot list task runs: " + message),
+          )
+          return
+        }
       }
+      for run in runs {
+        if @contracts.run_status_is_active(run.status) {
+          runs_to_cancel.push({
+            ..run,
+            status: @contracts.RUN_STATUS_CANCELLED,
+            stop_reason: "cancelled",
+            output_summary: "cancelled by replan " + plan.id,
+            finished_at: timestamp,
+            updated_at: timestamp,
+          })
+        }
+      }
+    } else {
+      tasks.push({
+        ..old_task,
+        plan_id: plan.id,
+        plan_version: plan.version,
+        plan_node_id: disposition.to_node_id,
+        updated_at: timestamp,
+      })
+      task_event_types.push(@contracts.EVENT_TASK_STATUS_CHANGED)
     }
-    tasks.push(
-      @contracts.TaskRecord::new(
-        id=task_id,
-        title=node.title,
-        goal=node.goal,
-        parent_id="",
-        project_id=team.project_id,
-        agent_id="",
-        workspace_id="",
-        verify=[],
-        status=@contracts.TASK_STATUS_PLANNED,
-        team_id=team.id,
-        plan_id=plan.id,
-        plan_node_id=node.node_id,
-        assignee_bot_id=node.assignee_bot_id,
-        depends_on~,
-        acceptance=node.acceptance,
-        evidence_required=node.evidence_required,
-        handoff_required=node.handoff_required,
-        risk=node.risk,
-        budget=node.budget,
-        created_at=timestamp,
-      ),
-    )
+  }
+  for node in plan.nodes {
+    if carried_node_to_task.get(node.node_id) == None {
+      let task_id = match task_ids.get(node.node_id) {
+        Some(value) => value
+        None => {
+          state.mutex.release()
+          team_rpc_error(
+            state,
+            sink,
+            request,
+            client_request_id,
+            team_conflict("cannot materialize plan: missing node id"),
+          )
+          return
+        }
+      }
+      let depends_on : Array[String] = []
+      for dependency in node.depends_on {
+        match task_ids.get(dependency) {
+          Some(value) => depends_on.push(value)
+          None => ()
+        }
+      }
+      tasks.push(
+        @contracts.TaskRecord::new(
+          id=task_id,
+          title=node.title,
+          goal=node.goal,
+          parent_id="",
+          project_id=team.project_id,
+          agent_id="",
+          workspace_id="",
+          verify=[],
+          status=@contracts.TASK_STATUS_PLANNED,
+          team_id=team.id,
+          plan_id=plan.id,
+          plan_version=plan.version,
+          plan_node_id=node.node_id,
+          assignee_bot_id=node.assignee_bot_id,
+          depends_on~,
+          acceptance=node.acceptance,
+          evidence_required=node.evidence_required,
+          handoff_required=node.handoff_required,
+          risk=node.risk,
+          budget=node.budget,
+          created_at=timestamp,
+        ),
+      )
+      task_event_types.push(@contracts.EVENT_TASK_PLAN_MATERIALIZED)
+    }
   }
   let nodes : Array[@contracts.PlanNode] = []
   for node in plan.nodes {
@@ -2589,6 +2766,8 @@ async fn handle_plan_approval_respond(
   let appended = state.append_plan_decision(
     approved,
     tasks,
+    task_event_types,
+    runs_to_cancel,
     superseded_plans,
     answered,
   )
@@ -2643,6 +2822,1132 @@ async fn handle_plan_approval_respond(
 }
 
 // ---------------------------------------------------------------------------
+// S3a read models and merge retry
+// ---------------------------------------------------------------------------
+
+fn team_usage_zero() -> @contracts.BudgetUsage {
+  @contracts.BudgetUsage::new()
+}
+
+fn team_usage_remaining(
+  cap : @contracts.BudgetPolicy,
+  reserved : @contracts.BudgetUsage,
+  spent : @contracts.BudgetUsage,
+) -> @contracts.BudgetUsage {
+  let remaining = fn(
+    cap_value : Int64,
+    reserved_value : Int64,
+    spent_value : Int64,
+  ) -> Int64 {
+    if cap_value == 0L {
+      0L
+    } else {
+      let left = cap_value - reserved_value - spent_value
+      if left < 0L { 0L } else { left }
+    }
+  }
+  @contracts.BudgetUsage::new(
+    wall_ms=remaining(cap.wall_ms, reserved.wall_ms, spent.wall_ms),
+    model_tokens=remaining(
+      cap.model_tokens,
+      reserved.model_tokens,
+      spent.model_tokens,
+    ),
+    cost_micros=remaining(
+      cap.cost_micros,
+      reserved.cost_micros,
+      spent.cost_micros,
+    ),
+  )
+}
+
+fn team_budget_cap_json(cap : @contracts.BudgetPolicy) -> @json.Json {
+  @contracts.json_object([
+    ("wall_ms", @contracts.json_int64(cap.wall_ms)),
+    ("model_tokens", @contracts.json_int64(cap.model_tokens)),
+    ("cost_micros", @contracts.json_int64(cap.cost_micros)),
+  ])
+}
+
+fn team_reservations_for_scope(
+  records : Array[@contracts.BudgetReservation],
+  scope : String,
+  scope_id : String,
+) -> Array[@contracts.BudgetReservation] {
+  let out : Array[@contracts.BudgetReservation] = []
+  for record in records {
+    let matches = if scope == "run" {
+      record.run_id == scope_id
+    } else if scope == "task" {
+      record.task_id == scope_id
+    } else if scope == "plan" {
+      record.plan_id == scope_id
+    } else {
+      record.team_id == scope_id
+    }
+    if matches {
+      out.push(record)
+    }
+  }
+  out
+}
+
+fn team_budget_components(
+  records : Array[@contracts.BudgetReservation],
+) -> (@contracts.BudgetUsage, @contracts.BudgetUsage) {
+  let mut reserved = team_usage_zero()
+  let mut spent = team_usage_zero()
+  for record in records {
+    if record.status == @contracts.BUDGET_RESERVATION_STATUS_RESERVED {
+      reserved = reserved.add(record.reserved)
+    } else if record.status == @contracts.BUDGET_RESERVATION_STATUS_SETTLED {
+      spent = spent.add(record.actual)
+    }
+  }
+  (reserved, spent)
+}
+
+fn team_budget_block_json(
+  cap : @contracts.BudgetPolicy,
+  records : Array[@contracts.BudgetReservation],
+  warning_percent : Int,
+) -> @json.Json {
+  let (reserved, spent) = team_budget_components(records)
+  let remaining = team_usage_remaining(cap, reserved, spent)
+  @contracts.json_object([
+    ("cap", team_budget_cap_json(cap)),
+    ("reserved", reserved.to_json()),
+    ("spent", spent.to_json()),
+    ("remaining", remaining.to_json()),
+    ("warning_percent", @contracts.json_int(warning_percent)),
+  ])
+}
+
+fn team_reservation_projection_json(
+  record : @contracts.BudgetReservation,
+) -> @json.Json {
+  @contracts.json_object([
+    ("id", @contracts.json_string(record.id)),
+    ("status", @contracts.json_string(record.status)),
+    ("reserved", record.reserved.to_json()),
+    ("actual", record.actual.to_json()),
+    ("cost_unknown", @contracts.json_bool(record.cost_unknown)),
+  ])
+}
+
+///|
+/// Read-only DAG status. It never appends an event and never mutates a Task.
+async fn handle_team_run_status(
+  state : HostState,
+  sink : Sink,
+  request : @contracts.RpcRequest,
+  client_request_id : String,
+) -> Unit {
+  let team_id = match @contracts.team_id_param(request.params) {
+    Ok(value) => value
+    Err(message) => {
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
+  let requested_plan_id = @contracts.string_field_or(
+    request.params,
+    "plan_id",
+    "",
+  ).trim().to_owned()
+  let requested_plan_version = @contracts.int_field(
+    request.params,
+    "plan_version",
+  )
+  state.mutex.acquire()
+  let team = match state.store.get_team(team_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_not_found("team not found"),
+      )
+      return
+    }
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read team: " + message),
+      )
+      return
+    }
+  }
+  let plan = if requested_plan_id != "" {
+    match state.store.get_plan(requested_plan_id) {
+      Ok(Some(value)) =>
+        if value.team_id == team.id {
+          value
+        } else {
+          state.mutex.release()
+          team_rpc_error(
+            state,
+            sink,
+            request,
+            client_request_id,
+            team_not_found("plan not found"),
+          )
+          return
+        }
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_not_found("plan not found"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read plan: " + message),
+        )
+        return
+      }
+    }
+  } else {
+    match state.store.get_latest_approved_plan(team.id) {
+      Ok(Some(value)) => value
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_not_found("no approved plan"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read plan: " + message),
+        )
+        return
+      }
+    }
+  }
+  match requested_plan_version {
+    Some(value) =>
+      if value != plan.version {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("plan_version does not match the Plan"),
+        )
+        return
+      }
+    None => ()
+  }
+  if plan.status != @contracts.PLAN_STATUS_APPROVED {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_conflict("plan is not approved"),
+    )
+    return
+  }
+  let tasks = match state.store.list_team_tasks(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot list team tasks: " + message),
+      )
+      return
+    }
+  }
+  let task_by_id : Map[String, @contracts.TaskRecord] = Map([])
+  for task in tasks {
+    task_by_id.set(task.id, task)
+  }
+  let nodes : Array[@json.Json] = []
+  let ready : Array[String] = []
+  let running : Array[String] = []
+  let blocked : Array[@json.Json] = []
+  for node in plan.nodes {
+    let mut status = "blocked"
+    let mut blocked_reason = "task_missing"
+    let node_task_id = node.task_id
+    match task_by_id.get(node_task_id) {
+      Some(task) => {
+        status = task.status
+        blocked_reason = ""
+        if task.status == @contracts.TASK_STATUS_BLOCKED {
+          blocked_reason = if task.failure_kind != "" {
+            task.failure_kind
+          } else {
+            "blocked"
+          }
+        }
+        if task.status == @contracts.TASK_STATUS_READY {
+          ready.push(task.id)
+        } else if task.status == @contracts.TASK_STATUS_RUNNING {
+          running.push(task.id)
+        } else if task.status == @contracts.TASK_STATUS_BLOCKED {
+          blocked.push(
+            @contracts.json_object([
+              ("task_id", @contracts.json_string(task.id)),
+              ("reason", @contracts.json_string(blocked_reason)),
+            ]),
+          )
+        }
+      }
+      None => {
+        blocked.push(
+          @contracts.json_object([
+            ("task_id", @contracts.json_string(node_task_id)),
+            ("reason", @contracts.json_string("task_missing")),
+          ]),
+        )
+      }
+    }
+    nodes.push(
+      @contracts.json_object([
+        ("node_id", @contracts.json_string(node.node_id)),
+        ("task_id", @contracts.json_string(node_task_id)),
+        ("status", @contracts.json_string(status)),
+        (
+          "assignee_bot_id",
+          @contracts.json_string(node.assignee_bot_id),
+        ),
+        ("blocked_reason", @contracts.json_string(blocked_reason)),
+      ]),
+    )
+  }
+  let edges : Array[@json.Json] = []
+  for edge in plan.edges {
+    edges.push(
+      @contracts.json_object([
+        ("from_node_id", @contracts.json_string(edge.from_node_id)),
+        ("to_node_id", @contracts.json_string(edge.to_node_id)),
+      ]),
+    )
+  }
+  let reservations = match state.store.list_team_budget_reservations(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot list budget reservations: " + message),
+      )
+      return
+    }
+  }
+  let plan_reservations = team_reservations_for_scope(
+    reservations,
+    "plan",
+    plan.id,
+  )
+  let generated_at = @contracts.format_rfc3339(@async.now())
+  let result = @contracts.json_object([
+    ("team_id", @contracts.json_string(team.id)),
+    (
+      "plan",
+      @contracts.json_object([
+        ("plan_id", @contracts.json_string(plan.id)),
+        ("plan_version", @contracts.json_int(plan.version)),
+        ("status", @contracts.json_string(plan.status)),
+        ("hash", @contracts.json_string(plan.hash)),
+      ]),
+    ),
+    (
+      "dag",
+      @contracts.json_object([
+        ("nodes", @contracts.json_array(nodes)),
+        ("edges", @contracts.json_array(edges)),
+      ]),
+    ),
+    ("ready", @contracts.json_string_array(ready)),
+    ("running", @contracts.json_string_array(running)),
+    ("blocked", @contracts.json_array(blocked)),
+    (
+      "budget",
+      team_budget_block_json(
+        plan.budget,
+        plan_reservations,
+        team.budget.warning_percent,
+      ),
+    ),
+    ("generated_at", @contracts.json_string(generated_at)),
+  ])
+  state.mutex.release()
+  send_machine_result(state, sink, request, client_request_id, result)
+}
+
+///|
+/// Read-only budget projection. Scope precedence is run > task > plan > team;
+/// every supplied scope must agree with the resolved chain.
+async fn handle_budget_get(
+  state : HostState,
+  sink : Sink,
+  request : @contracts.RpcRequest,
+  client_request_id : String,
+) -> Unit {
+  let team_id = @contracts.string_field_or(request.params, "team_id", "").trim().to_owned()
+  let plan_id = @contracts.string_field_or(request.params, "plan_id", "").trim().to_owned()
+  let task_id = @contracts.string_field_or(request.params, "task_id", "").trim().to_owned()
+  let run_id = @contracts.string_field_or(request.params, "run_id", "").trim().to_owned()
+  if team_id == "" && plan_id == "" && task_id == "" && run_id == "" {
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid("budget.get requires at least one scope id"),
+    )
+    return
+  }
+  state.mutex.acquire()
+  let loaded_team = if team_id != "" {
+    match state.store.get_team(team_id) {
+      Ok(Some(value)) => Some(value)
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_not_found("team not found"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read team: " + message),
+        )
+        return
+      }
+    }
+  } else {
+    None
+  }
+  let loaded_plan = if plan_id != "" {
+    match state.store.get_plan(plan_id) {
+      Ok(Some(value)) => Some(value)
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_not_found("plan not found"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read plan: " + message),
+        )
+        return
+      }
+    }
+  } else {
+    None
+  }
+  let loaded_task = if task_id != "" {
+    match state.store.get_task(task_id) {
+      Ok(Some(value)) => Some(value)
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_not_found("task not found"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read task: " + message),
+        )
+        return
+      }
+    }
+  } else {
+    None
+  }
+  let loaded_run = if run_id != "" {
+    match state.store.get_run(run_id) {
+      Ok(Some(value)) => Some(value)
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_not_found("run not found"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read run: " + message),
+        )
+        return
+      }
+    }
+  } else {
+    None
+  }
+  let scope = if run_id != "" {
+    "run"
+  } else if task_id != "" {
+    "task"
+  } else if plan_id != "" {
+    "plan"
+  } else {
+    "team"
+  }
+  let scope_id = if scope == "run" {
+    run_id
+  } else if scope == "task" {
+    task_id
+  } else if scope == "plan" {
+    plan_id
+  } else {
+    team_id
+  }
+  // Resolve the Task chain where a Run/Task scope was requested, and check
+  // every supplied scope against it rather than silently picking one.
+  let resolved_task = if scope == "run" {
+    let run = match loaded_run {
+      Some(value) => value
+      None => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("run scope is missing"),
+        )
+        return
+      }
+    }
+    if task_id != "" && task_id != run.task_id {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("run.task_id does not match task_id"),
+      )
+      return
+    }
+    match state.store.get_task(run.task_id) {
+      Ok(Some(value)) => Some(value)
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("run has no Task"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read run task: " + message),
+        )
+        return
+      }
+    }
+  } else {
+    loaded_task
+  }
+  let resolved_plan = if scope == "run" || scope == "task" {
+    let task = match resolved_task {
+      Some(value) => value
+      None => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("scope has no Task"),
+        )
+        return
+      }
+    }
+    if task.plan_id == "" {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("Task is not bound to a Plan"),
+      )
+      return
+    }
+    if plan_id != "" && plan_id != task.plan_id {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("task.plan_id does not match plan_id"),
+      )
+      return
+    }
+    match state.store.get_plan(task.plan_id) {
+      Ok(Some(value)) => Some(value)
+      Ok(None) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("Task Plan is missing"),
+        )
+        return
+      }
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("cannot read Task Plan: " + message),
+        )
+        return
+      }
+    }
+  } else {
+    loaded_plan
+  }
+  let resolved_team_id = if scope == "run" || scope == "task" {
+    let task = match resolved_task {
+      Some(value) => value
+      None => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("scope has no Task"),
+        )
+        return
+      }
+    }
+    task.team_id
+  } else if scope == "plan" {
+    match resolved_plan {
+      Some(value) => value.team_id
+      None => ""
+    }
+  } else {
+    team_id
+  }
+  if resolved_team_id == "" {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid("budget scope is not bound to a Team"),
+    )
+    return
+  }
+  if team_id != "" && team_id != resolved_team_id {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid("scope Team ids do not agree"),
+    )
+    return
+  }
+  let team = match loaded_team {
+    Some(value) =>
+      if value.id == resolved_team_id {
+        value
+      } else {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("scope Team ids do not agree"),
+        )
+        return
+      }
+    None =>
+      match state.store.get_team(resolved_team_id) {
+        Ok(Some(value)) => value
+        Ok(None) => {
+          state.mutex.release()
+          team_rpc_error(
+            state,
+            sink,
+            request,
+            client_request_id,
+            team_not_found("team not found"),
+          )
+          return
+        }
+        Err(message) => {
+          state.mutex.release()
+          team_rpc_error(
+            state,
+            sink,
+            request,
+            client_request_id,
+            team_invalid("cannot read team: " + message),
+          )
+          return
+        }
+      }
+  }
+  if scope == "run" {
+    let run = match loaded_run {
+      Some(value) => value
+      None => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_invalid("run scope is missing"),
+        )
+        return
+      }
+    }
+    if run.team_id != team.id {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("run is not bound to the resolved Team"),
+      )
+      return
+    }
+  }
+  let cap = if scope == "plan" {
+    match resolved_plan {
+      Some(value) => value.budget
+      None => team.budget
+    }
+  } else if scope == "run" || scope == "task" {
+    match resolved_task {
+      Some(value) => value.budget
+      None => team.budget
+    }
+  } else {
+    team.budget
+  }
+  let reservations = match state.store.list_team_budget_reservations(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot list budget reservations: " + message),
+      )
+      return
+    }
+  }
+  let scoped = team_reservations_for_scope(reservations, scope, scope_id)
+  let (reserved, spent) = team_budget_components(scoped)
+  let remaining = team_usage_remaining(cap, reserved, spent)
+  let reservation_json : Array[@json.Json] = []
+  for reservation in scoped {
+    reservation_json.push(team_reservation_projection_json(reservation))
+  }
+  let result = @contracts.json_object([
+    ("scope", @contracts.json_string(scope)),
+    ("scope_id", @contracts.json_string(scope_id)),
+    ("cap", team_budget_cap_json(cap)),
+    ("reserved", reserved.to_json()),
+    ("spent", spent.to_json()),
+    ("remaining", remaining.to_json()),
+    ("warning_percent", @contracts.json_int(team.budget.warning_percent)),
+    ("reservations", @contracts.json_array(reservation_json)),
+  ])
+  state.mutex.release()
+  send_machine_result(state, sink, request, client_request_id, result)
+}
+
+///|
+/// Consume one answered `merge_conflict` Decision. S3a has no merge queue;
+/// the first call consumes the Decision and registers the correlation id, and
+/// repeats return the same id without a second event.
+async fn handle_team_merge_retry(
+  state : HostState,
+  sink : Sink,
+  request : @contracts.RpcRequest,
+  client_request_id : String,
+) -> Unit {
+  let team_id = match @contracts.team_id_param(request.params) {
+    Ok(value) => value
+    Err(message) => {
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
+  let plan_id = match @contracts.plan_id_param(request.params) {
+    Ok(value) => value
+    Err(message) => {
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
+  let plan_version = match @contracts.plan_version_param(request.params) {
+    Ok(value) => value
+    Err(message) => {
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
+  let node_id = match @contracts.node_id_param(request.params) {
+    Ok(value) => value
+    Err(message) => {
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
+  let decision_id = match @contracts.decision_id_param(request.params) {
+    Ok(value) => value
+    Err(message) => {
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid(message),
+      )
+      return
+    }
+  }
+  state.mutex.acquire()
+  let team = match state.store.get_team(team_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_not_found("team not found"),
+      )
+      return
+    }
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read team: " + message),
+      )
+      return
+    }
+  }
+  let plan = match state.store.get_plan(plan_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_not_found("plan not found"),
+      )
+      return
+    }
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read plan: " + message),
+      )
+      return
+    }
+  }
+  if plan.team_id != team.id || plan.version != plan_version {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid("plan scope does not match"),
+    )
+    return
+  }
+  let node = match @contracts.plan_node_by_id(plan, node_id) {
+    Some(value) => value
+    None => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_not_found("plan node not found"),
+      )
+      return
+    }
+  }
+  if node.task_id == "" {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid("plan node has no Task"),
+    )
+    return
+  }
+  let task = match state.store.get_task(node.task_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_not_found("task not found"),
+      )
+      return
+    }
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read task: " + message),
+      )
+      return
+    }
+  }
+  if task.team_id != team.id || task.plan_id != plan.id {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid("task scope does not match"),
+    )
+    return
+  }
+  let decision = match state.store.get_decision(decision_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_not_found("decision not found"),
+      )
+      return
+    }
+    Err(message) => {
+      state.mutex.release()
+      team_rpc_error(
+        state,
+        sink,
+        request,
+        client_request_id,
+        team_invalid("cannot read decision: " + message),
+      )
+      return
+    }
+  }
+  if decision.kind != @contracts.DECISION_KIND_MERGE_CONFLICT ||
+    decision.status != @contracts.DECISION_STATUS_ANSWERED ||
+    decision.option_id != @contracts.DECISION_OPTION_RETRY {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid(
+        "decision must be an answered merge_conflict retry Decision",
+      ),
+    )
+    return
+  }
+  if decision.team_id != team.id ||
+    decision.plan_id != plan.id ||
+    decision.plan_version != plan.version ||
+    decision.plan_node_id != node.node_id {
+    state.mutex.release()
+    team_rpc_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      team_invalid("decision scope does not match Team/Plan/node"),
+    )
+    return
+  }
+  let merge_id = "mrg_" + decision.id
+  if decision.consumed_at == "" {
+    let consumed_at = @contracts.format_rfc3339(@async.now())
+    let consumed = { ..decision, consumed_at }
+    let appended = state.append_decision_event(
+      @contracts.EVENT_DECISION_CONSUMED,
+      decision.id,
+      @contracts.decision_payload(consumed),
+      consumed,
+    )
+    match appended {
+      Ok(_) => ()
+      Err(message) => {
+        state.mutex.release()
+        team_rpc_error(
+          state,
+          sink,
+          request,
+          client_request_id,
+          team_conflict("cannot consume decision: " + message),
+        )
+        return
+      }
+    }
+  }
+  let result = @contracts.json_object([
+    ("task_id", @contracts.json_string(task.id)),
+    ("merge_id", @contracts.json_string(merge_id)),
+    ("state", @contracts.json_string("queued")),
+  ])
+  state.mutex.release()
+  send_machine_result(state, sink, request, client_request_id, result)
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
 
@@ -2688,6 +3993,12 @@ async fn handle_team_rpc(
       handle_review_get(state, sink, request, client_request_id)
     @contracts.METHOD_REVIEW_REQUEST =>
       handle_review_request(state, sink, request, client_request_id)
+    @contracts.METHOD_TEAM_RUN_STATUS =>
+      handle_team_run_status(state, sink, request, client_request_id)
+    @contracts.METHOD_BUDGET_GET =>
+      handle_budget_get(state, sink, request, client_request_id)
+    @contracts.METHOD_TEAM_MERGE_RETRY =>
+      handle_team_merge_retry(state, sink, request, client_request_id)
     _ =>
       send_machine_error(
         state,

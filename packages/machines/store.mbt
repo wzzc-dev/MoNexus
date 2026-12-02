@@ -28,7 +28,7 @@ pub struct MachineStore {
 /// refuses to open a database written by a newer build instead of silently
 /// operating on a shape it does not understand. Bump this value when a
 /// migration changes table shape.
-pub const SCHEMA_VERSION : Int = 2
+pub const SCHEMA_VERSION : Int = 3
 
 ///|
 fn sqlite_text(error : Error) -> String {
