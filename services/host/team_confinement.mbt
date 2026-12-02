@@ -26,7 +26,24 @@ fn worktree_cache_binds() -> String {
 }
 
 ///|
-fn worktree_confinement_command(command : String, cwd : String) -> String {
+fn worktree_workspace_bind(workspace_root : String) -> String {
+  if workspace_root == "" {
+    return ""
+  }
+  let quoted = shell_single_quote(workspace_root)
+  // A worktree's `.git` file points into the main repository's metadata,
+  // which can live under /tmp. The tmpfs below hides all of /tmp, so Git
+  // commands (including Review diffs) fail with "not a git repository"
+  // unless the workspace root is exposed again, read-only.
+  "--ro-bind-try " + quoted + " " + quoted + " "
+}
+
+///|
+fn worktree_confinement_command(
+  command : String,
+  cwd : String,
+  workspace_root~ : String = "",
+) -> String {
   let quoted_cwd = shell_single_quote(cwd)
   // The tmpfs must come before the worktree bind or it hides the bind target.
   "bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts " +
@@ -34,6 +51,8 @@ fn worktree_confinement_command(command : String, cwd : String) -> String {
   quoted_cwd +
   " " +
   quoted_cwd +
+  " " +
+  worktree_workspace_bind(workspace_root) +
   " " +
   worktree_cache_binds() +
   " --chdir " +
@@ -87,6 +106,7 @@ async fn team_confined_shell_command(
   machine_local : Bool,
   cwd : String,
   command : String,
+  workspace_root~ : String = "",
 ) -> Result[String, String] {
   // Non-Team Runs keep their existing provider path byte-for-byte.
   if run.team_id == "" {
@@ -105,7 +125,7 @@ async fn team_confined_shell_command(
       "worktree_confinement_unavailable: bwrap is required for Team Runs",
     )
   }
-  Ok(worktree_confinement_command(command, cwd))
+  Ok(worktree_confinement_command(command, cwd, workspace_root~))
 }
 
 ///|

@@ -1,6 +1,6 @@
 # Team Lite UI P0：Team cockpit、Plan 批准与 Review packet
 
-- 状态：Phase 0 设计稿；Gate 0 审阅通过后才进入页面实现
+- 状态：已实现；S5 由 PR #66 合并（squash `f2843a1`）；Gate 1 已于 2026-12-02 通过（3 个 DAG / 11 个 verified Task，证据见 [`gate1-team-lite-beta.md`](gate1-team-lite-beta.md)）
 - 日期：2026-12-01
 - 依据：ADR-0020、ADR-0021、[`design-ui.md`](design-ui.md)
 - 线框：[`wireframes/team-cockpit.html`](wireframes/team-cockpit.html)、[`wireframes/plan-approval.html`](wireframes/plan-approval.html)、[`wireframes/review-packet.html`](wireframes/review-packet.html)
@@ -319,7 +319,7 @@ S5 实现状态（2026-12-02）：`Cmd/Ctrl+1`、`Cmd/Ctrl+2`、`Esc` 和 quiet 
 
 ## 12. 数据与实现边界
 
-- Phase 0 只交付本设计稿和 3 张 HTML 线框，不写页面代码、不改 theme/view。
+- Phase 0 当时只交付本设计稿和 3 张 HTML 线框；S5 已在 PR #66 实现并合并，后续变更仍需先对齐契约。
 - 线框是静态样例，必须标注 `WIREFRAME · SAMPLE DATA`；不连接真实 host。
 - Team cockpit 的数据源是 ADR-0020/0021 定义的投影/RPC；没有数据时显示空态，不 hardcode 假 Team。
 - Review 永远是投影；不新增 `reviews` 表、`team_messages` 表或 `dispatch` 对象。
