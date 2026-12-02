@@ -2829,6 +2829,11 @@ async fn handle_plan_approval_respond(
           None => ()
         }
       }
+      let verify = if !node.verify.is_empty() {
+        node.verify
+      } else {
+        project_verify
+      }
       tasks.push(
         @contracts.TaskRecord::new(
           id=task_id,
@@ -2838,7 +2843,7 @@ async fn handle_plan_approval_respond(
           project_id=team.project_id,
           agent_id="",
           workspace_id="",
-          verify=project_verify,
+          verify~,
           status=@contracts.TASK_STATUS_PLANNED,
           team_id=team.id,
           plan_id=plan.id,

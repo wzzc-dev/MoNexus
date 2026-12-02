@@ -149,6 +149,130 @@ test "team contract has stable prefixes and round-trips" {
 }
 
 ///|
+fn team_test_plan_with_verify(commands : Array[String]) -> PlanRecord {
+  let plan = team_test_plan()
+  let nodes = plan.nodes.map(fn(node) {
+    if node.node_id == "n1" {
+      { ..node, verify: commands }
+    } else {
+      node
+    }
+  })
+  let unhashed = { ..plan, nodes, hash: "" }
+  { ..unhashed, hash: plan_compute_hash(unhashed) }
+}
+
+///|
+test "plan node verify round-trips and is omitted when empty" {
+  let plan = team_test_plan()
+  let plain_node_json = plan.nodes[0].to_json().stringify()
+  assert_true(!plain_node_json.contains("\"verify\""))
+  match plan_from_json(plan.to_json()) {
+    Some(value) => assert_eq(value.nodes[0].verify.length(), 0)
+    None => fail("plan without verify did not round-trip")
+  }
+  let verified = team_test_plan_with_verify(["moon test", "sh -c 'grep -q red ci.log'"])
+  assert_true(verified.nodes[0].to_json().stringify().contains("\"verify\""))
+  match plan_from_json(verified.to_json()) {
+    Some(value) => {
+      assert_eq(value.nodes[0].verify.length(), 2)
+      assert_eq(value.nodes[0].verify[1], "sh -c 'grep -q red ci.log'")
+      assert_eq(value.hash, verified.hash)
+    }
+    None => fail("plan with verify did not round-trip")
+  }
+}
+
+///|
+test "legacy plan without verify keeps its canonical hash" {
+  let legacy = team_test_plan()
+  let parsed = match plan_from_json(legacy.to_json()) {
+    Some(value) => value
+    None => fail("legacy plan did not parse")
+  }
+  assert_eq(parsed.nodes[0].verify.length(), 0)
+  assert_eq(
+    plan_compute_hash(parsed),
+    "sha256:6a19337a00365f58cc5b6420c10c9a5b18fde241d5de0da2a9ba7941cab25497",
+  )
+  let verified = team_test_plan_with_verify(["moon test"])
+  assert_true(plan_compute_hash(verified) != plan_compute_hash(legacy))
+}
+
+///|
+test "plan rejects blank, oversized and credential verify commands" {
+  let team = team_test_team()
+  let blank = team_test_plan_with_verify(["  "])
+  let mut blank_seen = false
+  for issue in plan_validate(blank, team) {
+    if issue.contains("verify contains an empty entry") {
+      blank_seen = true
+    }
+  }
+  assert_true(blank_seen)
+
+  let too_many_commands : Array[String] = []
+  for _ in 0..<9 {
+    too_many_commands.push("true")
+  }
+  let too_many = team_test_plan_with_verify(too_many_commands)
+  let mut too_many_seen = false
+  for issue in plan_validate(too_many, team) {
+    if issue.contains("verify exceeds") {
+      too_many_seen = true
+    }
+  }
+  assert_true(too_many_seen)
+
+  let too_long = team_test_plan_with_verify([webhook_test_repeat('x', 1001)])
+  let mut too_long_seen = false
+  for issue in plan_validate(too_long, team) {
+    if issue.contains("verify command is too long") {
+      too_long_seen = true
+    }
+  }
+  assert_true(too_long_seen)
+
+  let secret = team_test_plan_with_verify(["curl -H 'token=sk-live-secret-value'"])
+  let mut secret_seen = false
+  for issue in plan_validate(secret, team) {
+    if issue.contains("credential-shaped") {
+      secret_seen = true
+    }
+  }
+  assert_true(secret_seen)
+}
+
+///|
+test "plan node parser rejects malformed verify JSON" {
+  let missing = json_object([("node_id", json_string("n1"))])
+  match plan_node_from_json(missing) {
+    Some(value) => assert_eq(value.verify.length(), 0)
+    None => fail("missing verify must default to an empty array")
+  }
+  let wrong_type = json_object([
+    ("node_id", json_string("n1")),
+    ("verify", json_string("moon test")),
+  ])
+  assert_true(
+    match plan_node_from_json(wrong_type) {
+      None => true
+      Some(_) => false
+    },
+  )
+  let wrong_item = json_object([
+    ("node_id", json_string("n1")),
+    ("verify", json_array([json_int(1)])),
+  ])
+  assert_true(
+    match plan_node_from_json(wrong_item) {
+      None => true
+      Some(_) => false
+    },
+  )
+}
+
+///|
 test "plan rejects cycles and cross-Bot dependencies without Handoff" {
   let team = team_test_team()
   let cyclic = PlanRecord::new(
@@ -991,6 +1115,26 @@ test "replan dispositions reject cancel targets and keep mismatches" {
     }
   }
   assert_true(keep_mismatch_seen)
+
+  let verify_changed_nodes = changed_plan.nodes.map(fn(node) {
+    if node.node_id == "n1" {
+      { ..node, verify: ["moon test --target native"] }
+    } else {
+      node
+    }
+  })
+  let keep_verify_mismatch = team_test_validate_replan_issues(
+    { ..changed_plan, nodes: verify_changed_nodes },
+    previous,
+    tasks,
+  )
+  let mut keep_verify_seen = false
+  for issue in keep_verify_mismatch {
+    if issue.contains("keep target changed") {
+      keep_verify_seen = true
+    }
+  }
+  assert_true(keep_verify_seen)
 
   let rebase_conflict_plan = team_test_replan_plan(
     previous,
