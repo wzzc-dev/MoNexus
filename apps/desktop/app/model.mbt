@@ -1834,6 +1834,10 @@ pub(all) enum Msg {
   TeamTaskSelect(String)
   TeamReviewOpen(Bool)
   TeamReviewLoaded(TeamReviewView)
+  /// Work & Review prefetches the read-only Review projection so Evidence
+  /// labels are real before the Review sheet is opened. It never opens the
+  /// sheet and never changes Task/Team state.
+  TeamReviewPrefetched(TeamReviewView)
   TeamReviewError(String)
   TeamActionText(String)
   TeamActionBusy(String)
@@ -1965,6 +1969,7 @@ pub(all) enum MachineCommand {
   TeamList
   TeamCockpit(String)
   TeamReviewGet(String, String)
+  TeamReviewPrefetch(String, String)
   TeamReviewRequestRpc(String, String)
   TeamDecision(String, String, String, String, String)
   HandoffAccept(String, String, String)
@@ -9325,6 +9330,24 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             }
           }
         }
+        if !model.team.review_when_ready &&
+          model.team.tab == TeamWorkReview &&
+          model.team.review is None {
+          let mut target : @contracts.PlanRecord? = None
+          for plan in plans {
+            if plan.version == version {
+              target = Some(plan)
+            }
+          }
+          match target {
+            Some(plan) => {
+              review_loading = true
+              review_error = ""
+              commands.push(TeamReviewPrefetch(team_id, plan.id))
+            }
+            None => ()
+          }
+        }
         (
           {
             ..model,
@@ -9407,8 +9430,30 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         },
         none,
       )
-    TeamTabSelect(tab) =>
-      ({ ..model, team: { ..model.team, tab, review_open: false, }, }, none)
+    TeamTabSelect(tab) => {
+      let next = {
+        ..model,
+        team: { ..model.team, tab, review_open: false, },
+      }
+      if tab == TeamWorkReview && next.team.review is None {
+        match team_selected_plan(next.team) {
+          Some(plan) => (
+            {
+              ..next,
+              team: {
+                ..next.team,
+                review_loading: true,
+                review_error: "",
+              },
+            },
+            [TeamReviewPrefetch(next.team.selected, plan.id)],
+          )
+          None => (next, none)
+        }
+      } else {
+        (next, none)
+      }
+    }
     TeamViewSelect(view) =>
       ({ ..model, team: { ..model.team, view, }, }, none)
     TeamPlanVersionSelect(version) =>
@@ -9458,7 +9503,10 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
       }
     }
     TeamReviewLoaded(review) =>
-      (
+      if review.team_id != model.team.selected {
+        (model, none)
+      } else {
+        (
         {
           ..model,
           team: {
@@ -9470,7 +9518,25 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
           },
         },
         none,
-      )
+        )
+      }
+    TeamReviewPrefetched(review) =>
+      if review.team_id != model.team.selected {
+        (model, none)
+      } else {
+        (
+          {
+            ..model,
+            team: {
+              ..model.team,
+              review: Some(review),
+              review_loading: false,
+              review_error: "",
+            },
+          },
+          none,
+        )
+      }
     TeamReviewError(text) =>
       (
         {

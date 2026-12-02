@@ -339,6 +339,75 @@ test "Team Plan loading selects a requested version and opens Review once" {
 }
 
 ///|
+test "Work tab prefetches Review evidence without opening the sheet" {
+  let state = scene_team_state("plan")
+  assert_true(state.review is None)
+  let model = tm_test_model(state)
+  let (opened, commands) = update_full(model, TeamTabSelect(TeamWorkReview))
+  assert_true(opened.team.review_loading)
+  assert_false(opened.team.review_open)
+  assert_eq(commands.length(), 1)
+  match commands[0] {
+    TeamReviewPrefetch(team_id, plan_id) => {
+      assert_eq(team_id, "tm_scene")
+      assert_eq(plan_id, "pln_scene")
+    }
+    _ => fail("expected TeamReviewPrefetch")
+  }
+  let review = match scene_team_state("review").review {
+    Some(value) => value
+    None => fail("scene Review missing")
+  }
+  let (loaded, more) = update_full(opened, TeamReviewPrefetched(review))
+  assert_true(loaded.team.review is Some(_))
+  assert_false(loaded.team.review_open)
+  assert_false(loaded.team.review_loading)
+  assert_eq(more.length(), 0)
+}
+
+///|
+test "Work-tab Plan load prefetches Review but does not open it" {
+  let state = scene_team_state("plan")
+  let plan = if state.plans.is_empty() {
+    fail("scene Plan missing")
+  } else {
+    state.plans[0]
+  }
+  let model = tm_test_model({
+    ..state,
+    plans: [],
+    plan_version: 0,
+    review: None,
+    tab: TeamWorkReview,
+  })
+  let (loaded, commands) = update_full(model, TeamPlansLoaded(plan.team_id, [plan]))
+  assert_false(loaded.team.review_open)
+  assert_true(loaded.team.review_loading)
+  assert_eq(commands.length(), 1)
+  match commands[0] {
+    TeamReviewPrefetch(team_id, plan_id) => {
+      assert_eq(team_id, plan.team_id)
+      assert_eq(plan_id, plan.id)
+    }
+    _ => fail("expected TeamReviewPrefetch")
+  }
+}
+
+///|
+test "stale Review projections do not overwrite another Team" {
+  let model = tm_test_model(scene_team_state("plan"))
+  let review = match scene_team_state("review").review {
+    Some(value) => value
+    None => fail("scene Review missing")
+  }
+  let stale = { ..review, team_id: "tm_other", }
+  let (loaded, _) = update_full(model, TeamReviewLoaded(stale))
+  assert_true(loaded.team.review is None)
+  let (prefetched, _) = update_full(model, TeamReviewPrefetched(stale))
+  assert_true(prefetched.team.review is None)
+}
+
+///|
 test "Ask Bot pre-fills one existing single-Bot Chat" {
   let bot = scene_team_bots()[0]
   let chat_record = @contracts.ChatRecord::new(

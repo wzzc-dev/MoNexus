@@ -78,6 +78,7 @@ fn machine_notice(command : MachineCommand, detail : String) -> String {
     TeamList => "teams loaded"
     TeamCockpit(team_id) => "team loaded: " + team_id
     TeamReviewGet(_, _) => "review loaded"
+    TeamReviewPrefetch(_, _) => "review prefetched"
     TeamReviewRequestRpc(_, _) => "review requested"
     TeamDecision(_, _, decision_id, _, _) => "decision " + decision_id + " answered"
     HandoffAccept(_, handoff_id, _) => "handoff accepted: " + handoff_id
@@ -583,6 +584,7 @@ async fn dispatch_team_review(
   team_id : String,
   plan_id : String,
   request : Bool,
+  prefetch : Bool,
 ) -> Unit {
   let id = request_id("cmd")
   let rpc_method = if request {
@@ -604,7 +606,13 @@ async fn dispatch_team_review(
     ) {
     Ok(json) =>
       match parse_team_review_result(json) {
-        Ok(view) => dispatch(TeamReviewLoaded(view))
+        Ok(view) => {
+          if prefetch {
+            dispatch(TeamReviewPrefetched(view))
+          } else {
+            dispatch(TeamReviewLoaded(view))
+          }
+        }
         Err(message) =>
           dispatch(TeamReviewError(rpc_method + ": " + message))
       }
@@ -1948,9 +1956,11 @@ async fn execute_machine_command(
     TeamList => dispatch_team_list(client)
     TeamCockpit(team_id) => dispatch_team_cockpit(client, team_id)
     TeamReviewGet(team_id, plan_id) =>
-      dispatch_team_review(client, team_id, plan_id, false)
+      dispatch_team_review(client, team_id, plan_id, false, false)
+    TeamReviewPrefetch(team_id, plan_id) =>
+      dispatch_team_review(client, team_id, plan_id, false, true)
     TeamReviewRequestRpc(team_id, plan_id) =>
-      dispatch_team_review(client, team_id, plan_id, true)
+      dispatch_team_review(client, team_id, plan_id, true, false)
     TeamDecision(team_id, plan_id, decision_id, option_id, text) => {
       let id = request_id("cmd")
       match
@@ -1983,7 +1993,7 @@ async fn execute_machine_command(
               )
               dispatch_team_cockpit(client, team_id)
               if plan_id != "" {
-                dispatch_team_review(client, team_id, plan_id, false)
+                dispatch_team_review(client, team_id, plan_id, false, true)
               }
             }
             Err(message) => dispatch(TeamError("decision.respond: " + message))

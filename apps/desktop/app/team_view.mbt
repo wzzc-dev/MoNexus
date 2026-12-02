@@ -73,7 +73,7 @@ fn team_task_evidence_label(model : Model, task_id : String) -> String {
       }
       "pending"
     }
-    None => "pending"
+    None => "unknown"
   }
 }
 
