@@ -1610,6 +1610,124 @@ test "worktree diff base accepts only safe revisions" {
 }
 
 ///|
+/// A Bot normally commits its work before reporting a Handoff. Review must
+/// show that committed work, not only uncommitted leftovers from the index.
+async test "review diff includes commits made since the worktree base" {
+  let dir = @fs.tmpdir(prefix="monexus-review-diff-")
+  defer @fs.rmdir(dir, recursive=true)
+  let (root, worktree) = wt_git_repo(dir) catch {
+    error => fail("cannot create git fixture: " + error.to_string())
+  }
+  let base = wt_git(worktree, ["rev-parse", "HEAD"]).trim().to_owned()
+  @fs.write_file(worktree + "/tracked.txt", "committed\n", permission=0o644) catch {
+    error => fail("cannot write tracked file: " + error.to_string())
+  }
+  let _ = wt_git(worktree, ["add", "tracked.txt"])
+  let _ = wt_git(worktree, ["commit", "-m", "run commit"])
+
+  let state = host_test_state(
+    "/tmp/monexus-host-team-review-diff-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let now = "2026-12-01T00:00:00Z"
+  let workspace = wt_workspace("wsp_01TEST00000000000000000099", "", root, now)
+  wt_seed_workspace(state, workspace) catch {
+    error => fail("cannot seed workspace: " + error.to_string())
+  }
+  let worktree_record = {
+    ..wt_worktree(
+      "wt_01TEST00000000000000000099",
+      workspace.id,
+      "",
+      "review-diff",
+      worktree,
+      @contracts.WORKTREE_STATE_READY,
+      now,
+    ),
+    base,
+  }
+  wt_seed_worktree(state, worktree_record) catch {
+    error => fail("cannot seed worktree: " + error.to_string())
+  }
+  let run = @contracts.RunRecord::new(
+    id="run_01TEST00000000000000000099",
+    task_id="",
+    agent_id="",
+    machine_id="",
+    workspace_id=workspace.id,
+    worktree_id=worktree_record.id,
+    mode="command",
+    command="",
+    prompt="",
+    idempotency_key="review-diff-test",
+    created_at=now,
+  )
+  let diff = run_diff_text(state, run)
+  assert_true(diff.contains("tracked.txt"))
+  assert_true(diff.contains("+committed"))
+  assert_false(diff.contains("+base"))
+  state.store.close()
+}
+
+///|
+/// The workspace root bind keeps a worktree's `.git` pointer visible after
+/// `--tmpfs /tmp`; without it Git cannot read the main repository metadata.
+test "worktree confinement exposes workspace git metadata read-only" {
+  let command = worktree_confinement_command(
+    "git diff",
+    "/tmp/repo-worktree",
+    workspace_root="/tmp/repo",
+  )
+  assert_true(command.contains("--ro-bind-try '/tmp/repo' '/tmp/repo'"))
+}
+
+///|
+/// Per-node caps bound one Run; they must not be subtracted from the Team
+/// budget as if every node shared the tightest cap. Two independent 600s
+/// nodes must both fit under a 4,000s Team budget.
+test "node caps do not consume the team budget for parallel Runs" {
+  let team_budget = @contracts.BudgetPolicy::new(
+    wall_ms=4_000_000L,
+    model_tokens=0L,
+    cost_micros=0L,
+  )
+  let node_budget = @contracts.BudgetPolicy::new(
+    wall_ms=600_000L,
+    model_tokens=0L,
+    cost_micros=0L,
+  )
+  let first = team_run_reservation(
+    team_budget,
+    node_budget,
+    node_budget,
+    @contracts.BudgetUsage::new(),
+    @contracts.BudgetUsage::new(),
+  )
+  assert_eq(first.wall_ms, 600_000L)
+  let second = team_run_reservation(
+    team_budget,
+    node_budget,
+    node_budget,
+    @contracts.BudgetUsage::new(wall_ms=600_000L),
+    @contracts.BudgetUsage::new(),
+  )
+  assert_eq(second.wall_ms, 600_000L)
+  // The Team cap still limits the third parallel reservation.
+  let third = team_run_reservation(
+    {
+      ..team_budget,
+      wall_ms: 1_300_000L,
+    },
+    node_budget,
+    node_budget,
+    @contracts.BudgetUsage::new(wall_ms=1_200_000L),
+    @contracts.BudgetUsage::new(),
+  )
+  assert_eq(third.wall_ms, 100_000L)
+}
+
+///|
 /// A Team may be approved before its execution workspace is attached. The
 /// update that attaches the workspace must wake the scheduler; otherwise the
 /// approved Tasks stay blocked until an unrelated event triggers a pass.

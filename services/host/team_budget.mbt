@@ -49,26 +49,37 @@ fn budget_remaining(cap : Int64, reserved : Int64, spent : Int64) -> Int64 {
 
 ///|
 fn budget_reserve_dimension(
-  caps : Array[Int64],
+  team_cap : Int64,
+  node_cap : Int64,
+  task_cap : Int64,
   default_cap : Int64,
   reserved : Int64,
   spent : Int64,
 ) -> Int64 {
-  let hard = budget_non_zero_min(caps)
-  if hard <= 0L {
+  let team_enforced = team_cap > 0L
+  let any_cap = team_enforced || node_cap > 0L || task_cap > 0L
+  if !any_cap {
     return 0L
   }
-  let remaining = budget_remaining(hard, reserved, spent)
-  let desired = if default_cap > 0L && default_cap < hard {
-    default_cap
-  } else {
-    hard
+  // Node and Task caps apply to that Run, not to the Team's whole usage.
+  // Only the Team cap is reduced by reservations and settled spend.
+  let mut run_cap = budget_non_zero_min([node_cap, task_cap])
+  if run_cap <= 0L {
+    run_cap = default_cap
   }
-  if desired < remaining {
-    desired
-  } else {
-    remaining
+  if default_cap > 0L && default_cap < run_cap {
+    run_cap = default_cap
   }
+  if run_cap <= 0L {
+    return 0L
+  }
+  if team_enforced {
+    let remaining = budget_remaining(team_cap, reserved, spent)
+    if remaining < run_cap {
+      return remaining
+    }
+  }
+  run_cap
 }
 
 ///|
@@ -109,31 +120,25 @@ fn team_run_reservation(
 ) -> @contracts.BudgetUsage {
   @contracts.BudgetUsage::new(
     wall_ms=budget_reserve_dimension(
-      [
-        team_budget.wall_ms,
-        node_budget.wall_ms,
-        task_budget.wall_ms,
-      ],
+      team_budget.wall_ms,
+      node_budget.wall_ms,
+      task_budget.wall_ms,
       TEAM_DEFAULT_RUN_WALL_MS,
       reserved.wall_ms,
       spent.wall_ms,
     ),
     model_tokens=budget_reserve_dimension(
-      [
-        team_budget.model_tokens,
-        node_budget.model_tokens,
-        task_budget.model_tokens,
-      ],
+      team_budget.model_tokens,
+      node_budget.model_tokens,
+      task_budget.model_tokens,
       TEAM_DEFAULT_RUN_TOKENS,
       reserved.model_tokens,
       spent.model_tokens,
     ),
     cost_micros=budget_reserve_dimension(
-      [
-        team_budget.cost_micros,
-        node_budget.cost_micros,
-        task_budget.cost_micros,
-      ],
+      team_budget.cost_micros,
+      node_budget.cost_micros,
+      task_budget.cost_micros,
       0L,
       reserved.cost_micros,
       spent.cost_micros,
