@@ -182,6 +182,335 @@ fn stop_reason_is_retryable(stop_reason : String) -> Bool {
 }
 
 ///|
+fn team_max_attempts_for_run(state : HostState, run : @contracts.RunRecord) -> Int {
+  if run.team_id == "" {
+    return 2
+  }
+  match state.store.get_team(run.team_id) {
+    Ok(Some(team)) => team.policy.max_retries + 1
+    _ => 2
+  }
+}
+
+///|
+/// A Team retry is a new Run with its own budget hold and a fresh Worktree.
+/// The failed Worktree is never reused (ADR-0021 §4.2/§5.1).
+async fn create_team_retry_run(
+  state : HostState,
+  original : @contracts.RunRecord,
+  actor : String,
+  explicit : Bool,
+) -> Result[@contracts.RunRecord, String] {
+  let attempt = original.attempt + 1
+  let key = team_execution_key(
+    original.team_id,
+    original.plan_id,
+    original.plan_version,
+    original.plan_node_id,
+    attempt,
+  )
+  state.mutex.acquire()
+  let existing = match state.store.find_run_by_idempotency(key) {
+    Ok(value) => value
+    Err(_) => None
+  }
+  match existing {
+    Some(record) => {
+      state.mutex.release()
+      return Ok(record)
+    }
+    None => ()
+  }
+  let task = match state.store.get_task(original.task_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      return Err("retry Task not found")
+    }
+    Err(message) => {
+      state.mutex.release()
+      return Err(message)
+    }
+  }
+  if @contracts.task_status_is_terminal(task.status) {
+    state.mutex.release()
+    return Err("retry Task is terminal; replan is required")
+  }
+  let team = match state.store.get_team(original.team_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      return Err("retry Team not found")
+    }
+    Err(message) => {
+      state.mutex.release()
+      return Err(message)
+    }
+  }
+  if team.status != @contracts.TEAM_STATUS_ACTIVE {
+    state.mutex.release()
+    return Err("retry Team is not active")
+  }
+  if attempt > team.policy.max_retries + 1 {
+    state.mutex.release()
+    return Err(
+      "retry limit reached (attempt " + attempt.to_string() + " max " +
+      (team.policy.max_retries + 1).to_string() + ")",
+    )
+  }
+  let approved = match state.store.get_latest_approved_plan(team.id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      return Err("retry Team has no approved Plan")
+    }
+    Err(message) => {
+      state.mutex.release()
+      return Err(message)
+    }
+  }
+  if approved.id != original.plan_id ||
+    approved.version != original.plan_version ||
+    task.plan_id != original.plan_id ||
+    task.plan_version != original.plan_version {
+    state.mutex.release()
+    return Err("retry Task no longer belongs to the approved Plan")
+  }
+  let active_team_runs = match state.store.count_active_team_runs(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      return Err(message)
+    }
+  }
+  if active_team_runs >= team.policy.max_workers {
+    state.mutex.release()
+    return Err("retry capacity unavailable: Team worker limit reached")
+  }
+  let active_bot = match
+    state.store.count_active_bot_tasks_excluding(
+      task.assignee_bot_id,
+      task.id,
+    ) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      return Err(message)
+    }
+  }
+  if active_bot >= 1 {
+    state.mutex.release()
+    return Err("retry capacity unavailable: assignee Bot is busy")
+  }
+  let agent = match team_active_agent(state, task.assignee_bot_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      return Err("retry capacity unavailable: no active ACP Agent")
+    }
+    Err(message) => {
+      state.mutex.release()
+      return Err(message)
+    }
+  }
+  if team.workspace_id == "" {
+    state.mutex.release()
+    return Err("retry Team has no execution workspace")
+  }
+  let workspace = match state.store.get_workspace(team.workspace_id) {
+    Ok(Some(value)) => value
+    Ok(None) => {
+      state.mutex.release()
+      return Err("retry Team workspace not found")
+    }
+    Err(message) => {
+      state.mutex.release()
+      return Err(message)
+    }
+  }
+  if workspace.machine_id != "" {
+    state.mutex.release()
+    return Err("remote Team retry is not supported in S3")
+  }
+  let reservations = match state.store.list_team_budget_reservations(team.id) {
+    Ok(value) => value
+    Err(message) => {
+      state.mutex.release()
+      return Err(message)
+    }
+  }
+  match state.budget_halted.get(team.id) {
+    Some(true) => {
+      let _ = team_budget_decision(
+        state,
+        team,
+        approved,
+        task,
+        "The Team budget is halted after an exceeded reservation.",
+      )
+      state.mutex.release()
+      return Err("Team budget is halted")
+    }
+    _ => ()
+  }
+  let (reserved, spent) = budget_usage_totals(reservations)
+  let threshold = team_budget_threshold(team.budget, reserved, spent)
+  if threshold >= 100 {
+    let _ = team_budget_decision(
+      state,
+      team,
+      approved,
+      task,
+      "The Team budget reached 100%; no retry Run may start.",
+    )
+    state.mutex.release()
+    return Err("Team budget is exhausted")
+  }
+  let reserve = team_run_reservation(
+    team.budget,
+    team_plan_node_budget(approved, task.plan_node_id),
+    task.budget,
+    reserved,
+    spent,
+  )
+  if !team_reservation_is_executable(team.budget, reserve) {
+    let _ = team_budget_decision(
+      state,
+      team,
+      approved,
+      task,
+      "Remaining budget is below the executable floor; top up or cancel.",
+    )
+    state.mutex.release()
+    return Err("Team budget is below the executable floor")
+  }
+  let now = @async.now()
+  let timestamp = @contracts.format_rfc3339(now)
+  let run_id = @contracts.new_id("run", now)
+  let reservation = @contracts.BudgetReservation::new(
+    id=@contracts.new_id("brs", now),
+    team_id=team.id,
+    plan_id=approved.id,
+    plan_version=approved.version,
+    plan_node_id=task.plan_node_id,
+    task_id=task.id,
+    run_id~,
+    stable_key=key,
+    reserved=reserve,
+    created_at=timestamp,
+  )
+  let retry : @contracts.RunRecord = {
+    ..original,
+    id: run_id,
+    status: @contracts.RUN_STATUS_QUEUED,
+    stop_reason: "",
+    idempotency_key: key,
+    attempt,
+    tmux_session: "",
+    log_path: "",
+    exit_path: "",
+    durable: "",
+    exit_code: -1,
+    retried_from: original.id,
+    session_id: "",
+    output_summary: "",
+    last_error: "",
+    worktree_id: "",
+    fencing_token: "",
+    budget_reservation_id: reservation.id,
+    created_at: timestamp,
+    started_at: "",
+    finished_at: "",
+    updated_at: timestamp,
+  }
+  let next_status = if task.status == @contracts.TASK_STATUS_RUNNING {
+    @contracts.TASK_STATUS_RUNNING
+  } else if @contracts.task_transition_allowed(
+    task.status,
+    @contracts.TASK_STATUS_RUNNING,
+  ) {
+    @contracts.TASK_STATUS_RUNNING
+  } else {
+    task.status
+  }
+  let updated_task = {
+    ..task,
+    status: next_status,
+    agent_id: agent.id,
+    workspace_id: workspace.id,
+    failure_kind: "",
+    dead_lettered: false,
+    budget_reserved: task.budget_reserved.add(reserve),
+    updated_at: timestamp,
+  }
+  let task_event = state.next_envelope(
+    @contracts.EVENT_TASK_STATUS_CHANGED,
+    "task/" + task.id,
+    updated_task.to_json(),
+  )
+  let budget_event = state.next_envelope(
+    @contracts.EVENT_BUDGET_RESERVED,
+    "budget/" + reservation.id,
+    reservation.to_json(),
+  )
+  let run_event = state.next_envelope(
+    @contracts.EVENT_RUN_QUEUED,
+    "run/" + retry.id,
+    retry.to_json(),
+  )
+  let ready_event = state.next_envelope(
+    @contracts.EVENT_TEAM_SCHEDULE_READY,
+    "task/" + task.id,
+    @contracts.json_object([
+      ("team_id", @contracts.json_string(team.id)),
+      ("plan_id", @contracts.json_string(approved.id)),
+      ("plan_version", @contracts.json_int(approved.version)),
+      ("node_id", @contracts.json_string(task.plan_node_id)),
+      ("task_id", @contracts.json_string(task.id)),
+      ("run_id", @contracts.json_string(retry.id)),
+      ("reservation_id", @contracts.json_string(reservation.id)),
+      ("attempt", @contracts.json_int(attempt)),
+    ]),
+  )
+  let events = [task_event, budget_event, run_event, ready_event]
+  let stored = state.store.record_team_run_transaction(
+    events,
+    updated_task,
+    reservation,
+    retry,
+  )
+  state.mutex.release()
+  match stored {
+    Ok(_) => {
+      for event in events {
+        state.publish(event)
+      }
+    }
+    Err(message) => return Err("cannot persist retry run: " + message)
+  }
+  audit(
+    state,
+    "run.retry",
+    actor,
+    "run/" + retry.id,
+    "queued",
+    target=retry.task_id,
+    policy=if explicit { "owner" } else { "auto_once" },
+    detail="retry of " + original.id + " (attempt " + attempt.to_string() +
+    ", stop_reason=" + original.stop_reason + ")",
+    run_id=retry.id,
+  )
+  recovery_event(
+    state,
+    retry.id,
+    "run.retry",
+    "attempt " + attempt.to_string() + " of " + original.id,
+  )
+  dispatch_queued(state)
+  Ok(retry)
+}
+
+///|
 fn has_pending_decision(
   state : HostState,
   run_id : String,
@@ -210,6 +539,9 @@ async fn create_retry_run(
   actor : String,
   explicit : Bool,
 ) -> Result[@contracts.RunRecord, String] {
+  if original.team_id != "" {
+    return create_team_retry_run(state, original, actor, explicit)
+  }
   let attempt = original.attempt + 1
   let base_key = if original.idempotency_key != "" {
     original.idempotency_key
@@ -391,7 +723,17 @@ async fn apply_stop_policy(
     " " + detail,
     run_id~,
   )
-  if stop_reason_is_retryable(stop_reason) && run.attempt < 2 {
+  let max_attempts = team_max_attempts_for_run(state, run)
+  // Team Runs keep the "one automatic retry" rule, additionally capped by
+  // the Team's max_retries. Owner retries may use the remaining attempts.
+  let auto_limit = if run.team_id == "" {
+    2
+  } else if max_attempts < 2 {
+    max_attempts
+  } else {
+    2
+  }
+  if stop_reason_is_retryable(stop_reason) && run.attempt < auto_limit {
     match create_retry_run(state, run, "host", false) {
       Ok(_) => {
         recovery_event(
