@@ -689,9 +689,7 @@ async fn runtime_terminal(
                 Some(object) =>
                   runtime_terminal_emit(
                     output,
-                    sanitize_terminal(
-                      @contracts.string_field_or(object, "data", ""),
-                    ),
+                    @contracts.string_field_or(object, "data", ""),
                   )
                 None => ()
               }

@@ -57,6 +57,55 @@ async fn wait_for_terminal_text(
 }
 
 ///|
+async fn collect_terminal_until_eof(
+  output : @aqueue.Queue[TerminalEvent],
+) -> String {
+  let collected = StringBuilder()
+  for ;; {
+    let event = output.get() catch { _ => break }
+    match event {
+      Data(text) => collected.write_string(text)
+      Eof => break
+    }
+  }
+  collected.to_string()
+}
+
+///|
+/// The desktop terminal is a VT emulator, so CR and ANSI sequences must reach
+/// it intact. Converting CR to LF before feeding the emulator leaves stale
+/// columns and inserts blank rows in ordinary shell output.
+async test "local terminal preserves CR and ANSI control bytes" {
+  let dir = @fs.tmpdir(prefix="monexus-workspace-terminal-control-bytes-")
+  defer @fs.rmdir(dir, recursive=true)
+  let input : @aqueue.Queue[TerminalInput] = @aqueue.Queue(kind=Unbounded)
+  let output : @aqueue.Queue[TerminalEvent] = @aqueue.Queue(kind=Unbounded)
+  let provider = Local({ root: dir, git_root: "", is_git: false })
+  let completed = @async.with_timeout_opt(10_000, async fn() -> String {
+    @async.with_task_group(async fn(group) -> String {
+      group.spawn_bg(() => {
+        provider.run_terminal(
+          "control-bytes-test",
+          "printf 'x\\033[31my\\r\\n'",
+          24,
+          80,
+          input,
+          output,
+        )
+      })
+      collect_terminal_until_eof(output)
+    })
+  })
+  match completed {
+    Some(text) => {
+      assert_true(text.contains("\u{1b}[31m"))
+      assert_true(text.contains("\r"))
+    }
+    None => fail("local terminal control-byte test timed out")
+  }
+}
+
+///|
 /// The local workspace terminal must forward a resize request to its PTY.
 /// The shell prints its initial size, waits for input, then prints the size
 /// again after the resize; observing both proves the ioctl reached the PTY.

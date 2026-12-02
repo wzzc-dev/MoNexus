@@ -577,3 +577,21 @@ test "switching a floating terminal tab releases and regains focus" {
   assert_true(terminal_surface_focused(terminal))
   assert_true(terminal_should_poll(terminal))
 }
+
+///|
+test "terminal grid uses the renderer text system's monospace advance" {
+  let measured = @core.TextSystem::new(
+    id="test-terminal-mono",
+    measure=input => {
+      {
+        size: @core.Size::new(
+          width=if input.text == "M" { 7.25 } else { 0.0 },
+          height=14.0,
+        ),
+        baseline: 11.0,
+        caret_positions: [0.0],
+      }
+    },
+  )
+  assert_eq(terminal_cell_width_from_text_system(measured), 7.25)
+}

@@ -47,11 +47,44 @@ let terminal_text_padding_x : Double = 20.0
 let terminal_text_padding_y : Double = 16.0
 
 ///|
-fn terminal_cell_width() -> Double {
-  let measured = @core.TextSystem::fallback().measure_text(
-    @core.TextLayoutInput::new(text="M", font=mono_font(11.5, 400)),
-  )
+/// The renderer's own text system supplies the terminal's monospace advance.
+/// The core fallback estimate is narrower than real system monospace faces,
+/// which made PTY columns overflow and clipped the last glyph of each run.
+let terminal_cell_width_override : Ref[Double?] = Ref(None)
+
+///|
+/// Monospace faces settle near 0.6em per cell. This fallback keeps offscreen
+/// scene renders and environments without a renderer text system from using
+/// core's narrower 0.55em estimate; real desktop entries override it with the
+/// renderer's measured advance.
+let terminal_mono_nominal_advance_ratio : Double = 0.602
+
+///|
+fn terminal_cell_width_from_text_system(
+  text_system : @core.TextSystem,
+) -> Double {
+  let measured = text_system.measure_text({
+    text: "M",
+    font: mono_font(11.5, 400),
+    max_width: None,
+    direction: @core.LeftToRight,
+  })
   measured.size.width.max(1.0)
+}
+
+///|
+pub fn configure_terminal_text_system(text_system : @core.TextSystem) -> Unit {
+  terminal_cell_width_override.val = Some(
+    terminal_cell_width_from_text_system(text_system),
+  )
+}
+
+///|
+fn terminal_cell_width() -> Double {
+  match terminal_cell_width_override.val {
+    Some(width) => width
+    None => mono_font(11.5, 400).size * terminal_mono_nominal_advance_ratio
+  }
 }
 
 ///|

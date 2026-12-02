@@ -53,6 +53,9 @@ async fn main {
   // startup failure.
   let startup_theme = @app.startup_theme()
   let startup_language = @app.startup_language()
+  // Match terminal cell geometry to the renderer's real monospace advance
+  // before the model opens its first PTY.
+  @app.configure_terminal_text_system(@render_skia.skia_text_system())
   // 1280x800 keeps the Tasks/Inbox/Agents bodies and buttons on screen; long
   // pages scroll inside the shell viewport (see app/view.mbt).
   let runtime = @runtime.new_program_with_dimensions(

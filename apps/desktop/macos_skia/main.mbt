@@ -38,6 +38,10 @@ async fn main {
   // startup failure.
   let startup_theme = @app.startup_theme()
   let startup_language = @app.startup_language()
+  // Terminal cell geometry must match the renderer's real monospace advance.
+  // Configure it before building the model so the first PTY resize and paint
+  // agree instead of inheriting core's narrower fallback metrics.
+  @app.configure_terminal_text_system(@render_skia.skia_text_system())
   // Match the Linux entry's 1280x800 viewport so both desktop builds share the
   // same layout and screenshot baselines.
   let runtime = @runtime.new_program_with_dimensions(

@@ -88,6 +88,10 @@ pub async fn host_link_loop(state_dir : String) -> Unit {
     enqueue_machine_command(RefreshMachines)
     enqueue_machine_command(AgentList)
     enqueue_machine_command(DecisionList(@contracts.DECISION_STATUS_PENDING))
+    // The Workroom and Bot rails read Team membership from the Team Lite
+    // projection. Load it on bootstrap so a fresh link does not sit on
+    // "Loading Teams..." until the user navigates somewhere that reloads it.
+    enqueue_machine_command(TeamList)
     // The Projects page lists every open workspace, not just the one this
     // window last selected; load it on every (re)connect.
     enqueue_machine_command(ProjectList)
