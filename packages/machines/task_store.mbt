@@ -135,6 +135,48 @@ fn task_store_migrate(conn : @sqlite3.Connection) -> Unit raise @sqlite3.SqliteE
   } catch {
     _ => ()
   }
+  // S3a schema v3: additive run-time columns. The same duplicate-column
+  // swallow keeps this baseline idempotent.
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN plan_version INTEGER NOT NULL DEFAULT 0",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN failure_kind TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN dead_lettered INTEGER NOT NULL DEFAULT 0",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN budget_reserved_json TEXT NOT NULL DEFAULT '{}'",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE tasks ADD COLUMN budget_spent_json TEXT NOT NULL DEFAULT '{}'",
+    )
+  } catch {
+    _ => ()
+  }
   exec_raise(
     conn,
     "CREATE INDEX IF NOT EXISTS tasks_team_idx ON tasks(team_id)",
@@ -167,6 +209,38 @@ fn task_store_migrate(conn : @sqlite3.Connection) -> Unit raise @sqlite3.SqliteE
     exec_raise(
       conn,
       "ALTER TABLE runs ADD COLUMN budget_reservation_id TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE runs ADD COLUMN plan_version INTEGER NOT NULL DEFAULT 0",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE runs ADD COLUMN fencing_token TEXT NOT NULL DEFAULT ''",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE runs ADD COLUMN cost_unknown INTEGER NOT NULL DEFAULT 0",
+    )
+  } catch {
+    _ => ()
+  }
+  let _ = try {
+    exec_raise(
+      conn,
+      "ALTER TABLE runs ADD COLUMN settled_at TEXT NOT NULL DEFAULT ''",
     )
   } catch {
     _ => ()
@@ -244,8 +318,9 @@ fn task_put_raw(
     "INSERT INTO tasks (id,title,status,parent_id,project_id,record_json," +
     "created_at,updated_at,team_id,plan_id,plan_node_id,assignee_bot_id," +
     "depends_on_json,acceptance_json,evidence_required_json," +
-    "handoff_required,risk,budget_json) " +
-    "VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18) " +
+    "handoff_required,risk,budget_json,plan_version,failure_kind," +
+    "dead_lettered,budget_reserved_json,budget_spent_json) " +
+    "VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23) " +
     "ON CONFLICT(id) DO UPDATE SET title=excluded.title," +
     "status=excluded.status,parent_id=excluded.parent_id," +
     "project_id=excluded.project_id,record_json=excluded.record_json," +
@@ -257,7 +332,12 @@ fn task_put_raw(
     "acceptance_json=excluded.acceptance_json," +
     "evidence_required_json=excluded.evidence_required_json," +
     "handoff_required=excluded.handoff_required,risk=excluded.risk," +
-    "budget_json=excluded.budget_json",
+    "budget_json=excluded.budget_json," +
+    "plan_version=excluded.plan_version," +
+    "failure_kind=excluded.failure_kind," +
+    "dead_lettered=excluded.dead_lettered," +
+    "budget_reserved_json=excluded.budget_reserved_json," +
+    "budget_spent_json=excluded.budget_spent_json",
   )
   stmt.bind(index=1, record.id)
   stmt.bind(index=2, record.title)
@@ -286,6 +366,11 @@ fn task_put_raw(
   stmt.bind(index=16, if record.handoff_required { 1L } else { 0L })
   stmt.bind(index=17, record.risk)
   stmt.bind(index=18, record.budget.to_json().stringify())
+  stmt.bind(index=19, record.plan_version.to_int64())
+  stmt.bind(index=20, record.failure_kind)
+  stmt.bind(index=21, if record.dead_lettered { 1L } else { 0L })
+  stmt.bind(index=22, record.budget_reserved.to_json().stringify())
+  stmt.bind(index=23, record.budget_spent.to_json().stringify())
   let _ = stmt.step()
   stmt.finalize()
 }
@@ -298,14 +383,19 @@ fn run_put_raw(
   let stmt = conn.prepare(
     "INSERT INTO runs (id,task_id,machine_id,status,idempotency_key," +
     "record_json,created_at,updated_at,team_id,plan_id,plan_node_id," +
-    "budget_reservation_id) VALUES " +
-    "(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(id) DO UPDATE SET " +
+    "budget_reservation_id,plan_version,fencing_token,cost_unknown," +
+    "settled_at) VALUES " +
+    "(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16) ON CONFLICT(id) DO UPDATE SET " +
     "task_id=excluded.task_id,machine_id=excluded.machine_id," +
     "status=excluded.status,idempotency_key=excluded.idempotency_key," +
     "record_json=excluded.record_json,created_at=excluded.created_at," +
     "updated_at=excluded.updated_at,team_id=excluded.team_id," +
     "plan_id=excluded.plan_id,plan_node_id=excluded.plan_node_id," +
-    "budget_reservation_id=excluded.budget_reservation_id",
+    "budget_reservation_id=excluded.budget_reservation_id," +
+    "plan_version=excluded.plan_version," +
+    "fencing_token=excluded.fencing_token," +
+    "cost_unknown=excluded.cost_unknown," +
+    "settled_at=excluded.settled_at",
   )
   stmt.bind(index=1, record.id)
   stmt.bind(index=2, record.task_id)
@@ -319,6 +409,10 @@ fn run_put_raw(
   stmt.bind(index=10, record.plan_id)
   stmt.bind(index=11, record.plan_node_id)
   stmt.bind(index=12, record.budget_reservation_id)
+  stmt.bind(index=13, record.plan_version.to_int64())
+  stmt.bind(index=14, record.fencing_token)
+  stmt.bind(index=15, if record.cost_unknown { 1L } else { 0L })
+  stmt.bind(index=16, record.settled_at)
   let _ = stmt.step()
   stmt.finalize()
 }
