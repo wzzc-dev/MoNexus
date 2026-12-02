@@ -4,7 +4,25 @@
 /// sandbox fails closed instead of silently running unconfined.
 
 fn shell_single_quote(value : String) -> String {
-  "'" + value.replace(old="'", new="'\\''") + "'"
+  "'" + value.replace_all(old="'", new="'\\''") + "'"
+}
+
+///|
+/// Package-manager caches must stay writable for confined builds. Only the
+/// MoonBit cache directory is writable; the registry is read-only and the
+/// credential-bearing `$HOME/.moon` root is never mounted read-write.
+fn worktree_cache_binds() -> String {
+  let home = match @env.get_env_var("HOME") {
+    Some(value) => value
+    None => ""
+  }
+  if home == "" {
+    return ""
+  }
+  let cache = shell_single_quote(home + "/.moon/cache")
+  let registry = shell_single_quote(home + "/.moon/registry")
+  "--bind-try " + cache + " " + cache + " " +
+  "--ro-bind-try " + registry + " " + registry + " "
 }
 
 ///|
@@ -16,6 +34,8 @@ fn worktree_confinement_command(command : String, cwd : String) -> String {
   quoted_cwd +
   " " +
   quoted_cwd +
+  " " +
+  worktree_cache_binds() +
   " --chdir " +
   quoted_cwd +
   " --dev-bind /dev /dev --proc /proc -- /bin/sh -c " +
@@ -46,7 +66,7 @@ async fn bwrap_available() -> Bool {
 ///|
 async fn team_confined_shell_command(
   run : @contracts.RunRecord,
-  machine_id : String,
+  machine_local : Bool,
   cwd : String,
   command : String,
 ) -> Result[String, String] {
@@ -59,7 +79,7 @@ async fn team_confined_shell_command(
     // visible there, so Team container commands fail closed in S3.
     return Err("team confinement is unavailable for environment runs")
   }
-  if machine_id != "" {
+  if !machine_local {
     return Err("team confinement is unavailable for remote workspaces")
   }
   if !bwrap_available() {
