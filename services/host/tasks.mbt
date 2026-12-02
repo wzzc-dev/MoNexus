@@ -55,6 +55,8 @@ async fn attach_run_fields(
   run_id : String,
   worktree_id~ : String = "",
   session_id~ : String = "",
+  exit_code~ : Int? = None,
+  summary~ : String = "",
 ) -> Result[@contracts.RunRecord, String] {
   state.mutex.acquire()
   let current = match state.store.get_run(run_id) {
@@ -76,6 +78,15 @@ async fn attach_run_fields(
       worktree_id
     },
     session_id: if session_id == "" { current.session_id } else { session_id },
+    exit_code: match exit_code {
+      Some(value) => value
+      None => current.exit_code
+    },
+    output_summary: if summary == "" {
+      current.output_summary
+    } else {
+      @contracts.redact_secrets(summary)
+    },
     updated_at: @contracts.format_rfc3339(@async.now()),
   }
   let outcome = state.append_run_event(
@@ -131,6 +142,7 @@ async fn transition_run(
   error_text~ : String = "",
   session_id~ : String = "",
   worktree_id~ : String = "",
+  exit_code~ : Int? = None,
 ) -> Result[@contracts.RunRecord, String] {
   state.mutex.acquire()
   let current = match state.store.get_run(run_id) {
@@ -181,6 +193,10 @@ async fn transition_run(
     last_error: safe_error,
     session_id: if session_id == "" { current.session_id } else { session_id },
     worktree_id: if worktree_id == "" { current.worktree_id } else { worktree_id },
+    exit_code: match exit_code {
+      Some(value) => value
+      None => current.exit_code
+    },
     started_at: if to == @contracts.RUN_STATUS_RUNNING &&
       current.started_at == "" {
       timestamp
@@ -842,6 +858,11 @@ async fn run_command_step(
   let output = truncate_output(
     result.stdout + result.stderr,
     RUN_OUTPUT_CAP,
+  )
+  let _ = attach_run_fields(
+    state,
+    run.id,
+    exit_code=Some(result.exit_code),
   )
   let _ = write_run_artifact(
     state,
