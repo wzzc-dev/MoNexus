@@ -226,6 +226,12 @@ pub const WORKSPACE_KIND_LOCAL : String = "local"
 pub const WORKSPACE_KIND_SSH : String = "ssh"
 
 ///|
+/// A workspace opened on a paired A1 runtime machine. The root is the
+/// primary-side absolute path; execution maps it onto the node's rooted
+/// workspace (see `runtime_agent_cwd`).
+pub const WORKSPACE_KIND_RUNTIME : String = "runtime"
+
+///|
 pub const WORKSPACE_STATE_AVAILABLE : String = "available"
 
 ///|

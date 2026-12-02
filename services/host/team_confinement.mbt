@@ -43,6 +43,24 @@ fn worktree_confinement_command(command : String, cwd : String) -> String {
 }
 
 ///|
+/// Runtime confinement is evaluated on the node. The primary does not know
+/// the node-absolute cwd, so the wrapper asks the node shell for it. A node
+/// without bwrap fails with a non-zero status; there is no unconfined
+/// fallback. Cache binds are intentionally omitted because the node's HOME is
+/// not the primary's; a verify command that needs a writable build cache must
+/// add it explicitly and pass review.
+fn runtime_worktree_confinement_command(command : String) -> String {
+  "cwd=\"$(pwd -P)\"; " +
+  "if ! command -v bwrap >/dev/null 2>&1; then " +
+  "echo 'worktree_confinement_unavailable: bwrap is required for Team Runs' >&2; " +
+  "exit 127; fi; " +
+  "exec bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts " +
+  "--ro-bind / / --tmpfs /tmp --bind \"$cwd\" \"$cwd\" " +
+  "--chdir \"$cwd\" --dev-bind /dev /dev --proc /proc -- /bin/sh -c " +
+  shell_single_quote(command)
+}
+
+///|
 async fn bwrap_available() -> Bool {
   let result = @async.with_timeout_opt(
     2_000,
@@ -88,4 +106,21 @@ async fn team_confined_shell_command(
     )
   }
   Ok(worktree_confinement_command(command, cwd))
+}
+
+///|
+/// Team confinement for a Run executing on an A1 runtime node. Environment
+/// container execution remains fail-closed; the node shell wraps the command
+/// in bwrap and exits non-zero when the sandbox is unavailable.
+pub fn team_confined_runtime_shell_command(
+  run : @contracts.RunRecord,
+  command : String,
+) -> Result[String, String] {
+  if run.team_id == "" {
+    return Ok(command)
+  }
+  if run.environment_id != "" {
+    return Err("team confinement is unavailable for environment runs")
+  }
+  Ok(runtime_worktree_confinement_command(command))
 }

@@ -79,6 +79,38 @@ fn sched_seed_local_machine(
 }
 
 ///|
+fn sched_seed_machine_of_kind(
+  state : HostState,
+  machine_id : String,
+  kind : String,
+) -> Unit raise {
+  let record : @contracts.MachineRecord = {
+    id: machine_id,
+    kind,
+    name: "scheduler " + kind + " machine",
+    host: if kind == @contracts.MACHINE_KIND_LOCAL { "localhost" } else { "node" },
+    port: 0,
+    user: "",
+    identity: "",
+    use_ssh_config: false,
+    host_key_policy: @contracts.MACHINE_HOST_KEY_POLICY_ACCEPT_NEW,
+    known_hosts_file: "",
+    status: @contracts.MACHINE_STATUS_ONLINE,
+    profile: None,
+    ssh_effective: Map([]),
+    ssh_effective_error: "",
+    last_seen: "",
+    last_error: "",
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  }
+  match state.store.put_machine(record) {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed " + kind + " machine: " + message)
+  }
+}
+
+///|
 async fn sched_seed_agent(
   state : HostState,
   bot_id : String,
@@ -352,6 +384,29 @@ async test "registered local machine workspaces schedule Team Tasks" {
   for event in blocked {
     assert_true(!event.payload.stringify().contains("remote Team execution"))
   }
+  state.store.close()
+}
+
+///|
+async test "runtime machines are Team-executable while SSH stays fail closed" {
+  let state = host_test_state(
+    "/tmp/monexus-host-team-sched-runtime-kind-test", false,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  let runtime_id = "mch_01TEST00000000000000000002"
+  let ssh_id = "mch_01TEST00000000000000000003"
+  sched_seed_machine_of_kind(
+    state, runtime_id, @contracts.MACHINE_KIND_RUNTIME,
+  ) catch {
+    error => fail(error.to_string())
+  }
+  sched_seed_machine_of_kind(state, ssh_id, @contracts.MACHINE_KIND_SSH) catch {
+    error => fail(error.to_string())
+  }
+  assert_true(machine_id_is_team_executable_locked(state, ""))
+  assert_true(machine_id_is_team_executable_locked(state, runtime_id))
+  assert_true(!machine_id_is_team_executable_locked(state, ssh_id))
   state.store.close()
 }
 

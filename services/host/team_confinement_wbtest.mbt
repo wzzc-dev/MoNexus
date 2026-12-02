@@ -56,6 +56,30 @@ test "worktree confinement keeps build caches writable without exposing credenti
 }
 
 ///|
+test "runtime Team confinement resolves the node cwd and has no unconfined fallback" {
+  let wrapper = runtime_worktree_confinement_command("echo 'node' > result.txt")
+  assert_true(wrapper.contains("cwd=\"$(pwd -P)\""))
+  assert_true(wrapper.contains("command -v bwrap"))
+  assert_true(wrapper.contains("exit 127"))
+  assert_true(wrapper.contains("--bind \"$cwd\" \"$cwd\""))
+  assert_true(wrapper.contains("--chdir \"$cwd\""))
+  assert_true(wrapper.contains("'echo '\\''node'\\'' > result.txt'"))
+  let run = confinement_test_run("tm_01TEST00000000000000000000")
+  match team_confined_runtime_shell_command(run, "true") {
+    Ok(value) => assert_true(value.contains("bwrap"))
+    Err(message) => fail("runtime Team confinement rejected a plain Run: " + message)
+  }
+  let environment_run = {
+    ..run,
+    environment_id: "env_01TEST00000000000000000000",
+  }
+  match team_confined_runtime_shell_command(environment_run, "true") {
+    Ok(_) => fail("environment Team Run must fail closed")
+    Err(_) => assert_true(true)
+  }
+}
+
+///|
 async test "non-team runs keep the original command" {
   let run = confinement_test_run("")
   let result = match

@@ -213,6 +213,88 @@ async fn workspace_io_error(
 // ---------------------------------------------------------------------------
 
 ///|
+/// Validate an A1 runtime workspace root on the node before recording it.
+/// Runtime git workspaces are rejected in S3: the node's git binding is
+/// rooted at its whole workspace, so a worktree path outside that root would
+/// escape confinement. A non-git root is the honest subset the scheduler can
+/// execute without pretending worktree isolation exists.
+async fn validate_runtime_workspace_root(
+  state : HostState,
+  machine_id : String,
+  root : String,
+) -> Result[String, @contracts.RpcError] {
+  if !root.has_prefix("/") {
+    return Err(workspace_invalid("runtime workspace root must be absolute"))
+  }
+  let machine = match runtime_machine_for(state, machine_id) {
+    Ok(value) => value
+    Err(message) =>
+      return Err(
+        @contracts.workspace_error(
+          @contracts.WORKSPACE_ERR_UNREACHABLE,
+          message,
+        ),
+      )
+  }
+  let mapped = match runtime_cwd_for(state, root) {
+    Ok(value) => value
+    Err(message) => return Err(workspace_invalid(message))
+  }
+  let stat = match machine.fs_stat(path=mapped) {
+    Ok(value) => value
+    Err(error) =>
+      return Err(
+        @contracts.workspace_error(
+          if error.code == @contracts.ERR_INVALID_PARAMS {
+            @contracts.WORKSPACE_ERR_INVALID
+          } else {
+            @contracts.WORKSPACE_ERR_UNREACHABLE
+          },
+          "cannot stat runtime workspace root: " + error.message,
+        ),
+      )
+  }
+  let object = match @contracts.as_object(stat) {
+    Some(value) => value
+    None =>
+      return Err(
+        @contracts.workspace_error(
+          @contracts.WORKSPACE_ERR_UNREACHABLE,
+          "runtime workspace stat returned a non-object",
+        ),
+      )
+  }
+  if @contracts.string_field_or(object, "kind", "") != "dir" {
+    return Err(
+      @contracts.workspace_error(
+        @contracts.WORKSPACE_ERR_INVALID,
+        "runtime workspace root is not a directory",
+      ),
+    )
+  }
+  let git_path = if mapped == "" { ".git" } else { mapped + "/.git" }
+  match machine.fs_stat(path=git_path) {
+    Ok(_) =>
+      return Err(
+        @contracts.workspace_error(
+          @contracts.WORKSPACE_ERR_UNSUPPORTED,
+          "runtime git workspaces are not supported in S3; open a non-git root",
+        ),
+      )
+    Err(error) =>
+      if error.code != @contracts.ERR_INVALID_PARAMS {
+        return Err(
+          @contracts.workspace_error(
+            @contracts.WORKSPACE_ERR_UNREACHABLE,
+            "cannot check runtime workspace git state: " + error.message,
+          ),
+        )
+      }
+  }
+  Ok(root)
+}
+
+///|
 async fn handle_workspace_open(
   state : HostState,
   sink : Sink,
@@ -233,16 +315,46 @@ async fn handle_workspace_open(
       return
     }
   }
-  let provider = match open_provider(state, machine_id, root) {
-    Ok(value) => value
-    Err(error) => {
-      workspace_io_error(state, sink, request, client_request_id, error)
-      return
-    }
+  let machine_kind = machine_kind_of(state, machine_id)
+  if machine_id != "" && machine_kind == "" {
+    workspace_io_error(
+      state,
+      sink,
+      request,
+      client_request_id,
+      workspace_not_found("machine not found"),
+    )
+    return
   }
-  let kind = match provider {
-    @workspace.WorkspaceProvider::Local(_) => @contracts.WORKSPACE_KIND_LOCAL
-    @workspace.WorkspaceProvider::Ssh(_) => @contracts.WORKSPACE_KIND_SSH
+  let runtime_kind = machine_kind == @contracts.MACHINE_KIND_RUNTIME
+  let mut resolved_root = root
+  let mut kind = @contracts.WORKSPACE_KIND_LOCAL
+  let mut is_git = false
+  let mut git_root = ""
+  if runtime_kind {
+    resolved_root = match validate_runtime_workspace_root(state, machine_id, root) {
+      Ok(value) => value
+      Err(error) => {
+        workspace_io_error(state, sink, request, client_request_id, error)
+        return
+      }
+    }
+    kind = @contracts.WORKSPACE_KIND_RUNTIME
+  } else {
+    let provider = match open_provider(state, machine_id, root) {
+      Ok(value) => value
+      Err(error) => {
+        workspace_io_error(state, sink, request, client_request_id, error)
+        return
+      }
+    }
+    kind = match provider {
+      @workspace.WorkspaceProvider::Local(_) => @contracts.WORKSPACE_KIND_LOCAL
+      @workspace.WorkspaceProvider::Ssh(_) => @contracts.WORKSPACE_KIND_SSH
+    }
+    resolved_root = provider.root()
+    is_git = provider.is_git()
+    git_root = provider.git_root()
   }
   let now = @async.now()
   let timestamp = @contracts.format_rfc3339(now)
@@ -251,7 +363,7 @@ async fn handle_workspace_open(
     Ok(records) => {
       let mut found : @contracts.WorkspaceRecord? = None
       for record in records {
-        if record.machine_id == machine_id && record.root == provider.root() {
+        if record.machine_id == machine_id && record.root == resolved_root {
           found = Some(record)
           break
         }
@@ -277,10 +389,10 @@ async fn handle_workspace_open(
         id: @contracts.new_id("wsp", now),
         machine_id,
         kind,
-        root: provider.root(),
-        name: workspace_row_name(root),
-        git_root: provider.git_root(),
-        is_git: provider.is_git(),
+        root: resolved_root,
+        name: workspace_row_name(resolved_root),
+        git_root,
+        is_git,
         state: @contracts.WORKSPACE_STATE_AVAILABLE,
         created_at: timestamp,
         updated_at: timestamp,

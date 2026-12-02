@@ -2808,6 +2808,20 @@ async fn run_exec_checked(
     Ok(value) => value
     Err(message) => return Err(message)
   }
+  if machine_kind_of(state, workspace.machine_id) == @contracts.MACHINE_KIND_RUNTIME {
+    let confined = match
+      team_confined_runtime_shell_command(run, command) {
+      Ok(value) => value
+      Err(message) => return Err(message)
+    }
+    return runtime_exec_checked(
+      state,
+      workspace.machine_id,
+      confined,
+      cwd,
+      timeout_s,
+    )
+  }
   let provider = match open_provider(state, workspace.machine_id, workspace.root) {
     Ok(value) => value
     Err(error) => return Err(error.message)
