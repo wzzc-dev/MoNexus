@@ -115,7 +115,10 @@ pub fn task_transition_allowed(from : String, to : String) -> Bool {
   match from {
     "draft" =>
       to == TASK_STATUS_PLANNED || to == TASK_STATUS_READY
-    "planned" => to == TASK_STATUS_READY || to == TASK_STATUS_RUNNING
+    "planned" =>
+      to == TASK_STATUS_READY ||
+      to == TASK_STATUS_RUNNING ||
+      to == TASK_STATUS_BLOCKED
     "ready" => to == TASK_STATUS_RUNNING
     "running" =>
       to == TASK_STATUS_WAITING_APPROVAL ||

@@ -2812,7 +2812,12 @@ async fn run_exec_checked(
     Ok(value) => value
     Err(error) => return Err(error.message)
   }
-  match provider.exec(command, cwd~, timeout_seconds=timeout_s) {
+  let confined = match
+    team_confined_shell_command(run, workspace.machine_id, cwd, command) {
+    Ok(value) => value
+    Err(message) => return Err(message)
+  }
+  match provider.exec(confined, cwd~, timeout_seconds=timeout_s) {
     Ok(result) =>
       Ok({
         exit_code: result.exit_code,

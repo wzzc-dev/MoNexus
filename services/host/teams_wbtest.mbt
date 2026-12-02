@@ -91,6 +91,8 @@ fn teams_host_events(
 
 async fn teams_host_seed_org(
   state : HostState,
+  auto~ : Bool = false,
+  verify~ : Array[String] = [],
 ) -> (String, String, String, String) raise {
   let now = "2026-12-01T00:00:00Z"
   let project_id = @contracts.new_project_id(8_000L)
@@ -99,7 +101,7 @@ async fn teams_host_seed_org(
     name="Team Lite project",
     repo_url="",
     default_branch="main",
-    verify=[],
+    verify~,
     created_at=now,
   )
   state.mutex.acquire()
@@ -123,18 +125,33 @@ async fn teams_host_seed_org(
       org_id=@contracts.ORG_LOCAL,
       name="Team Lead",
       created_at=now,
+      create_policy=if auto {
+        @contracts.BOT_CREATE_POLICY_AUTO
+      } else {
+        @contracts.BOT_CREATE_POLICY_ASK
+      },
     ),
     @contracts.BotRecord::new(
       id=builder,
       org_id=@contracts.ORG_LOCAL,
       name="Team Builder",
       created_at=now,
+      create_policy=if auto {
+        @contracts.BOT_CREATE_POLICY_AUTO
+      } else {
+        @contracts.BOT_CREATE_POLICY_ASK
+      },
     ),
     @contracts.BotRecord::new(
       id=reviewer,
       org_id=@contracts.ORG_LOCAL,
       name="Team Reviewer",
       created_at=now,
+      create_policy=if auto {
+        @contracts.BOT_CREATE_POLICY_AUTO
+      } else {
+        @contracts.BOT_CREATE_POLICY_ASK
+      },
     ),
   ]
   state.mutex.acquire()
@@ -1953,9 +1970,14 @@ async test "Plan approval cancels and keeps Tasks in one transaction" {
     team_id=team.id,
     plan_id=v1.id,
     plan_node_id="n2",
+    budget_reservation_id="brs_01TEST00000000000000000002",
     plan_version=v1.version,
   )
-  let run = { ..run_base, status: @contracts.RUN_STATUS_RUNNING }
+  let run = {
+    ..run_base,
+    status: @contracts.RUN_STATUS_RUNNING,
+    started_at: @contracts.format_rfc3339(@async.now()),
+  }
   state.mutex.acquire()
   let run_event = state.append_run_event(
     @contracts.EVENT_RUN_STARTED,
@@ -1967,6 +1989,32 @@ async test "Plan approval cancels and keeps Tasks in one transaction" {
   match run_event {
     Ok(_) => ()
     Err(message) => fail("cannot seed active Run: " + message)
+  }
+  let reservation = @contracts.BudgetReservation::new(
+    id="brs_01TEST00000000000000000002",
+    team_id=team.id,
+    plan_id=v1.id,
+    plan_version=v1.version,
+    plan_node_id="n2",
+    task_id=cancel_task.id,
+    run_id=run.id,
+    stable_key="replan-cancel/" + run.id,
+    reserved=@contracts.BudgetUsage::new(wall_ms=120_000L),
+    created_at="2026-12-01T00:20:00Z",
+  )
+  state.mutex.acquire()
+  let reservation_ok = state.store.record_budget_reservation_event(
+    state.next_envelope(
+      @contracts.EVENT_BUDGET_RESERVED,
+      "budget/" + reservation.id,
+      reservation.to_json(),
+    ),
+    reservation,
+  )
+  state.mutex.release()
+  match reservation_ok {
+    Ok(_) => ()
+    Err(message) => fail("cannot seed reservation: " + message)
   }
   let (v2, decision_v2) = teams_host_propose_cid(
     state,
@@ -2015,6 +2063,24 @@ async test "Plan approval cancels and keeps Tasks in one transaction" {
     }
     _ => fail("active Run was not cancelled by replan")
   }
+  let settled = match state.store.get_budget_reservation(reservation.id) {
+    Ok(Some(value)) => value
+    _ => fail("cancelled Run's reservation disappeared")
+  }
+  assert_eq(settled.status, @contracts.BUDGET_RESERVATION_STATUS_SETTLED)
+  assert_true(settled.actual.wall_ms > 0L)
+  assert_true(settled.actual.wall_ms <= reservation.reserved.wall_ms)
+  // Replan settlement is idempotent: a second pass keeps the same actual.
+  let cancelled_run = match state.store.get_run(run.id) {
+    Ok(Some(value)) => value
+    _ => fail("cancelled Run disappeared")
+  }
+  settle_team_run_budget(state, cancelled_run)
+  let settled_again = match state.store.get_budget_reservation(reservation.id) {
+    Ok(Some(value)) => value
+    _ => fail("settled reservation disappeared")
+  }
+  assert_eq(settled_again.actual.wall_ms, settled.actual.wall_ms)
   match state.store.get_plan(v1.id) {
     Ok(Some(value)) => assert_eq(value.status, @contracts.PLAN_STATUS_SUPERSEDED)
     _ => fail("previous Plan was not superseded")
