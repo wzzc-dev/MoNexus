@@ -5,93 +5,6 @@
 /// the same docker argv.
 
 ///|
-/// Consume one escape sequence starting at `start` (an ESC character) and
-/// return the index of the next character to process. CSI sequences run to
-/// their final byte, OSC sequences to BEL or `ESC \`; an unterminated sequence
-/// swallows the rest of the chunk. Printable payload is never re-emitted.
-fn skip_escape(text : String, start : Int) -> Int {
-  let mut index = start + 1
-  if index >= text.length() {
-    return index
-  }
-  let introducer = match text.get_char(index) {
-    Some(value) => value.to_int()
-    None => return text.length()
-  }
-  if introducer == 91 {
-    // CSI: ESC [ ... final-byte(0x40..0x7e)
-    index = index + 1
-    while index < text.length() {
-      let code = match text.get_char(index) {
-        Some(value) => value.to_int()
-        None => return text.length()
-      }
-      if code >= 64 && code <= 126 {
-        return index + 1
-      }
-      index = index + 1
-    }
-    return text.length()
-  }
-  if introducer == 93 {
-    // OSC: ESC ] ... (BEL | ESC \)
-    index = index + 1
-    while index < text.length() {
-      let code = match text.get_char(index) {
-        Some(value) => value.to_int()
-        None => return text.length()
-      }
-      if code == 7 {
-        return index + 1
-      }
-      if code == 27 {
-        let next = index + 1
-        if next < text.length() &&
-          text.get_char(next) == Some('\\') {
-          return next + 1
-        }
-        return index + 1
-      }
-      index = index + 1
-    }
-    return text.length()
-  }
-  // A two-character escape (ESC followed by one byte): consume both.
-  (start + 2).min(text.length())
-}
-
-///|
-pub fn sanitize_terminal(text : String) -> String {
-  let out = StringBuilder()
-  let mut index = 0
-  while index < text.length() {
-    let ch = match text.get_char(index) {
-      Some(value) => value
-      None => break
-    }
-    let code = ch.to_int()
-    if code == 27 {
-      index = skip_escape(text, index)
-      continue
-    }
-    if code == 13 {
-      out.write_char('\n')
-      index = index + 1
-      continue
-    }
-    if code == 7 || code == 8 {
-      index = index + 1
-      continue
-    }
-    if code == 10 || code == 9 || code >= 32 {
-      out.write_char(ch)
-    }
-    index = index + 1
-  }
-  out.to_string()
-}
-
-///|
 fn terminal_argv(
   identity : @docker.EnvironmentIdentity,
   command : String,
@@ -117,8 +30,7 @@ async fn pump_local_pty(
     let chunk = pty.read_some() catch { _ => break }
     match chunk {
       Some(bytes) => {
-        let text = @utf8.decode_lossy(bytes[:], ignore_bom=false)
-        let clean = sanitize_terminal(text)
+        let clean = @utf8.decode_lossy(bytes[:], ignore_bom=false)
         if clean != "" {
           output.put(@workspace.TerminalEvent::Data(clean)) catch {
             _ => break

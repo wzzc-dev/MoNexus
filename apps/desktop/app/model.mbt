@@ -4505,7 +4505,11 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
         RouteBot(id) =>
           if bot_by_id(bots, id) is Some(_) {
             page = BotDetail
-            bot_tab = BotHome
+            // A Bot.list refresh must not bounce the user out of the tab they
+            // are reading. Only route changes reset the tab to Home.
+            if !(model.page == BotDetail && model.selected_bot == id) {
+              bot_tab = BotHome
+            }
             route_target = RouteBot(id)
             route_note = ""
           } else if id != "" {
@@ -7105,6 +7109,7 @@ pub fn update_full(model : Model, msg : Msg) -> (Model, Array[MachineCommand]) {
             content,
             dirty: false,
             busy: false,
+            message: "",
           },
         },
         none,

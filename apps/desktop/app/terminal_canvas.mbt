@@ -229,7 +229,10 @@ fn terminal_paint_row(
     let span = spans[span_index]
     if span.text != "" {
       let span_x = x + span_col.to_double() * cell_width
-      let span_width = span.width.to_double() * cell_width
+      // The grid stays cell-exact, but the glyph run needs a little right-side
+      // slack: Skia clips a TextRun to its frame, and antialiased side bearings
+      // can extend past the nominal advance of the last cell.
+      let span_width = span.width.to_double() * cell_width + 2.0
       @views.draw_text(
         ctx,
         @core.TextRun::new(

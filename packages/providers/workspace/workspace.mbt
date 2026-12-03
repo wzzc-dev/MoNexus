@@ -1106,86 +1106,6 @@ pub async fn WorkspaceProvider::remove_worktree(
 // ---------------------------------------------------------------------------
 
 ///|
-/// Strip ANSI/VT control sequences and turn carriage returns into line
-/// breaks, so the desktop can show the line-oriented V0.1 transcript without
-/// a full terminal grid.
-pub fn sanitize_terminal(text : String) -> String {
-  let mut out = ""
-  let mut index = 0
-  let length = text.length()
-  while index < length {
-    let ch = match text.get_char(index) {
-      Some(value) => value
-      None => break
-    }
-    let code = ch.to_int()
-    if code == 27 {
-      index = index + 1
-      if index < length {
-        match text.get_char(index) {
-          Some(next) =>
-            if next.to_int() == 91 {
-              index = index + 1
-              while index < length {
-                match text.get_char(index) {
-                  Some(inner) => {
-                    index = index + 1
-                    let c = inner.to_int()
-                    if c >= 64 && c <= 126 {
-                      break
-                    }
-                  }
-                  None => break
-                }
-              }
-            } else if next.to_int() == 93 {
-              index = index + 1
-              let mut done = false
-              while index < length && !done {
-                match text.get_char(index) {
-                  Some(inner) => {
-                    let c = inner.to_int()
-                    index = index + 1
-                    if c == 7 {
-                      done = true
-                    } else if c == 27 {
-                      index = index + 1
-                      done = true
-                    }
-                  }
-                  None => break
-                }
-              }
-            } else {
-              index = index + 1
-            }
-          None => ()
-        }
-      }
-      continue
-    }
-    if code == 13 {
-      out = out + "\n"
-      index = index + 1
-      continue
-    }
-    if code == 7 {
-      index = index + 1
-      continue
-    }
-    if code == 8 {
-      index = index + 1
-      continue
-    }
-    if code == 10 || code == 9 || code >= 32 {
-      out = out + ch.to_string()
-    }
-    index = index + 1
-  }
-  out
-}
-
-///|
 async fn run_local_terminal(
   ws : LocalWorkspace,
   command : String,
@@ -1220,8 +1140,7 @@ async fn run_local_terminal(
         let chunk = pty.read_some() catch { _ => break }
         match chunk {
           Some(bytes) => {
-            let text = @utf8.decode_lossy(bytes[:], ignore_bom=false)
-            let clean = sanitize_terminal(text)
+            let clean = @utf8.decode_lossy(bytes[:], ignore_bom=false)
             if clean != "" {
               output.put(Data(clean)) catch { _ => break }
             }
@@ -1370,8 +1289,7 @@ pub async fn run_ssh_pty_terminal(
         }
         match chunk {
           Some(bytes) => {
-            let text = @utf8.decode_lossy(bytes[:], ignore_bom=false)
-            let clean = sanitize_terminal(text)
+            let clean = @utf8.decode_lossy(bytes[:], ignore_bom=false)
             if clean != "" {
               output.put(Data(clean)) catch { _ => break }
             }
@@ -1423,8 +1341,8 @@ async fn run_ssh_terminal(
 
 ///|
 /// Run one terminal session until the child exits or `Close` is queued.
-/// Output events are sanitized and line-oriented; the host keeps the
-/// transcript and cursor.
+/// Output events preserve the PTY bytes the desktop VT emulator consumes;
+/// the host keeps the transcript and cursor.
 pub async fn WorkspaceProvider::run_terminal(
   self : WorkspaceProvider,
   session_name : String,

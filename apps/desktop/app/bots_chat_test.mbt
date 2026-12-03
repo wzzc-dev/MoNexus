@@ -238,6 +238,21 @@ test "P1 bot.list and chat.list results parse into typed projections" {
 }
 
 ///|
+test "a Bot.list refresh keeps the selected Bot tab" {
+  let bot = p1_bot("bot_a", "Ada", ["claude-code"])
+  let (opened, _) = update_full(
+    update(Model::new(), BotsLoaded([bot])),
+    SelectBotTab(BotAgents),
+  )
+  assert_true(opened.page == BotDetail)
+  assert_true(opened.bot_tab == BotAgents)
+  let refreshed = update(opened, BotsLoaded([bot]))
+  assert_true(refreshed.page == BotDetail)
+  assert_eq(refreshed.selected_bot, "bot_a")
+  assert_true(refreshed.bot_tab == BotAgents)
+}
+
+///|
 test "opening a Chat loads messages and appends chat.read cursor without duplicates" {
   let bot = p1_bot("bot_a", "Ada", ["claude-code"])
   let detail = p1_chat_detail(

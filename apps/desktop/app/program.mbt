@@ -172,8 +172,85 @@ pub fn program_with_preferences(
     for command in team_cockpit_commands(model) {
       commands.push(command)
     }
+    for command in shell_shortcut_commands(model) {
+      commands.push(command)
+    }
     commands
   })
+}
+
+///|
+/// Shell shortcuts advertised in the top bar. Both the macOS meta chord and
+/// the Windows/Linux control chord dispatch the same action, matching the
+/// other global commands in this package.
+pub fn shell_shortcut_commands(
+  model : Model,
+) -> Array[@core.ProgramCommand[Msg]] {
+  let commands : Array[@core.ProgramCommand[Msg]] = []
+  let shortcuts : Array[@core.KeyModifiers] = [
+    @core.KeyModifiers::new(meta=true),
+  ]
+  if !terminal_surface_focused(model) {
+    // Ctrl+N and Ctrl+K are terminal control bytes. Keep the Windows/Linux
+    // chords for the shell, but let a focused PTY receive them unchanged.
+    shortcuts.push(@core.KeyModifiers::new(control=true))
+  }
+  for modifiers in shortcuts {
+    commands.push(
+      @core.ProgramCommand::new(
+        command=@core.ActionCommand::new(
+          intent=@core.Activate,
+          label=tr(model.lang, "New Chat", "新对话"),
+          shortcut=Some(@core.KeyboardShortcut::new(key="n", modifiers~)),
+          group=tr(model.lang, "Navigation", "导航"),
+          description=tr(
+            model.lang,
+            "Start a new chat.",
+            "开始一段新对话。",
+          ),
+        ),
+        message=NewChat,
+      ),
+    )
+    commands.push(
+      @core.ProgramCommand::new(
+        command=@core.ActionCommand::new(
+          intent=@core.Activate,
+          label=tr(model.lang, "Search", "搜索"),
+          shortcut=Some(@core.KeyboardShortcut::new(key="k", modifiers~)),
+          group=tr(model.lang, "Navigation", "导航"),
+          description=tr(
+            model.lang,
+            "Open search.",
+            "打开搜索。",
+          ),
+        ),
+        message=SelectPage(Search),
+      ),
+    )
+  }
+  commands.push(
+    @core.ProgramCommand::new(
+      command=@core.ActionCommand::new(
+        intent=@core.Activate,
+        label=tr(model.lang, "Toggle Floating Workspace", "切换浮岛"),
+        shortcut=Some(
+          @core.KeyboardShortcut::new(
+            key="Space",
+            modifiers=@core.KeyModifiers::new(alt=true),
+          ),
+        ),
+        group=tr(model.lang, "Navigation", "导航"),
+        description=tr(
+          model.lang,
+          "Open or close the floating workspace.",
+          "打开或关闭浮岛工作区。",
+        ),
+      ),
+      message=ToggleFloatWorkspace,
+    ),
+  )
+  commands
 }
 
 ///|
