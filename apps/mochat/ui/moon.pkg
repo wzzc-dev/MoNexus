@@ -1,0 +1,15 @@
+import {
+  "wzzc-dev/moui/views",
+  "wzzc-dev/moui/views/style",
+  "wzzc-dev/moui/core",
+  "wzzc-dev/moui",
+  "monexus/mochat/core" @model,
+}
+
+supported_targets = "native"
+
+options(
+  targets: { },
+)
+
+max_concurrent_tests = 1

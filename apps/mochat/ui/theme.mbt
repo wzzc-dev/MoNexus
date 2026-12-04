@@ -1,0 +1,444 @@
+///|
+/// MoChat visual system: a WeChat-inspired shell for MoNexus.
+///
+/// The structure follows WeChat desktop: a dark 64pt navigation rail, a
+/// 288pt conversation/contact list, and a light work surface. Accent green is
+/// reserved for presence, selection and the send action. Every colour used by
+/// a view comes from the resolved `Palette`; no view names a hex value.
+
+///|
+fn rgb8(r : Int32, g : Int32, b : Int32) -> @core.Color {
+  @core.Color::rgba(
+    r=r.to_double() / 255.0,
+    g=g.to_double() / 255.0,
+    b=b.to_double() / 255.0,
+    a=1.0,
+  )
+}
+
+///|
+priv struct Palette {
+  frame : @core.Color
+  rail : @core.Color
+  rail_hover : @core.Color
+  rail_active : @core.Color
+  rail_icon : @core.Color
+  rail_icon_active : @core.Color
+  list_bg : @core.Color
+  list_header : @core.Color
+  list_hover : @core.Color
+  list_selected : @core.Color
+  main_bg : @core.Color
+  header_bg : @core.Color
+  surface : @core.Color
+  surface_alt : @core.Color
+  detail_bg : @core.Color
+  bubble_in : @core.Color
+  bubble_out : @core.Color
+  bubble_out_text : @core.Color
+  text : @core.Color
+  muted : @core.Color
+  dim : @core.Color
+  line : @core.Color
+  accent : @core.Color
+  on_accent : @core.Color
+  danger : @core.Color
+  warning : @core.Color
+  success : @core.Color
+  search_bg : @core.Color
+  chip_bg : @core.Color
+  system_bg : @core.Color
+  is_dark : Bool
+}
+
+///|
+fn palette_for(mode : ThemeMode) -> Palette {
+  match mode {
+    ThemeMode::Light => {
+      let text = rgb8(22, 22, 22)
+      {
+        frame: rgb8(245, 245, 245),
+        rail: rgb8(43, 43, 43),
+        rail_hover: rgb8(54, 54, 54),
+        rail_active: rgb8(58, 58, 58),
+        rail_icon: rgb8(154, 154, 154),
+        rail_icon_active: rgb8(255, 255, 255),
+        list_bg: rgb8(247, 247, 247),
+        list_header: rgb8(247, 247, 247),
+        list_hover: rgb8(236, 236, 236),
+        list_selected: rgb8(226, 226, 226),
+        main_bg: rgb8(245, 245, 245),
+        header_bg: rgb8(245, 245, 245),
+        surface: rgb8(255, 255, 255),
+        surface_alt: rgb8(250, 250, 250),
+        detail_bg: rgb8(242, 242, 242),
+        bubble_in: rgb8(255, 255, 255),
+        bubble_out: rgb8(149, 236, 105),
+        bubble_out_text: rgb8(12, 18, 10),
+        text,
+        muted: rgb8(107, 107, 107),
+        dim: rgb8(156, 156, 156),
+        line: rgb8(226, 226, 226),
+        accent: rgb8(7, 193, 96),
+        on_accent: rgb8(255, 255, 255),
+        danger: rgb8(250, 81, 81),
+        warning: rgb8(250, 157, 59),
+        success: rgb8(7, 193, 96),
+        search_bg: rgb8(231, 231, 231),
+        chip_bg: rgb8(228, 228, 228),
+        system_bg: rgb8(218, 218, 218),
+        is_dark: false,
+      }
+    }
+    ThemeMode::Dark => {
+      let text = rgb8(232, 232, 232)
+      {
+        frame: rgb8(17, 17, 17),
+        rail: rgb8(30, 30, 30),
+        rail_hover: rgb8(42, 42, 42),
+        rail_active: rgb8(50, 50, 50),
+        rail_icon: rgb8(140, 140, 140),
+        rail_icon_active: rgb8(255, 255, 255),
+        list_bg: rgb8(34, 34, 34),
+        list_header: rgb8(34, 34, 34),
+        list_hover: rgb8(45, 45, 45),
+        list_selected: rgb8(54, 54, 54),
+        main_bg: rgb8(20, 20, 20),
+        header_bg: rgb8(26, 26, 26),
+        surface: rgb8(38, 38, 38),
+        surface_alt: rgb8(44, 44, 44),
+        detail_bg: rgb8(30, 30, 30),
+        bubble_in: rgb8(44, 44, 44),
+        bubble_out: rgb8(62, 181, 117),
+        bubble_out_text: rgb8(10, 26, 16),
+        text,
+        muted: rgb8(160, 160, 160),
+        dim: rgb8(118, 118, 118),
+        line: rgb8(51, 51, 51),
+        accent: rgb8(7, 193, 96),
+        on_accent: rgb8(255, 255, 255),
+        danger: rgb8(255, 104, 104),
+        warning: rgb8(255, 176, 84),
+        success: rgb8(7, 193, 96),
+        search_bg: rgb8(50, 50, 50),
+        chip_bg: rgb8(52, 52, 52),
+        system_bg: rgb8(58, 58, 58),
+        is_dark: true,
+      }
+    }
+  }
+}
+
+///|
+let palette_state : Ref[Palette] = Ref(palette_for(ThemeMode::Light))
+
+///|
+fn apply_theme_mode(mode : ThemeMode) -> Unit {
+  palette_state.val = palette_for(mode)
+}
+
+///|
+fn ui_frame() -> @core.Color {
+  palette_state.val.frame
+}
+
+///|
+fn ui_rail() -> @core.Color {
+  palette_state.val.rail
+}
+
+///|
+fn ui_rail_hover() -> @core.Color {
+  palette_state.val.rail_hover
+}
+
+///|
+fn ui_rail_active() -> @core.Color {
+  palette_state.val.rail_active
+}
+
+///|
+fn ui_rail_icon() -> @core.Color {
+  palette_state.val.rail_icon
+}
+
+///|
+fn ui_rail_icon_active() -> @core.Color {
+  palette_state.val.rail_icon_active
+}
+
+///|
+fn ui_list_bg() -> @core.Color {
+  palette_state.val.list_bg
+}
+
+///|
+fn ui_list_header() -> @core.Color {
+  palette_state.val.list_header
+}
+
+///|
+fn ui_list_hover() -> @core.Color {
+  palette_state.val.list_hover
+}
+
+///|
+fn ui_list_selected() -> @core.Color {
+  palette_state.val.list_selected
+}
+
+///|
+fn ui_main_bg() -> @core.Color {
+  palette_state.val.main_bg
+}
+
+///|
+fn ui_header_bg() -> @core.Color {
+  palette_state.val.header_bg
+}
+
+///|
+fn ui_surface() -> @core.Color {
+  palette_state.val.surface
+}
+
+///|
+fn ui_detail_bg() -> @core.Color {
+  palette_state.val.detail_bg
+}
+
+///|
+fn ui_bubble_in() -> @core.Color {
+  palette_state.val.bubble_in
+}
+
+///|
+fn ui_bubble_out() -> @core.Color {
+  palette_state.val.bubble_out
+}
+
+///|
+fn ui_bubble_out_text() -> @core.Color {
+  palette_state.val.bubble_out_text
+}
+
+///|
+fn ui_text() -> @core.Color {
+  palette_state.val.text
+}
+
+///|
+fn ui_muted() -> @core.Color {
+  palette_state.val.muted
+}
+
+///|
+fn ui_dim() -> @core.Color {
+  palette_state.val.dim
+}
+
+///|
+fn ui_line() -> @core.Color {
+  palette_state.val.line
+}
+
+///|
+fn ui_accent() -> @core.Color {
+  palette_state.val.accent
+}
+
+///|
+fn ui_on_accent() -> @core.Color {
+  palette_state.val.on_accent
+}
+
+///|
+fn ui_danger() -> @core.Color {
+  palette_state.val.danger
+}
+
+///|
+fn ui_warning() -> @core.Color {
+  palette_state.val.warning
+}
+
+///|
+fn ui_success() -> @core.Color {
+  palette_state.val.success
+}
+
+///|
+fn ui_search_bg() -> @core.Color {
+  palette_state.val.search_bg
+}
+
+///|
+fn ui_chip_bg() -> @core.Color {
+  palette_state.val.chip_bg
+}
+
+///|
+fn ui_system_bg() -> @core.Color {
+  palette_state.val.system_bg
+}
+
+///|
+fn state_color(state : String) -> @core.Color {
+  match state {
+    "online" | "active" | "idle" | "done" | "verified" => ui_success()
+    "working" | "running" | "waiting" => ui_warning()
+    "blocked" | "failed" => ui_danger()
+    _ => ui_dim()
+  }
+}
+
+///|
+fn ui_family() -> @core.FontFamilyStack {
+  @core.FontFamilyStack::new([
+    @core.FontFamily::Name("PingFang SC"),
+    @core.FontFamily::Name("Microsoft YaHei"),
+    @core.FontFamily::Name("Noto Sans CJK SC"),
+    @core.FontFamily::Name("Noto Sans SC"),
+    @core.FontFamily::Name("Inter"),
+    @core.FontFamily::SystemUi,
+    @core.FontFamily::SansSerif,
+  ])
+}
+
+///|
+fn ui_font(size : Double, weight : Int32) -> @core.FontSpec {
+  @core.FontSpec::new(families=ui_family(), size~, weight~)
+}
+
+///|
+fn ui_font_lh(
+  size : Double,
+  weight : Int32,
+  line_height : Double,
+) -> @core.FontSpec {
+  @core.FontSpec::new(families=ui_family(), size~, weight~, line_height~)
+}
+
+///|
+fn mono_font(size : Double, weight : Int32) -> @core.FontSpec {
+  @core.FontSpec::new(
+    families=@core.FontFamilyStack::new([
+      @core.FontFamily::Name("SF Mono"),
+      @core.FontFamily::Name("Menlo"),
+      @core.FontFamily::Name("DejaVu Sans Mono"),
+      @core.FontFamily::Monospace,
+    ]),
+    size~,
+    weight~,
+  )
+}
+
+///|
+fn app_typography() -> @core.TypographyScale {
+  {
+    display: ui_font(24.0, 600),
+    headline: ui_font(20.0, 600),
+    title: ui_font(16.5, 600),
+    subtitle: ui_font(14.5, 500),
+    body: ui_font(14.0, 400),
+    label: ui_font(14.0, 500),
+    caption: ui_font(11.5, 400),
+    overline: ui_font(10.5, 600),
+    control: ui_font(13.5, 500),
+  }
+}
+
+///|
+fn app_theme() -> @core.Theme {
+  let p = palette_state.val
+  let scheme = if p.is_dark {
+    @core.ColorScheme::Dark
+  } else {
+    @core.ColorScheme::Light
+  }
+  let base = if p.is_dark {
+    @views.desktop_dark_theme()
+  } else {
+    @views.desktop_light_theme()
+  }
+  let seed = @core.ColorPalette::from_seed(
+    primary=p.accent,
+    scheme,
+    foreground=p.text,
+    background=p.main_bg,
+    surface=p.surface,
+    surface_variant=p.surface_alt,
+    outline=p.line,
+    muted=p.muted,
+  )
+  let palette = {
+    ..seed,
+    success: p.success,
+    warning: p.warning,
+    danger: p.danger,
+    error: p.danger,
+    info: p.accent,
+    focus: p.accent,
+  }
+  @views.theme(
+    base~,
+    scheme~,
+    palette~,
+    radius_scale=@core.RadiusScale::{ sm: 3.0, md: 5.0, lg: 10.0, pill: 999.0, },
+    layout_scale=@core.LayoutScale::{
+      control_height: 32.0,
+      control_padding_x: 12.0,
+      row_height: 34.0,
+      card_padding: 16.0,
+      overlay_padding: 16.0,
+      dialog_padding: 20.0,
+    },
+    typography=app_typography(),
+  )
+}
+
+///|
+fn composer_theme() -> @core.Theme {
+  let base = app_theme()
+  let p = palette_state.val
+  base.with_palette({
+    ..base.palette,
+    surface: p.surface,
+    surface_variant: p.surface,
+  })
+}
+
+///|
+fn edge(color : @core.Color, width : Double) -> @core.BorderStyle {
+  @core.BorderStyle::new(brush=@core.Brush::solid(color), width~)
+}
+
+///|
+fn clear_color() -> @core.Color {
+  @core.Color::rgba(r=0.0, g=0.0, b=0.0, a=0.0)
+}
+
+///|
+/// WeChat square-ish avatar: a 5pt radius tile with the first character of
+/// the display name on a deterministic muted tone.
+fn avatar_tone(index : Int32) -> @core.Color {
+  let tones : Array[@core.Color] = [
+    rgb8(96, 160, 137),
+    rgb8(94, 132, 180),
+    rgb8(190, 128, 94),
+    rgb8(139, 120, 181),
+    rgb8(84, 158, 118),
+    rgb8(188, 110, 122),
+  ]
+  tones[index % tones.length()]
+}
+
+///|
+fn avatar_initial(name : String) -> String {
+  let chars = name.to_array()
+  if chars.length() == 0 {
+    "?"
+  } else {
+    chars[0].to_string()
+  }
+}

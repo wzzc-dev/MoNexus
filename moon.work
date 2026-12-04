@@ -19,4 +19,5 @@ members = [
   "./services/runtime-transport",
   "./services/runtime-node",
   "./apps/desktop",
+  "./apps/mochat",
 ]

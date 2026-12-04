@@ -1,0 +1,24 @@
+import {
+  "wzzc-dev/moui",
+  "monexus/mochat/core" @model,
+  "monexus/mochat/ui",
+}
+
+import {
+  "wzzc-dev/moui/runtime/test_support",
+  "moonbitlang/core/env",
+} for "test"
+
+import {
+  "wzzc-dev/moui/runtime/test_support",
+} for "wbtest"
+
+supported_targets = "native"
+
+warnings = "-test_unqualified_package"
+
+options(
+  targets: { },
+)
+
+max_concurrent_tests = 1

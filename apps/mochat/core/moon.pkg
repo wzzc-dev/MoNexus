@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+warnings = "-test_unqualified_package"

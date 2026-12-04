@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "mochat",
+  "title": "MoChat",
+  "module": "monexus/mochat",
+  "mouiVersion": "0.10.5",
+  "platforms": [
+    "linux",
+    "macos"
+  ]
+}

@@ -1,0 +1,33 @@
+///|
+/// The UI package works against the pure domain model. These aliases keep the
+/// page code readable without recreating MoUI-aware copies of the types.
+using @model {
+  type AgentInfo,
+  type Bot,
+  type Chat,
+  type ChatKind,
+  type DiscoverTab,
+  type InboxRow,
+  type MachineRow,
+  type Message,
+  type MessageFrom,
+  type MessageKind,
+  type Model,
+  type Msg,
+  type Page,
+  type Project,
+  type TaskRow,
+  type ThemeMode,
+  chat_bot,
+  chat_status,
+  filtered_bots,
+  find_bot,
+  find_project,
+  inbox_unread_total,
+  selected_bot,
+  selected_chat,
+  state_label,
+  team_unread_total,
+  unread_total,
+  visible_chats,
+}

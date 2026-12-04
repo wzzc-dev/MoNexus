@@ -35,5 +35,5 @@ find apps packages services spikes \
   \( -type d \( -name _build -o -name .repos -o -name node_modules -o -name target \) -prune \) -o \
   \( -type f -name moon.pkg -print \) |
   sed 's#/moon.pkg$##' |
-  grep -Ev "^apps/desktop/$OTHER_DESKTOP_DIR(/|$)" |
+  grep -Ev "^apps/[^/]+/$OTHER_DESKTOP_DIR(/|$)" |
   LC_ALL=C sort
