@@ -68,3 +68,25 @@ test "inbox mark all read clears the unread header action" {
   assert_true(harness.has_text("0 条未读"))
   assert_false(harness.has_text("全部已读"))
 }
+
+///|
+test "machines board keeps a fixed status column" {
+  @env.set_env_var("MOCHAT_SCENE", "machines")
+  let harness = @test_support.WidgetHarness::from_program(
+    program=program(),
+    width=1280.0,
+    height=800.0,
+  )
+  @env.unset_env_var("MOCHAT_SCENE")
+  assert_true(harness.has_text("本地机器"))
+  assert_true(harness.has_text("在线"))
+  assert_true(harness.has_text("离线"))
+  let right_edge = fn(text : String) -> Double {
+    match harness.text_frame(text) {
+      Some(frame) => frame.origin.x + frame.size.width
+      None => -1.0
+    }
+  }
+  assert_eq(right_edge("在线"), right_edge("离线"))
+  assert_true(right_edge("在线") > 1232.0 && right_edge("在线") < 1234.0)
+}

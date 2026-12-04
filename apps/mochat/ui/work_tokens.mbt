@@ -40,3 +40,9 @@ let ui_time_column : Double = 44.0
 
 ///|
 let ui_unread_dot : Double = 8.0
+
+///|
+let ui_status_column : Double = 64.0
+
+///|
+let ui_status_inset : Double = 7.0

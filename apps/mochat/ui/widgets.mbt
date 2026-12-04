@@ -379,6 +379,31 @@ fn wd_state_chip(state : String) -> @moui.View[Msg] {
 }
 
 ///|
+fn wd_status_chip(state : String, width : Double) -> @moui.View[Msg] {
+  let color = state_color(state)
+  @views.container(
+    @views.padding_edges(
+      @views.row(
+        [
+          wd_status_dot(color, 6.0),
+          @views.padding_edges(
+            wd_text(state_label(state), 10.5, 500, color),
+            left=4.0,
+          ),
+        ],
+        spacing=0.0,
+        justify=@style.MainAlign::End,
+        align=@style.CrossAlign::Center,
+      ).frame(width=width - ui_status_inset, height=20.0),
+      right=ui_status_inset,
+    ),
+    width~,
+    height=20.0,
+    padding=0.0,
+  )
+}
+
+///|
 fn wd_section(label : String) -> @moui.View[Msg] {
   @views.padding_edges(
     @views.text(label, align=@core.TextAlign::TextStart, wrap=false)

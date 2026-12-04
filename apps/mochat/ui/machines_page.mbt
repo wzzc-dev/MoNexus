@@ -38,7 +38,7 @@ fn machine_card(machine : MachineRow, width : Double) -> @moui.View[Msg] {
                 left=12.0,
               ),
             ),
-            wd_state_chip(machine.state),
+            wd_status_chip(machine.state, ui_status_column),
           ],
           spacing=0.0,
           align=@style.CrossAlign::Center,
