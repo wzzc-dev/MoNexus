@@ -46,3 +46,21 @@ let ui_status_column : Double = 64.0
 
 ///|
 let ui_status_inset : Double = 7.0
+
+///|
+let ui_setting_row_height : Double = 44.0
+
+///|
+let ui_setting_heading_height : Double = 32.0
+
+///|
+let ui_setting_divider_inset : Double = 14.0
+
+///|
+let ui_setting_control : Double = 18.0
+
+///|
+let ui_setting_control_dot : Double = 10.0
+
+///|
+let ui_setting_control_inset : Double = 19.0

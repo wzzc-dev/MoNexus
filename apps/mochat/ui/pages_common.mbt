@@ -47,25 +47,6 @@ fn card_heading(label : String) -> @moui.View[Msg] {
 }
 
 ///|
-fn kv_row(label : String, value : String) -> @moui.View[Msg] {
-  @views.padding_edges(
-    @views.row(
-      [
-        wd_text(label, 12.0, 400, ui_muted()),
-        @views.spacer(weight=1.0),
-        wd_text(value, 12.0, 500, ui_text()),
-      ],
-      spacing=8.0,
-      align=@style.CrossAlign::Center,
-    ),
-    top=6.0,
-    right=14.0,
-    bottom=6.0,
-    left=14.0,
-  )
-}
-
-///|
 fn spacer_row() -> @moui.View[Msg] {
   @views.spacer(min_length=6.0, weight=0.0)
 }

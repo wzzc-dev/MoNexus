@@ -7,6 +7,7 @@ import {
 import {
   "wzzc-dev/moui/runtime/test_support",
   "moonbitlang/core/env",
+  "wzzc-dev/moui/core",
 } for "test"
 
 import {

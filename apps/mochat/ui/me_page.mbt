@@ -127,7 +127,7 @@ fn me_nav_row(label : String, value : String) -> @moui.View[Msg] {
 fn me_work(model : Model) -> @moui.View[Msg] {
   let width = work_width() - 56.0
   let cards : Array[@moui.View[Msg]] = [
-    info_card(
+    setting_group(
       [
         @views.padding_edges(
           wd_fill_width(
@@ -161,38 +161,39 @@ fn me_work(model : Model) -> @moui.View[Msg] {
       ],
       width,
     ),
-    info_card(
+    setting_group(
       [
-        card_heading("外观"),
-        theme_option(model, ThemeMode::Light, width),
-        hline(width),
-        theme_option(model, ThemeMode::Dark, width),
+        setting_heading("外观", width),
+        theme_radio(model, ThemeMode::Light, width),
+        setting_divider(width),
+        theme_radio(model, ThemeMode::Dark, width),
         spacer_row(),
       ],
       width,
     ),
-    info_card(
+    setting_group(
       [
-        card_heading("工作区"),
-        kv_row("项目", model.projects.length().to_string()),
-        hline(width),
-        kv_row("Agents", model.bots.length().to_string()),
-        hline(width),
-        kv_row(
+        setting_heading("工作区", width),
+        setting_row("项目", model.projects.length().to_string(), width),
+        setting_divider(width),
+        setting_row("Agents", model.bots.length().to_string(), width),
+        setting_divider(width),
+        setting_row(
           "机器",
           online_machines(model).to_string() +
           " / " +
           model.machines.length().to_string(),
+          width,
         ),
         spacer_row(),
       ],
       width,
     ),
-    info_card(
+    setting_group(
       [
-        card_heading("主机连接"),
-        kv_row("monexus-host", "未连接"),
-        hline(width),
+        setting_heading("主机连接", width),
+        setting_row("monexus-host", "未连接", width),
+        setting_divider(width),
         @views.padding_edges(
           @views.column(
             [
@@ -222,14 +223,14 @@ fn me_work(model : Model) -> @moui.View[Msg] {
       ],
       width,
     ),
-    info_card(
+    setting_group(
       [
-        card_heading("关于"),
-        kv_row("MoChat", "0.1.0 · 实验分支"),
-        hline(width),
-        kv_row("MoUI", "0.10.5"),
-        hline(width),
-        kv_row("界面", "微信风重写"),
+        setting_heading("关于", width),
+        setting_row("MoChat", "0.1.0 · 实验分支", width),
+        setting_divider(width),
+        setting_row("MoUI", "0.10.5", width),
+        setting_divider(width),
+        setting_row("界面", "微信风重写", width),
         spacer_row(),
       ],
       width,
@@ -245,63 +246,4 @@ fn me_work(model : Model) -> @moui.View[Msg] {
     ),
     ui_window_height.val,
   )
-}
-
-///|
-fn theme_option(
-  model : Model,
-  mode : ThemeMode,
-  width : Double,
-) -> @moui.View[Msg] {
-  let active = model.theme == mode
-  @views.padding_edges(
-    wd_fill_width(
-      (width - 28.0).max(0.0),
-      @views.row(
-        [
-          wd_icon(
-            if mode == ThemeMode::Light {
-              "sun"
-            } else {
-              "moon"
-            },
-            15.0,
-            if active {
-              ui_accent()
-            } else {
-              ui_muted()
-            },
-          ),
-          @views.padding_edges(
-            wd_text(
-              mode.label(),
-              12.5,
-              if active {
-                500
-              } else {
-                400
-              },
-              ui_text(),
-            ),
-            left=9.0,
-          ),
-          @views.spacer(weight=1.0),
-          if active {
-            wd_icon("check", 14.0, ui_accent())
-          } else {
-            @views.spacer()
-          },
-        ],
-        spacing=0.0,
-        align=@style.CrossAlign::Center,
-      ),
-    ),
-    top=8.0,
-    right=14.0,
-    bottom=8.0,
-    left=14.0,
-  )
-  .on_tap(Msg::SetTheme(mode))
-  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
-  .accessibility_label(mode.label())
 }

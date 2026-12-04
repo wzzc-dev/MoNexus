@@ -282,14 +282,14 @@ fn contact_profile(model : Model, bot : Bot) -> @moui.View[Msg] {
   cards.push(contact_project_card(model, bot, width))
   cards.push(contact_agent_card(bot, width))
   cards.push(
-    info_card(
+    setting_group(
       [
-        card_heading("状态"),
-        kv_row("最近活跃", bot.last_active),
-        hline(width),
-        kv_row("主机连接", "未连接"),
-        hline(width),
-        kv_row("Handle", bot.handle),
+        setting_heading("状态", width),
+        setting_row("最近活跃", bot.last_active, width),
+        setting_divider(width),
+        setting_row("主机连接", "未连接", width),
+        setting_divider(width),
+        setting_row("Handle", bot.handle, width),
         spacer_row(),
       ],
       width,
@@ -297,7 +297,7 @@ fn contact_profile(model : Model, bot : Bot) -> @moui.View[Msg] {
   )
   @views.scroll_view(
     @views.padding_edges(
-      @views.column(cards, spacing=12.0, align=@style.CrossAlign::Start),
+      @views.column(cards, spacing=ui_group_gap, align=@style.CrossAlign::Start),
       top=24.0,
       right=28.0,
       bottom=24.0,
@@ -388,7 +388,7 @@ fn contact_hero(model : Model, bot : Bot, width : Double) -> @moui.View[Msg] {
     ),
     width~,
     background=ui_surface(),
-    corner_radius=10.0,
+    corner_radius=ui_card_radius,
     padding=0.0,
   ).shadow(ui_card_shadow())
 }
@@ -406,9 +406,9 @@ fn contact_project_card(
       None => ()
     }
   }
-  info_card(
+  setting_group(
     [
-      card_heading("参与项目"),
+      setting_heading("参与项目", width),
       @views.column(
         project_detail_rows(model, projects),
         spacing=0.0,
@@ -422,9 +422,9 @@ fn contact_project_card(
 
 ///|
 fn contact_agent_card(bot : Bot, width : Double) -> @moui.View[Msg] {
-  info_card(
+  setting_group(
     [
-      card_heading("Agents"),
+      setting_heading("Agents", width),
       @views.column(
         agent_detail_rows(bot.agents),
         spacing=0.0,
