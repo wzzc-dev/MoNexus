@@ -19,48 +19,6 @@ fn hline(width : Double) -> @moui.View[Msg] {
 }
 
 ///|
-fn work_header(
-  title : String,
-  subtitle : String,
-  trailing : @moui.View[Msg],
-) -> @moui.View[Msg] {
-  let inner_width = (work_width() - 44.0).max(0.0)
-  @views.container(
-    @views.padding_edges(
-      wd_fill_width(
-        inner_width,
-        @views.row(
-          [
-            @views.expanded(
-              @views.column(
-                [
-                  wd_text(title, 16.0, 600, ui_text()),
-                  wd_text(subtitle, 10.5, 400, ui_dim()),
-                ],
-                spacing=3.0,
-                align=@style.CrossAlign::Start,
-              ),
-            ),
-            trailing,
-          ],
-          spacing=12.0,
-          align=@style.CrossAlign::Center,
-        ),
-      ),
-      top=0.0,
-      right=20.0,
-      bottom=0.0,
-      left=24.0,
-    ),
-    width=work_width(),
-    height=ui_header_height,
-    background=ui_header_bg(),
-    border=Some(edge(ui_line(), 1.0)),
-    padding=0.0,
-  )
-}
-
-///|
 fn info_card(
   children : Array[@moui.View[Msg]],
   width : Double,
@@ -72,7 +30,7 @@ fn info_card(
     ),
     width~,
     background=ui_surface(),
-    corner_radius=10.0,
+    corner_radius=ui_card_radius,
     padding=0.0,
   ).shadow(ui_card_shadow())
 }

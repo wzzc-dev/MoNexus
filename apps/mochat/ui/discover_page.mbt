@@ -114,25 +114,21 @@ fn discover_entry(
         (ui_list_width - 30.0).max(0.0),
         @views.row(
           [
-            @views.container(
-              wd_icon(
-                icon,
-                17.0,
-                if active {
-                  ui_selection_text()
-                } else {
-                  color
-                },
-              ),
-              width=34.0,
-              height=34.0,
-              background=if active {
+            wd_icon_tile(
+              icon,
+              17.0,
+              ui_tile_sm,
+              if active {
+                ui_selection_text()
+              } else {
+                color
+              },
+              if active {
                 @core.Color::white().with_alpha(0.18)
               } else {
                 color.mix(ui_list_bg(), 0.84)
               },
-              corner_radius=7.0,
-              padding=0.0,
+              7.0,
             ),
             @views.expanded(
               @views.padding_edges(
@@ -291,30 +287,21 @@ fn discover_work(model : Model) -> @moui.View[Msg] {
       ),
     )
   }
-  @views.container(
-    @views.column(
-      [
-        work_header(title, subtitle, trailing),
-        @views.scroll_view(
-          @views.padding_edges(
-            @views.column(cards, spacing=10.0, align=@style.CrossAlign::Start),
-            top=20.0,
-            right=24.0,
-            bottom=24.0,
-            left=24.0,
-          ),
-          width=work_width(),
-          height=(ui_window_height.val - ui_header_height - 1.0).max(200.0),
-          shows_indicator=false,
+  work_surface(
+    work_header(title, subtitle, trailing),
+    work_scroll_below_header(
+      @views.padding_edges(
+        @views.column(
+          cards,
+          spacing=ui_card_gap,
+          align=@style.CrossAlign::Start,
         ),
-      ],
-      spacing=0.0,
-      align=@style.CrossAlign::Start,
+        top=20.0,
+        right=24.0,
+        bottom=24.0,
+        left=24.0,
+      ),
     ),
-    width=work_width(),
-    height=ui_window_height.val,
-    background=ui_main_bg(),
-    padding=0.0,
   )
 }
 
@@ -331,16 +318,16 @@ fn overview_card(
   @views.container(
     @views.padding_edges(
       wd_fill_width(
-        (width - 32.0).max(0.0),
+        (width - ui_card_pad_x * 2.0).max(0.0),
         @views.row(
           [
-            @views.container(
-              wd_icon(icon, 19.0, color),
-              width=42.0,
-              height=42.0,
-              background=color.mix(ui_surface(), 0.84),
-              corner_radius=9.0,
-              padding=0.0,
+            wd_icon_tile(
+              icon,
+              19.0,
+              ui_tile_lg,
+              color,
+              color.mix(ui_surface(), 0.84),
+              9.0,
             ),
             @views.expanded(
               @views.padding_edges(
@@ -366,210 +353,17 @@ fn overview_card(
         ),
       ),
       top=15.0,
-      right=16.0,
+      right=ui_card_pad_x,
       bottom=15.0,
-      left=16.0,
+      left=ui_card_pad_x,
     ),
     width~,
     background=ui_surface(),
-    corner_radius=10.0,
+    corner_radius=ui_card_radius,
     padding=0.0,
   )
   .shadow(ui_card_shadow())
   .on_tap(msg)
   .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
   .accessibility_label(title)
-}
-
-///|
-fn task_card(task : TaskRow, width : Double) -> @moui.View[Msg] {
-  @views.container(
-    @views.padding_edges(
-      wd_fill_width(
-        (width - 32.0).max(0.0),
-        @views.column(
-          [
-            @views.row(
-              [
-                wd_state_chip(task.state),
-                @views.padding_edges(
-                  wd_text(task.id, 10.0, 400, ui_dim()),
-                  left=8.0,
-                ),
-                @views.spacer(weight=1.0),
-                wd_chip(
-                  priority_label(task.priority),
-                  priority_color(task.priority),
-                  priority_color(task.priority).mix(ui_surface(), 0.86),
-                ),
-              ],
-              spacing=0.0,
-              align=@style.CrossAlign::Center,
-            ),
-            @views.padding_edges(
-              wd_text(task.title, 14.0, 500, ui_text()),
-              top=9.0,
-            ),
-            @views.padding_edges(
-              @views.row(
-                [
-                  wd_text("负责人 " + task.owner, 10.5, 400, ui_muted()),
-                  @views.spacer(weight=1.0),
-                  wd_icon("calendar", 11.0, ui_dim()),
-                  @views.padding_edges(
-                    wd_text(task.due, 10.5, 400, ui_dim()),
-                    left=4.0,
-                  ),
-                ],
-                spacing=0.0,
-                align=@style.CrossAlign::Center,
-              ),
-              top=9.0,
-            ),
-          ],
-          spacing=0.0,
-          align=@style.CrossAlign::Stretch,
-        ),
-      ),
-      top=14.0,
-      right=16.0,
-      bottom=14.0,
-      left=16.0,
-    ),
-    width~,
-    background=ui_surface(),
-    corner_radius=10.0,
-    padding=0.0,
-  ).shadow(ui_card_shadow())
-}
-
-///|
-fn priority_label(priority : String) -> String {
-  match priority {
-    "high" => "高"
-    "medium" => "中"
-    _ => "低"
-  }
-}
-
-///|
-fn priority_color(priority : String) -> @core.Color {
-  match priority {
-    "high" => ui_danger()
-    "medium" => ui_warning()
-    _ => ui_dim()
-  }
-}
-
-///|
-fn inbox_card(item : InboxRow, width : Double) -> @moui.View[Msg] {
-  @views.container(
-    @views.padding_edges(
-      wd_fill_width(
-        (width - 32.0).max(0.0),
-        @views.row(
-          [
-            @views.container(
-              @views.spacer(),
-              width=7.0,
-              height=7.0,
-              background=if item.unread { ui_danger() } else { clear_color() },
-              corner_radius=4.0,
-              padding=0.0,
-            ),
-            @views.expanded(
-              @views.padding_edges(
-                @views.column(
-                  [
-                    wd_text_ellipsis(
-                      item.title,
-                      13.0,
-                      if item.unread {
-                        500
-                      } else {
-                        400
-                      },
-                      ui_text(),
-                    ),
-                    @views.padding_edges(
-                      wd_text(item.source, 10.0, 400, ui_dim()),
-                      top=4.0,
-                    ),
-                  ],
-                  spacing=0.0,
-                  align=@style.CrossAlign::Start,
-                ),
-                left=8.0,
-              ),
-            ),
-            wd_text(item.time, 10.0, 400, ui_dim()),
-          ],
-          spacing=0.0,
-          align=@style.CrossAlign::Center,
-        ),
-      ),
-      top=13.0,
-      right=16.0,
-      bottom=13.0,
-      left=16.0,
-    ),
-    width~,
-    background=ui_surface(),
-    corner_radius=10.0,
-    padding=0.0,
-  ).shadow(ui_card_shadow())
-}
-
-///|
-fn machine_card(machine : MachineRow, width : Double) -> @moui.View[Msg] {
-  @views.container(
-    @views.padding_edges(
-      wd_fill_width(
-        (width - 32.0).max(0.0),
-        @views.row(
-          [
-            @views.container(
-              wd_icon("server", 17.0, ui_muted()),
-              width=38.0,
-              height=38.0,
-              background=ui_chip_bg(),
-              corner_radius=7.0,
-              padding=0.0,
-            ),
-            @views.expanded(
-              @views.padding_edges(
-                @views.column(
-                  [
-                    wd_text(machine.name, 13.5, 500, ui_text()),
-                    @views.padding_edges(
-                      wd_text(machine.platform, 10.5, 400, ui_muted()),
-                      top=3.0,
-                    ),
-                    @views.padding_edges(
-                      wd_text(machine.detail, 10.0, 400, ui_dim()),
-                      top=3.0,
-                    ),
-                  ],
-                  spacing=0.0,
-                  align=@style.CrossAlign::Start,
-                ),
-                left=12.0,
-              ),
-            ),
-            wd_state_chip(machine.state),
-          ],
-          spacing=0.0,
-          align=@style.CrossAlign::Center,
-        ),
-      ),
-      top=14.0,
-      right=16.0,
-      bottom=14.0,
-      left=16.0,
-    ),
-    width~,
-    background=ui_surface(),
-    corner_radius=10.0,
-    padding=0.0,
-  ).shadow(ui_card_shadow())
 }

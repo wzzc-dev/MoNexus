@@ -235,17 +235,15 @@ fn me_work(model : Model) -> @moui.View[Msg] {
       width,
     ),
   ]
-  @views.scroll_view(
+  work_scroll(
     @views.padding_edges(
-      @views.column(cards, spacing=12.0, align=@style.CrossAlign::Start),
+      @views.column(cards, spacing=ui_group_gap, align=@style.CrossAlign::Start),
       top=24.0,
       right=28.0,
       bottom=24.0,
       left=28.0,
     ),
-    width=work_width(),
-    height=ui_window_height.val,
-    shows_indicator=false,
+    ui_window_height.val,
   )
 }
 

@@ -8,6 +8,10 @@ MoChat 是 MoNexus 仓库内的一个**实验性 UI 分支**，不是独立产�
 
 实验分支：`wzzc-dev/wechat-ui`，从 `main` 拉出；不替换 `apps/desktop`。
 
+Discover 下的工作台、任务、收件箱、机器与设置页按
+`docs/wechat-adapter-baseline.md` 做 WeChat-like 组件级适配：
+只对齐壳层、列表与卡片语言，不替换信息架构，也不承诺整页 1:1。
+
 ## 模块
 
 实验代码分成三个 MoonBit 包，依赖方向固定为 `app -> ui -> core`：
@@ -15,7 +19,7 @@ MoChat 是 MoNexus 仓库内的一个**实验性 UI 分支**，不是独立产�
 | 包 | 职责 | 关键文件 |
 |---|---|---|
 | `core/` | 纯领域模型与 TEA 状态迁移，不依赖 MoUI | `model.mbt`、`data.mbt`、`update.mbt`、`model_test.mbt` |
-| `ui/` | 微信风视图层，只读 `core` 的状态 | `imports.mbt`、`theme.mbt`、`layout.mbt`、`widgets.mbt`、`chats.mbt`、`chat_detail.mbt`、`pages_common.mbt`、`contacts_page.mbt`、`team_page.mbt`、`discover_page.mbt`、`me_page.mbt`、`view.mbt` |
+| `ui/` | 微信风视图层，只读 `core` 的状态 | `imports.mbt`、`theme.mbt`、`layout.mbt`、`work_tokens.mbt`、`work_surface.mbt`、`widgets.mbt`、`chats.mbt`、`chat_detail.mbt`、`pages_common.mbt`、`contacts_page.mbt`、`team_page.mbt`、`discover_page.mbt`、`tasks_page.mbt`、`inbox_page.mbt`、`machines_page.mbt`、`me_page.mbt`、`view.mbt` |
 | `app/` | MoUI `Program` 适配器与 WidgetHarness 冒烟测试 | `program.mbt`、`app_test.mbt` |
 
 `ui/imports.mbt` 是唯一把 `core` 类型和查询函数引入 UI 包的地方；

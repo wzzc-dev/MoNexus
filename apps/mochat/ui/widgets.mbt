@@ -234,6 +234,27 @@ fn wd_tinted_tile(
 }
 
 ///|
+/// A neutral tile for overview and machine rows. Background and radius are
+/// explicit so list tint and work-surface tint can share one component.
+fn wd_icon_tile(
+  icon : String,
+  icon_size : Double,
+  size : Double,
+  color : @core.Color,
+  background : @core.Color,
+  radius : Double,
+) -> @moui.View[Msg] {
+  @views.container(
+    wd_icon(icon, icon_size, color),
+    width=size,
+    height=size,
+    background~,
+    corner_radius=radius,
+    padding=0.0,
+  )
+}
+
+///|
 fn wd_icon_button(
   icon : String,
   msg : Msg,
