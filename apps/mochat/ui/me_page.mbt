@@ -24,7 +24,10 @@ fn me_nav(model : Model) -> @moui.View[Msg] {
       [
         @views.container(
           @views.padding_edges(
-            wd_text("我", 14.5, 600, ui_text()),
+            wd_fill_width(
+              (ui_list_width - 40.0).max(0.0),
+              wd_text("我", 14.5, 600, ui_text()),
+            ),
             top=0.0,
             right=20.0,
             bottom=0.0,
@@ -40,27 +43,30 @@ fn me_nav(model : Model) -> @moui.View[Msg] {
           @views.column(
             [
               @views.padding_edges(
-                @views.row(
-                  [
-                    wd_avatar("王自成", 4, 48.0),
-                    @views.padding_edges(
-                      @views.column(
-                        [
-                          wd_text("王自成", 14.5, 600, ui_text()),
-                          @views.padding_edges(
-                            wd_text("Owner · 本机", 10.0, 400, ui_dim()),
-                            top=4.0,
-                          ),
-                        ],
-                        spacing=0.0,
-                        align=@style.CrossAlign::Start,
+                wd_fill_width(
+                  (ui_list_width - 40.0).max(0.0),
+                  @views.row(
+                    [
+                      wd_avatar("王自成", 4, 48.0),
+                      @views.padding_edges(
+                        @views.column(
+                          [
+                            wd_text("王自成", 14.5, 600, ui_text()),
+                            @views.padding_edges(
+                              wd_text("Owner · 本机", 10.0, 400, ui_dim()),
+                              top=4.0,
+                            ),
+                          ],
+                          spacing=0.0,
+                          align=@style.CrossAlign::Start,
+                        ),
+                        left=12.0,
                       ),
-                      left=12.0,
-                    ),
-                    @views.spacer(weight=1.0),
-                  ],
-                  spacing=0.0,
-                  align=@style.CrossAlign::Center,
+                      @views.spacer(weight=1.0),
+                    ],
+                    spacing=0.0,
+                    align=@style.CrossAlign::Center,
+                  ),
                 ),
                 top=18.0,
                 right=20.0,
@@ -77,9 +83,7 @@ fn me_nav(model : Model) -> @moui.View[Msg] {
             align=@style.CrossAlign::Start,
           ),
           width=ui_list_width,
-          height=(ui_window_height.val - ui_list_header_height - 1.0).max(
-            200.0,
-          ),
+          height=(ui_window_height.val - ui_list_header_height - 1.0).max(200.0),
           shows_indicator=false,
         ),
       ],
@@ -96,15 +100,21 @@ fn me_nav(model : Model) -> @moui.View[Msg] {
 ///|
 fn me_nav_row(label : String, value : String) -> @moui.View[Msg] {
   @views.padding_edges(
-    @views.row(
-      [
-        wd_text(label, 12.5, 400, ui_text()),
-        @views.spacer(weight=1.0),
-        wd_text(value, 11.0, 400, ui_dim()),
-        @views.padding_edges(wd_icon("chevron-right", 13.0, ui_dim()), left=5.0),
-      ],
-      spacing=0.0,
-      align=@style.CrossAlign::Center,
+    wd_fill_width(
+      (ui_list_width - 32.0).max(0.0),
+      @views.row(
+        [
+          wd_text(label, 12.5, 400, ui_text()),
+          @views.spacer(weight=1.0),
+          wd_text(value, 11.0, 400, ui_dim()),
+          @views.padding_edges(
+            wd_icon("chevron-right", 13.0, ui_dim()),
+            left=5.0,
+          ),
+        ],
+        spacing=0.0,
+        align=@style.CrossAlign::Center,
+      ),
     ),
     top=12.0,
     right=16.0,
@@ -120,25 +130,28 @@ fn me_work(model : Model) -> @moui.View[Msg] {
     info_card(
       [
         @views.padding_edges(
-          @views.row(
-            [
-              wd_avatar("王自成", 4, 64.0),
-              @views.padding_edges(
-                @views.column(
-                  [
-                    wd_text("王自成", 20.0, 600, ui_text()),
-                    wd_mono("wangzc9804@gmail.com", 11.0, ui_dim()),
-                  ],
-                  spacing=5.0,
-                  align=@style.CrossAlign::Start,
+          wd_fill_width(
+            (width - 36.0).max(0.0),
+            @views.row(
+              [
+                wd_avatar("王自成", 4, 64.0),
+                @views.padding_edges(
+                  @views.column(
+                    [
+                      wd_text("王自成", 20.0, 600, ui_text()),
+                      wd_mono("wangzc9804@gmail.com", 11.0, ui_dim()),
+                    ],
+                    spacing=5.0,
+                    align=@style.CrossAlign::Start,
+                  ),
+                  left=16.0,
                 ),
-                left=16.0,
-              ),
-              @views.spacer(weight=1.0),
-              wd_chip("Owner", ui_muted(), ui_chip_bg()),
-            ],
-            spacing=12.0,
-            align=@style.CrossAlign::Center,
+                @views.spacer(weight=1.0),
+                wd_chip("Owner", ui_muted(), ui_chip_bg()),
+              ],
+              spacing=0.0,
+              align=@style.CrossAlign::Center,
+            ),
           ),
           top=18.0,
           right=18.0,
@@ -151,9 +164,9 @@ fn me_work(model : Model) -> @moui.View[Msg] {
     info_card(
       [
         card_heading("外观"),
-        theme_option(model, ThemeMode::Light),
+        theme_option(model, ThemeMode::Light, width),
         hline(width),
-        theme_option(model, ThemeMode::Dark),
+        theme_option(model, ThemeMode::Dark, width),
         spacer_row(),
       ],
       width,
@@ -237,37 +250,53 @@ fn me_work(model : Model) -> @moui.View[Msg] {
 }
 
 ///|
-fn theme_option(model : Model, mode : ThemeMode) -> @moui.View[Msg] {
+fn theme_option(
+  model : Model,
+  mode : ThemeMode,
+  width : Double,
+) -> @moui.View[Msg] {
   let active = model.theme == mode
   @views.padding_edges(
-    @views.row(
-      [
-        wd_icon(
-          if mode == ThemeMode::Light {
-            "sun"
-          } else {
-            "moon"
-          },
-          15.0,
+    wd_fill_width(
+      (width - 28.0).max(0.0),
+      @views.row(
+        [
+          wd_icon(
+            if mode == ThemeMode::Light {
+              "sun"
+            } else {
+              "moon"
+            },
+            15.0,
+            if active {
+              ui_accent()
+            } else {
+              ui_muted()
+            },
+          ),
+          @views.padding_edges(
+            wd_text(
+              mode.label(),
+              12.5,
+              if active {
+                500
+              } else {
+                400
+              },
+              ui_text(),
+            ),
+            left=9.0,
+          ),
+          @views.spacer(weight=1.0),
           if active {
-            ui_accent()
+            wd_icon("check", 14.0, ui_accent())
           } else {
-            ui_muted()
+            @views.spacer()
           },
-        ),
-        @views.padding_edges(
-          wd_text(mode.label(), 12.5, if active { 500 } else { 400 }, ui_text()),
-          left=9.0,
-        ),
-        @views.spacer(weight=1.0),
-        if active {
-          wd_icon("check", 14.0, ui_accent())
-        } else {
-          @views.spacer()
-        },
-      ],
-      spacing=0.0,
-      align=@style.CrossAlign::Center,
+        ],
+        spacing=0.0,
+        align=@style.CrossAlign::Center,
+      ),
     ),
     top=8.0,
     right=14.0,

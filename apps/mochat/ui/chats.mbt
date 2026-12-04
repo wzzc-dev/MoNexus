@@ -6,7 +6,7 @@ fn chats_page(model : Model) -> @moui.View[Msg] {
     None => empty_conversation(model)
   }
   let columns : Array[@moui.View[Msg]] = [
-    chat_list(model, chats),
+    chat_list(model, chats, model.selected_chat),
     vline(ui_window_height.val),
     conversation,
   ]
@@ -35,10 +35,14 @@ fn vline(height : Double) -> @moui.View[Msg] {
 }
 
 ///|
-fn chat_list(model : Model, chats : Array[Chat]) -> @moui.View[Msg] {
+fn chat_list(
+  model : Model,
+  chats : Array[Chat],
+  selected_id : String,
+) -> @moui.View[Msg] {
   let rows : Array[@moui.View[Msg]] = []
   for chat in chats {
-    rows.push(chat_row(model, chat))
+    rows.push(chat_row(model, chat, selected_id))
   }
   if chats.is_empty() {
     rows.push(chat_list_empty(model.search))
@@ -57,9 +61,7 @@ fn chat_list(model : Model, chats : Array[Chat]) -> @moui.View[Msg] {
         @views.scroll_view(
           @views.column(rows, spacing=0.0, align=@style.CrossAlign::Start),
           width=ui_list_width,
-          height=(ui_window_height.val - ui_list_header_height - 1.0).max(
-            200.0,
-          ),
+          height=(ui_window_height.val - ui_list_header_height - 1.0).max(200.0),
           shows_indicator=false,
         ),
       ],
@@ -77,33 +79,37 @@ fn chat_list(model : Model, chats : Array[Chat]) -> @moui.View[Msg] {
 fn chat_list_top(model : Model) -> @moui.View[Msg] {
   @views.container(
     @views.padding_edges(
-      @views.row(
-        [
-          wd_search_field(
-            model.search,
-            "搜索",
-            fn(value) { Msg::SearchChanged(value) },
-            "chat-search",
-            276.0,
-          ),
-          @views.container(
-            wd_icon("plus", 18.0, ui_muted()),
-            width=32.0,
-            height=32.0,
-            background=clear_color(),
-            corner_radius=6.0,
-            padding=0.0,
-          )
-          .on_tap(Msg::SelectPage(Page::Chats))
-          .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
-          .accessibility_label("新对话"),
-        ],
-        spacing=6.0,
-        align=@style.CrossAlign::Center,
+      wd_fill_width(
+        (ui_list_width - 24.0).max(0.0),
+        @views.row(
+          [
+            wd_search_field(
+              model.search,
+              "搜索",
+              fn(value) { Msg::SearchChanged(value) },
+              "chat-search",
+              252.0,
+            ),
+            @views.container(
+              wd_icon("plus", 18.0, ui_muted()),
+              width=34.0,
+              height=34.0,
+              background=ui_surface(),
+              corner_radius=17.0,
+              border=Some(edge(ui_line(), 1.0)),
+              padding=0.0,
+            )
+            .on_tap(Msg::SelectPage(Page::Chats))
+            .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+            .accessibility_label("新对话"),
+          ],
+          spacing=8.0,
+          align=@style.CrossAlign::Center,
+        ),
       ),
-      top=14.0,
+      top=13.0,
       right=10.0,
-      bottom=14.0,
+      bottom=13.0,
       left=14.0,
     ),
     width=ui_list_width,
@@ -114,8 +120,12 @@ fn chat_list_top(model : Model) -> @moui.View[Msg] {
 }
 
 ///|
-fn chat_row(model : Model, chat : Chat) -> @moui.View[Msg] {
-  let selected = chat.id == model.selected_chat
+fn chat_row(
+  model : Model,
+  chat : Chat,
+  selected_id : String,
+) -> @moui.View[Msg] {
+  let selected = chat.id == selected_id
   let key = "chat-" + chat.id
   let hovered = model.hovered_row == key && !selected
   let background = if selected {
@@ -136,54 +146,69 @@ fn chat_row(model : Model, chat : Chat) -> @moui.View[Msg] {
   }
   @views.container(
     @views.padding_edges(
-      @views.row(
-        [
-          avatar,
-          @views.padding_edges(
+      wd_fill_width(
+        (ui_list_width - 30.0).max(0.0),
+        @views.row(
+          [
+            avatar,
             @views.expanded(
-              @views.column(
-                [
-                  wd_text_ellipsis(
-                    chat.title,
-                    14.5,
-                    600,
-                    if selected { ui_selection_text() } else { ui_text() },
-                  ),
-                  wd_text_ellipsis(
-                    chat.last_message,
-                    12.0,
-                    400,
-                    if selected { ui_selection_muted() } else { ui_muted() },
-                  ),
-                ],
-                spacing=5.0,
-                align=@style.CrossAlign::Start,
+              @views.padding_edges(
+                @views.column(
+                  [
+                    wd_text_ellipsis(
+                      chat.title,
+                      14.5,
+                      600,
+                      if selected {
+                        ui_selection_text()
+                      } else {
+                        ui_text()
+                      },
+                    ),
+                    wd_text_ellipsis(
+                      chat.last_message,
+                      12.0,
+                      400,
+                      if selected {
+                        ui_selection_muted()
+                      } else {
+                        ui_muted()
+                      },
+                    ),
+                  ],
+                  spacing=5.0,
+                  align=@style.CrossAlign::Start,
+                ),
+                left=11.0,
               ),
               weight=1.0,
             ),
-            left=11.0,
-          ),
-          @views.column(
-            [
-              wd_text(
-                chat.last_time,
-                10.5,
-                400,
-                if selected { ui_selection_dim() } else { ui_dim() },
-              ),
-              @views.spacer(weight=1.0),
-              if chat.unread > 0 {
-                wd_unread_badge(chat.unread)
-              } else {
-                @views.spacer()
-              },
-            ],
-            spacing=3.0,
-            align=@style.CrossAlign::End,
-          ),
-        ],
-        spacing=0.0,
-        align=@style.CrossAlign::Center,
+            @views.column(
+              [
+                wd_text(
+                  chat.last_time,
+                  10.5,
+                  400,
+                  if selected {
+                    ui_selection_dim()
+                  } else {
+                    ui_dim()
+                  },
+                ),
+                @views.spacer(weight=1.0),
+                if chat.unread > 0 {
+                  wd_unread_badge(chat.unread)
+                } else {
+                  @views.spacer()
+                },
+              ],
+              spacing=3.0,
+              align=@style.CrossAlign::End,
+            ),
+          ],
+          spacing=0.0,
+          align=@style.CrossAlign::Center,
+        ),
       ),
       top=11.0,
       right=14.0,
@@ -244,62 +269,66 @@ fn conversation_panel(model : Model, chat : Chat) -> @moui.View[Msg] {
     ),
     width=ui_conversation_width.val,
     height=ui_window_height.val,
-    background=ui_main_bg(),
+    background=ui_chat_bg(),
     padding=0.0,
   )
 }
 
 ///|
 fn conversation_header(model : Model, chat : Chat) -> @moui.View[Msg] {
-  let bot_id = if chat.kind == ChatKind::Group { "" } else { chat.bot_id }
+  let inner_width = (ui_conversation_width.val - 36.0).max(0.0)
   @views.container(
     @views.padding_edges(
-      @views.row(
-        [
-          @views.expanded(
-            @views.column(
+      wd_fill_width(
+        inner_width,
+        @views.row(
+          [
+            @views.expanded(
+              @views.column(
+                [
+                  wd_text(chat.title, 16.5, 600, ui_text()),
+                  @views.row(
+                    [
+                      wd_status_dot(
+                        match selected_bot_color(model, chat) {
+                          Some(color) => color
+                          None => ui_dim()
+                        },
+                        7.0,
+                      ),
+                      @views.padding_edges(
+                        wd_text(chat_status(model, chat), 11.5, 400, ui_muted()),
+                        left=6.0,
+                      ),
+                    ],
+                    spacing=0.0,
+                    align=@style.CrossAlign::Center,
+                  ),
+                ],
+                spacing=4.0,
+                align=@style.CrossAlign::Start,
+              ),
+              weight=1.0,
+            ),
+            @views.row(
               [
-                wd_text(chat.title, 16.5, 600, ui_text()),
-                @views.row(
-                  [
-                    wd_status_dot(
-                      match selected_bot_color(model, chat) {
-                        Some(color) => color
-                        None => ui_dim()
-                      },
-                      7.0,
-                    ),
-                    @views.padding_edges(
-                      wd_text(chat_status(model, chat), 11.5, 400, ui_muted()),
-                      left=6.0,
-                    ),
-                  ],
-                  spacing=0.0,
-                  align=@style.CrossAlign::Center,
+                wd_icon_button("phone", Msg::CallVoice, false, 32.0),
+                wd_icon_button("video", Msg::CallVideo, false, 32.0),
+                wd_icon_button(
+                  "more-horizontal",
+                  Msg::ToggleDetail,
+                  false,
+                  32.0,
                 ),
               ],
-              spacing=4.0,
-              align=@style.CrossAlign::Start,
+              spacing=2.0,
+              align=@style.CrossAlign::Center,
             ),
-            weight=1.0,
-          ),
-          @views.row(
-            [
-              if bot_id != "" {
-                wd_icon_button("user", Msg::OpenBotProfile(bot_id), false, 32.0)
-              } else {
-                wd_icon_button("users", Msg::ToggleDetail, false, 32.0)
-              },
-              wd_icon_button("panel-right", Msg::ToggleDetail, false, 32.0),
-              wd_icon_button("more-horizontal", Msg::ToggleDetail, false, 32.0),
-            ],
-            spacing=2.0,
-            align=@style.CrossAlign::Center,
-          ),
-        ],
-        spacing=8.0,
-        align=@style.CrossAlign::Center,
-      ).frame(width=ui_conversation_width.val - 36.0),
+          ],
+          spacing=8.0,
+          align=@style.CrossAlign::Center,
+        ),
+      ),
       top=0.0,
       right=14.0,
       bottom=0.0,
@@ -488,8 +517,9 @@ fn message_bubble(message : Message, outgoing : Bool) -> @moui.View[Msg] {
 ///|
 fn plain_bubble(message : Message, outgoing : Bool) -> @moui.View[Msg] {
   let text_color = if outgoing { ui_bubble_out_text() } else { ui_text() }
-  let estimated_width = (message.text.char_length().to_double() * 14.0 +
-    26.0).min(ui_bubble_max_width())
+  let estimated_width = (message.text.char_length().to_double() * 14.0 + 26.0).min(
+    ui_bubble_max_width(),
+  )
   @views.container(
     @views.padding_xy(
       @views.text(
@@ -504,7 +534,7 @@ fn plain_bubble(message : Message, outgoing : Bool) -> @moui.View[Msg] {
       vertical=10.0,
     ),
     background=if outgoing { ui_bubble_out() } else { ui_bubble_in() },
-    corner_radius=6.0,
+    corner_radius=10.0,
     padding=0.0,
   )
 }
@@ -555,7 +585,7 @@ fn file_card(message : Message, outgoing : Bool) -> @moui.View[Msg] {
       left=10.0,
     ),
     background=bg,
-    corner_radius=6.0,
+    corner_radius=10.0,
     padding=0.0,
   )
 }
@@ -589,7 +619,7 @@ fn task_message_card(message : Message, outgoing : Bool) -> @moui.View[Msg] {
       left=12.0,
     ),
     background=bg,
-    corner_radius=6.0,
+    corner_radius=10.0,
     padding=0.0,
   )
 }
@@ -609,22 +639,38 @@ fn system_bubble(message : Message) -> @moui.View[Msg] {
 
 ///|
 fn composer(model : Model) -> @moui.View[Msg] {
+  let input_width = (ui_conversation_width.val - 56.0).max(0.0)
+  let editor_width = (input_width - 22.0).max(0.0)
   @views.container(
     @views.padding_edges(
       @views.column(
         [
           @views.container(
             @views.padding_edges(
-              @views.text_area(
-                model.draft,
-                on_input=fn(value) { Msg::DraftChanged(value) },
-                placeholder="输入消息…",
-                lines=3,
-                variant=@style.TextFieldVariant::Plain,
-                theme=composer_theme(),
-                width=ui_conversation_width.val - 56.0,
-                line_height=21.0,
-                on_submit=Some(Msg::Send),
+              wd_fill_width(
+                input_width,
+                @views.row(
+                  [
+                    @views.text_area(
+                      model.draft,
+                      on_input=fn(value) { Msg::DraftChanged(value) },
+                      placeholder="输入消息…",
+                      lines=3,
+                      variant=@style.TextFieldVariant::Plain,
+                      theme=composer_theme(),
+                      width=editor_width,
+                      line_height=21.0,
+                      on_submit=Some(Msg::Send),
+                    ),
+                    @views.padding_edges(
+                      wd_icon("maximize", 14.0, ui_dim()),
+                      top=2.0,
+                      left=8.0,
+                    ),
+                  ],
+                  spacing=0.0,
+                  align=@style.CrossAlign::Start,
+                ),
               ),
               top=10.0,
               right=12.0,
@@ -638,22 +684,31 @@ fn composer(model : Model) -> @moui.View[Msg] {
             border=Some(edge(ui_line(), 1.0)),
             padding=0.0,
           ),
-          @views.row(
-            [
-              wd_smile_icon(18.0, ui_muted()),
-              wd_icon("folder", 18.0, ui_muted()),
-              wd_icon("image", 18.0, ui_muted()),
-              wd_icon("camera", 18.0, ui_muted()),
-              wd_icon("star", 18.0, ui_muted()),
-              @views.spacer(weight=1.0),
-              wd_send_button(model.draft.trim() != ""),
-            ],
-            spacing=18.0,
-            align=@style.CrossAlign::Center,
-          ).frame(width=ui_conversation_width.val - 32.0, height=32.0),
+          @views.container(
+            wd_fill_width(
+              input_width,
+              @views.row(
+                [
+                  wd_smile_icon(18.0, ui_muted()),
+                  wd_icon("folder", 18.0, ui_muted()),
+                  wd_icon("image", 18.0, ui_muted()),
+                  wd_mic_icon(18.0, ui_muted()),
+                  wd_icon("camera", 18.0, ui_muted()),
+                  wd_icon("clock", 18.0, ui_muted()),
+                  wd_icon("star", 18.0, ui_muted()),
+                  @views.spacer(weight=1.0),
+                  wd_send_button(model.draft.trim() != ""),
+                ],
+                spacing=16.0,
+                align=@style.CrossAlign::Center,
+              ),
+            ),
+            height=32.0,
+            padding=0.0,
+          ),
         ],
         spacing=8.0,
-        align=@style.CrossAlign::Center,
+        align=@style.CrossAlign::Start,
       ),
       top=12.0,
       right=16.0,
@@ -681,6 +736,6 @@ fn empty_conversation(model : Model) -> @moui.View[Msg] {
     ),
     width=ui_conversation_width.val,
     height=ui_window_height.val,
-    background=ui_main_bg(),
+    background=ui_chat_bg(),
   )
 }

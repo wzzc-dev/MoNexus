@@ -11,7 +11,7 @@ test "widget harness renders the shell and navigates pages" {
   assert_true(harness.has_text("发送"))
   assert_false(harness.has_text("共同项目"))
   // Open the right-side chat detail panel.
-  harness.tap_at(x=1216.0, y=32.0)
+  harness.tap_at(x=1250.0, y=32.0)
   assert_true(harness.has_text("共同项目"))
   // The rail is icon-only by design; tap the Contacts slot directly.
   harness.tap_at(x=38.0, y=164.0)

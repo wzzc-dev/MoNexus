@@ -162,6 +162,7 @@ pub(all) struct MachineRow {
 ///|
 #derive(Eq)
 pub(all) enum DiscoverTab {
+  Overview
   Tasks
   Inbox
   Machines
@@ -170,6 +171,7 @@ pub(all) enum DiscoverTab {
 ///|
 pub fn DiscoverTab::label(self : DiscoverTab) -> String {
   match self {
+    Overview => "工作台"
     Tasks => "任务"
     Inbox => "收件箱"
     Machines => "机器"
@@ -215,12 +217,16 @@ fn apply_scene(model : Model, scene : String) -> Model {
   let dark = scene.has_prefix("dark-")
   let tab = if dark {
     match scene {
+      "dark-discover" => Overview
+      "dark-tasks" => Tasks
       "dark-inbox" => Inbox
       "dark-machines" => Machines
       _ => model.discover_tab
     }
   } else {
     match scene {
+      "discover" => Overview
+      "tasks" => Tasks
       "inbox" => Inbox
       "machines" => Machines
       _ => model.discover_tab

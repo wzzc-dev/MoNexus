@@ -29,6 +29,7 @@ priv struct Palette {
   list_selected : @core.Color
   selection : @core.Color
   main_bg : @core.Color
+  chat_bg : @core.Color
   header_bg : @core.Color
   surface : @core.Color
   surface_alt : @core.Color
@@ -57,21 +58,22 @@ fn palette_for(mode : ThemeMode) -> Palette {
       let text = rgb8(24, 24, 24)
       {
         frame: rgb8(242, 242, 242),
-        rail: rgb8(227, 228, 230),
-        rail_hover: rgb8(216, 217, 219),
+        rail: rgb8(235, 236, 238),
+        rail_hover: rgb8(224, 225, 228),
         rail_icon: rgb8(104, 106, 110),
         rail_icon_active: rgb8(7, 193, 96),
         list_bg: rgb8(242, 242, 242),
-        list_header: rgb8(242, 242, 242),
+        list_header: rgb8(247, 247, 247),
         list_hover: rgb8(232, 232, 232),
         list_selected: rgb8(226, 226, 226),
-        selection: rgb8(15, 174, 107),
+        selection: rgb8(7, 193, 96),
         main_bg: rgb8(247, 247, 247),
+        chat_bg: rgb8(255, 255, 255),
         header_bg: rgb8(247, 247, 247),
         surface: rgb8(255, 255, 255),
         surface_alt: rgb8(250, 250, 250),
         detail_bg: rgb8(242, 242, 242),
-        bubble_in: rgb8(255, 255, 255),
+        bubble_in: rgb8(242, 242, 244),
         bubble_out: rgb8(149, 236, 105),
         bubble_out_text: rgb8(18, 24, 14),
         text,
@@ -83,7 +85,7 @@ fn palette_for(mode : ThemeMode) -> Palette {
         danger: rgb8(250, 81, 81),
         warning: rgb8(250, 157, 59),
         success: rgb8(7, 193, 96),
-        search_bg: rgb8(229, 229, 231),
+        search_bg: rgb8(255, 255, 255),
         chip_bg: rgb8(235, 235, 237),
         is_dark: false,
       }
@@ -92,7 +94,7 @@ fn palette_for(mode : ThemeMode) -> Palette {
       let text = rgb8(232, 232, 232)
       {
         frame: rgb8(26, 26, 28),
-        rail: rgb8(30, 30, 32),
+        rail: rgb8(27, 27, 29),
         rail_hover: rgb8(42, 42, 44),
         rail_icon: rgb8(145, 145, 148),
         rail_icon_active: rgb8(25, 199, 119),
@@ -100,8 +102,9 @@ fn palette_for(mode : ThemeMode) -> Palette {
         list_header: rgb8(36, 36, 38),
         list_hover: rgb8(46, 46, 48),
         list_selected: rgb8(58, 58, 60),
-        selection: rgb8(21, 158, 104),
+        selection: rgb8(25, 199, 119),
         main_bg: rgb8(25, 25, 27),
+        chat_bg: rgb8(25, 25, 27),
         header_bg: rgb8(29, 29, 31),
         surface: rgb8(43, 43, 45),
         surface_alt: rgb8(49, 49, 51),
@@ -118,7 +121,7 @@ fn palette_for(mode : ThemeMode) -> Palette {
         danger: rgb8(255, 104, 104),
         warning: rgb8(255, 176, 84),
         success: rgb8(25, 199, 119),
-        search_bg: rgb8(51, 51, 54),
+        search_bg: rgb8(43, 43, 45),
         chip_bg: rgb8(56, 56, 59),
         is_dark: true,
       }
@@ -215,6 +218,11 @@ fn ui_main_bg() -> @core.Color {
 }
 
 ///|
+fn ui_chat_bg() -> @core.Color {
+  palette_state.val.chat_bg
+}
+
+///|
 fn ui_header_bg() -> @core.Color {
   palette_state.val.header_bg
 }
@@ -297,6 +305,23 @@ fn ui_search_bg() -> @core.Color {
 ///|
 fn ui_chip_bg() -> @core.Color {
   palette_state.val.chip_bg
+}
+
+///|
+/// WeChat 4.x lifts cards with a very soft neutral shadow; dark mode keeps the
+/// surface flat and relies on its lighter fill instead.
+fn ui_card_shadow() -> @core.ShadowStyle {
+  @core.ShadowStyle::new(
+    color=@core.Color::rgba(
+      r=0.0,
+      g=0.0,
+      b=0.0,
+      a=if palette_state.val.is_dark { 0.0 } else { 0.06 },
+    ),
+    offset=@core.Point::new(x=0.0, y=1.0),
+    blur_radius=4.0,
+    spread=0.0,
+  )
 }
 
 ///|

@@ -44,13 +44,16 @@ fn chat_detail_panel_for(model : Model, chat : Chat) -> @moui.View[Msg] {
 fn chat_detail_header() -> @moui.View[Msg] {
   @views.container(
     @views.padding_edges(
-      @views.row(
-        [
-          @views.expanded(wd_text("聊天信息", 14.0, 600, ui_text())),
-          wd_icon_button("x", Msg::CloseDetail, false, 28.0),
-        ],
-        spacing=6.0,
-        align=@style.CrossAlign::Center,
+      wd_fill_width(
+        (ui_detail_width - 22.0).max(0.0),
+        @views.row(
+          [
+            @views.expanded(wd_text("聊天信息", 14.0, 600, ui_text())),
+            wd_icon_button("x", Msg::CloseDetail, false, 28.0),
+          ],
+          spacing=6.0,
+          align=@style.CrossAlign::Center,
+        ),
       ),
       top=0.0,
       right=8.0,
@@ -68,6 +71,7 @@ fn chat_detail_header() -> @moui.View[Msg] {
 fn chat_detail_body(model : Model, chat : Chat) -> @moui.View[Msg] {
   let blocks : Array[@moui.View[Msg]] = []
   blocks.push(detail_profile_card(model, chat))
+  blocks.push(detail_action_row(model, chat))
   if chat.kind == ChatKind::Direct {
     blocks.push(
       detail_card(
@@ -90,7 +94,6 @@ fn chat_detail_body(model : Model, chat : Chat) -> @moui.View[Msg] {
   blocks.push(
     detail_card("相关任务", task_detail_rows(tasks_for_chat(model, chat))),
   )
-  blocks.push(detail_action_row(model, chat))
   @views.padding_edges(
     @views.column(blocks, spacing=8.0, align=@style.CrossAlign::Start),
     top=12.0,
@@ -139,9 +142,9 @@ fn detail_profile_card(model : Model, chat : Chat) -> @moui.View[Msg] {
     ),
     width=ui_detail_width - 24.0,
     background=ui_surface(),
-    corner_radius=6.0,
+    corner_radius=10.0,
     padding=0.0,
-  )
+  ).shadow(ui_card_shadow())
 }
 
 ///|
@@ -169,19 +172,22 @@ fn detail_card(
     )
   }
   @views.container(
-    @views.column(
-      [
-        card_heading(title),
-        @views.column(content, spacing=0.0, align=@style.CrossAlign::Start),
-      ],
-      spacing=0.0,
-      align=@style.CrossAlign::Start,
+    wd_fill_width(
+      width,
+      @views.column(
+        [
+          card_heading(title),
+          @views.column(content, spacing=0.0, align=@style.CrossAlign::Stretch),
+        ],
+        spacing=0.0,
+        align=@style.CrossAlign::Stretch,
+      ),
     ),
     width~,
     background=ui_surface(),
-    corner_radius=6.0,
+    corner_radius=10.0,
     padding=0.0,
-  )
+  ).shadow(ui_card_shadow())
 }
 
 ///|

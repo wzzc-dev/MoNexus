@@ -16,6 +16,28 @@ fn wd_text(
 }
 
 ///|
+/// Anchor a subtree to the leading edge of its parent. MoUI's flex rows and
+/// columns measure their natural content width first; a fixed-width container
+/// then centres that content. The zero-height guide below makes the wrapper
+/// report the full width, so the column stretches its child and the child's
+/// own row/column layout can re-wrap against the real available width.
+fn wd_fill_width(width : Double, child : @moui.View[Msg]) -> @moui.View[Msg] {
+  @views.column(
+    [
+      child,
+      @views.container(
+        @views.spacer(weight=0.0),
+        width~,
+        height=0.0,
+        padding=0.0,
+      ),
+    ],
+    spacing=0.0,
+    align=@style.CrossAlign::Stretch,
+  )
+}
+
+///|
 fn wd_text_ellipsis(
   value : String,
   size : Double,
@@ -165,7 +187,7 @@ fn wd_icon(
   size : Double,
   color : @core.Color,
 ) -> @moui.View[Msg] {
-  @views.lucide_icon(name, size~, color~, stroke_width=1.8)
+  @views.lucide_icon(name, size~, color~, stroke_width=2.0)
 }
 
 ///|
@@ -176,8 +198,21 @@ fn wd_smile_icon(size : Double, color : @core.Color) -> @moui.View[Msg] {
     "<svg viewBox=\"0 0 24 24\"><path d=\"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z\"/><path d=\"M8 14s1.5 2 4 2 4-2 4-2\"/><path d=\"M9 9h.01\"/><path d=\"M15 9h.01\"/></svg>",
     size~,
     color~,
-    stroke_width=1.8,
+    stroke_width=2.0,
     label="表情",
+  )
+}
+
+///|
+/// WeChat's composer carries a voice-input entry; the vendored Lucide subset
+/// has no microphone, so carry a matching 24pt stroke path here.
+fn wd_mic_icon(size : Double, color : @core.Color) -> @moui.View[Msg] {
+  @views.icon_svg(
+    "<svg viewBox=\"0 0 24 24\"><path d=\"M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z\"/><path d=\"M19 10v2a7 7 0 0 1-14 0v-2\"/><path d=\"M12 19v3\"/></svg>",
+    size~,
+    color~,
+    stroke_width=2.0,
+    label="语音输入",
   )
 }
 
@@ -226,13 +261,13 @@ fn wd_send_button(enabled : Bool) -> @moui.View[Msg] {
       @views.text("发送", wrap=false)
       .font(ui_font(12.5, 500))
       .foreground(ui_on_accent()),
-      width=66.0,
-      height=30.0,
+      width=58.0,
+      height=32.0,
     ),
-    width=66.0,
-    height=30.0,
+    width=58.0,
+    height=32.0,
     background=bg,
-    corner_radius=6.0,
+    corner_radius=4.0,
     padding=0.0,
   )
   .on_tap(Msg::Send)
@@ -293,7 +328,9 @@ fn wd_state_chip(state : String) -> @moui.View[Msg] {
 ///|
 fn wd_section(label : String) -> @moui.View[Msg] {
   @views.padding_edges(
-    wd_text(label, 11.0, 500, ui_dim()),
+    @views.text(label, align=@core.TextAlign::TextStart, wrap=false)
+    .font(ui_font(11.0, 500))
+    .foreground(ui_dim()),
     top=10.0,
     bottom=6.0,
     left=12.0,
@@ -322,8 +359,8 @@ fn wd_search_field(
           variant=@style.TextFieldVariant::Plain,
           theme=app_theme(),
           style=search_field_style(),
-        width=width - 34.0,
-        height=26.0,
+          width=width - 34.0,
+          height=28.0,
         ),
       ],
       spacing=4.0,
@@ -334,9 +371,10 @@ fn wd_search_field(
     left=10.0,
     right=4.0,
   )
-  .frame(width~, height=36.0)
+  .frame(width~, height=38.0)
   .background(ui_search_bg())
-  .corner_radius(6.0)
+  .corner_radius(8.0)
+  .border(edge(ui_line(), 1.0))
 }
 
 ///|

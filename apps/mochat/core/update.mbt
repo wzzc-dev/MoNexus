@@ -11,6 +11,8 @@ pub(all) enum Msg {
   Send
   ToggleDetail
   CloseDetail
+  CallVoice
+  CallVideo
   ToggleTheme
   SetTheme(ThemeMode)
   HoverRow(String, Bool)
@@ -70,7 +72,8 @@ pub fn update(model : Model, msg : Msg) -> Model {
       }
     }
     SelectBot(id) => { ..model, selected_bot: id, toast: "", }
-    OpenBotProfile(id) => { ..model, selected_bot: id, page: Contacts, toast: "", }
+    OpenBotProfile(id) =>
+      { ..model, selected_bot: id, page: Contacts, toast: "", }
     OpenChatWithBot(bot_id) =>
       match bot_chat(model, bot_id) {
         Some(chat) =>
@@ -149,6 +152,8 @@ pub fn update(model : Model, msg : Msg) -> Model {
     }
     ToggleDetail => { ..model, detail_open: !model.detail_open, }
     CloseDetail => { ..model, detail_open: false, }
+    CallVoice => { ..model, toast: "语音通话尚未接入", }
+    CallVideo => { ..model, toast: "视频通话尚未接入", }
     ToggleTheme =>
       { ..model, theme: if model.theme == Light { Dark } else { Light }, }
     SetTheme(mode) => { ..model, theme: mode, }

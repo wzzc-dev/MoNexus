@@ -90,16 +90,26 @@ fn contact_list(model : Model, bots : Array[Bot]) -> @moui.View[Msg] {
       [
         @views.container(
           @views.padding_edges(
-            wd_search_field(
-              model.contact_search,
-              "搜索联系人",
-              fn(value) { Msg::ContactSearchChanged(value) },
-              "contact-search",
-              276.0,
+            wd_fill_width(
+              (ui_list_width - 24.0).max(0.0),
+              @views.row(
+                [
+                  wd_search_field(
+                    model.contact_search,
+                    "搜索联系人",
+                    fn(value) { Msg::ContactSearchChanged(value) },
+                    "contact-search",
+                    252.0,
+                  ),
+                  @views.spacer(weight=1.0),
+                ],
+                spacing=0.0,
+                align=@style.CrossAlign::Center,
+              ),
             ),
-            top=14.0,
+            top=13.0,
             right=10.0,
-            bottom=14.0,
+            bottom=13.0,
             left=14.0,
           ),
           width=ui_list_width,
@@ -111,9 +121,7 @@ fn contact_list(model : Model, bots : Array[Bot]) -> @moui.View[Msg] {
         @views.scroll_view(
           @views.column(rows, spacing=0.0, align=@style.CrossAlign::Start),
           width=ui_list_width,
-          height=(ui_window_height.val - ui_list_header_height - 1.0).max(
-            200.0,
-          ),
+          height=(ui_window_height.val - ui_list_header_height - 1.0).max(200.0),
           shows_indicator=false,
         ),
       ],
@@ -136,26 +144,29 @@ fn contact_function_row(
 ) -> @moui.View[Msg] {
   @views.container(
     @views.padding_edges(
-      @views.row(
-        [
-          wd_tinted_tile(icon, color, 34.0, 7.0),
-          @views.padding_edges(
+      wd_fill_width(
+        (ui_list_width - 30.0).max(0.0),
+        @views.row(
+          [
+            wd_tinted_tile(icon, color, 34.0, 7.0),
             @views.expanded(
-              @views.column(
-                [
-                  wd_text(label, 13.5, 500, ui_text()),
-                  wd_text_ellipsis(subtitle, 10.5, 400, ui_dim()),
-                ],
-                spacing=3.0,
-                align=@style.CrossAlign::Start,
+              @views.padding_edges(
+                @views.column(
+                  [
+                    wd_text(label, 13.5, 500, ui_text()),
+                    wd_text_ellipsis(subtitle, 10.5, 400, ui_dim()),
+                  ],
+                  spacing=3.0,
+                  align=@style.CrossAlign::Start,
+                ),
+                left=10.0,
               ),
             ),
-            left=10.0,
-          ),
-          wd_icon("chevron-right", 14.0, ui_dim()),
-        ],
-        spacing=0.0,
-        align=@style.CrossAlign::Center,
+            wd_icon("chevron-right", 14.0, ui_dim()),
+          ],
+          spacing=0.0,
+          align=@style.CrossAlign::Center,
+        ),
       ),
       top=8.0,
       right=14.0,
@@ -183,52 +194,67 @@ fn contact_row(model : Model, bot : Bot) -> @moui.View[Msg] {
   }
   @views.container(
     @views.padding_edges(
-      @views.row(
-        [
-          wd_avatar(bot.name, bot.avatar_tone, 38.0),
-          @views.padding_edges(
+      wd_fill_width(
+        (ui_list_width - 30.0).max(0.0),
+        @views.row(
+          [
+            wd_avatar(bot.name, bot.avatar_tone, 38.0),
             @views.expanded(
-              @views.column(
-                [
-                  wd_text_ellipsis(
-                    bot.name,
-                    13.5,
-                    600,
-                    if selected { ui_selection_text() } else { ui_text() },
-                  ),
-                  wd_text_ellipsis(
-                    bot.role,
-                    10.5,
-                    400,
-                    if selected { ui_selection_muted() } else { ui_muted() },
-                  ),
-                ],
-                spacing=3.0,
-                align=@style.CrossAlign::Start,
+              @views.padding_edges(
+                @views.column(
+                  [
+                    wd_text_ellipsis(
+                      bot.name,
+                      13.5,
+                      600,
+                      if selected {
+                        ui_selection_text()
+                      } else {
+                        ui_text()
+                      },
+                    ),
+                    wd_text_ellipsis(
+                      bot.role,
+                      10.5,
+                      400,
+                      if selected {
+                        ui_selection_muted()
+                      } else {
+                        ui_muted()
+                      },
+                    ),
+                  ],
+                  spacing=3.0,
+                  align=@style.CrossAlign::Start,
+                ),
+                left=10.0,
               ),
               weight=1.0,
             ),
-            left=10.0,
-          ),
-          @views.row(
-            [
-              wd_status_dot(state_color(bot.state), 7.0),
-              @views.padding_edges(
-                wd_text(
-                  state_label(bot.state),
-                  9.5,
-                  400,
-                  if selected { ui_selection_dim() } else { ui_dim() },
+            @views.row(
+              [
+                wd_status_dot(state_color(bot.state), 7.0),
+                @views.padding_edges(
+                  wd_text(
+                    state_label(bot.state),
+                    9.5,
+                    400,
+                    if selected {
+                      ui_selection_dim()
+                    } else {
+                      ui_dim()
+                    },
+                  ),
+                  left=5.0,
                 ),
-                left=5.0,
-              ),
-            ],
-            spacing=0.0,
-            align=@style.CrossAlign::Center,
-          ),
-        ],
-        spacing=0.0,
-        align=@style.CrossAlign::Center,
+              ],
+              spacing=0.0,
+              align=@style.CrossAlign::Center,
+            ),
+          ],
+          spacing=0.0,
+          align=@style.CrossAlign::Center,
+        ),
       ),
       top=9.0,
       right=14.0,
@@ -248,7 +274,8 @@ fn contact_row(model : Model, bot : Bot) -> @moui.View[Msg] {
 
 ///|
 fn contact_profile(model : Model, bot : Bot) -> @moui.View[Msg] {
-  let width = work_width()
+  let pane_width = work_width()
+  let width = (pane_width - 56.0).max(360.0)
   let cards : Array[@moui.View[Msg]] = []
   cards.push(contact_hero(model, bot, width))
   cards.push(contact_project_card(model, bot, width))
@@ -275,7 +302,7 @@ fn contact_profile(model : Model, bot : Bot) -> @moui.View[Msg] {
       bottom=24.0,
       left=28.0,
     ),
-    width~,
+    width=pane_width,
     height=ui_window_height.val,
     shows_indicator=false,
   )
@@ -288,39 +315,42 @@ fn contact_hero(model : Model, bot : Bot, width : Double) -> @moui.View[Msg] {
     @views.padding_edges(
       @views.column(
         [
-          @views.row(
-            [
-              wd_avatar(bot.name, bot.avatar_tone, 68.0),
-              @views.padding_edges(
-                @views.column(
-                  [
-                    wd_text(bot.name, 21.0, 600, ui_text()),
-                    wd_mono(bot.handle, 11.0, ui_dim()),
-                    @views.padding_edges(
-                      @views.row(
-                        [
-                          wd_state_chip(bot.state),
-                          @views.padding_edges(
-                            wd_chip(bot.role, ui_muted(), ui_chip_bg()),
-                            left=6.0,
-                          ),
-                        ],
-                        spacing=0.0,
-                        align=@style.CrossAlign::Center,
+          wd_fill_width(
+            width,
+            @views.row(
+              [
+                wd_avatar(bot.name, bot.avatar_tone, 68.0),
+                @views.padding_edges(
+                  @views.column(
+                    [
+                      wd_text(bot.name, 21.0, 600, ui_text()),
+                      wd_mono(bot.handle, 11.0, ui_dim()),
+                      @views.padding_edges(
+                        @views.row(
+                          [
+                            wd_state_chip(bot.state),
+                            @views.padding_edges(
+                              wd_chip(bot.role, ui_muted(), ui_chip_bg()),
+                              left=6.0,
+                            ),
+                          ],
+                          spacing=0.0,
+                          align=@style.CrossAlign::Center,
+                        ),
+                        top=7.0,
                       ),
-                      top=7.0,
-                    ),
-                  ],
-                  spacing=5.0,
-                  align=@style.CrossAlign::Start,
+                    ],
+                    spacing=5.0,
+                    align=@style.CrossAlign::Start,
+                  ),
+                  left=16.0,
                 ),
-                left=16.0,
-              ),
-              @views.spacer(weight=1.0),
-              wd_primary_button("发消息", Msg::OpenChatWithBot(bot.id)),
-            ],
-            spacing=12.0,
-            align=@style.CrossAlign::Center,
+                @views.spacer(weight=1.0),
+                wd_primary_button("发消息", Msg::OpenChatWithBot(bot.id)),
+              ],
+              spacing=12.0,
+              align=@style.CrossAlign::Center,
+            ),
           ),
           hline(width),
           @views.padding_edges(
@@ -357,9 +387,9 @@ fn contact_hero(model : Model, bot : Bot, width : Double) -> @moui.View[Msg] {
     ),
     width~,
     background=ui_surface(),
-    corner_radius=8.0,
+    corner_radius=10.0,
     padding=0.0,
-  )
+  ).shadow(ui_card_shadow())
 }
 
 ///|
@@ -381,7 +411,7 @@ fn contact_project_card(
       @views.column(
         project_detail_rows(model, projects),
         spacing=0.0,
-        align=@style.CrossAlign::Start,
+        align=@style.CrossAlign::Stretch,
       ),
       spacer_row(),
     ],
@@ -397,7 +427,7 @@ fn contact_agent_card(bot : Bot, width : Double) -> @moui.View[Msg] {
       @views.column(
         agent_detail_rows(bot.agents),
         spacing=0.0,
-        align=@style.CrossAlign::Start,
+        align=@style.CrossAlign::Stretch,
       ),
       spacer_row(),
     ],

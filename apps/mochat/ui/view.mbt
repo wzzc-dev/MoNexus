@@ -45,7 +45,7 @@ fn rail(model : Model) -> @moui.View[Msg] {
             rail_nav(model, Page::Discover, inbox_unread_total(model)),
             @views.spacer(min_length=rail_bottom_gap(), weight=0.0),
             rail_utility("more-horizontal", Msg::SelectPage(Page::Discover)),
-            rail_utility("settings", Msg::SelectPage(Page::Me)),
+            rail_nav(model, Page::Me, 0),
           ],
           spacing=6.0,
           align=@style.CrossAlign::Center,
@@ -70,7 +70,7 @@ fn rail(model : Model) -> @moui.View[Msg] {
 /// A weighted spacer collapses inside a single-child container, so compute
 /// the free space from the fixed rail content instead.
 fn rail_bottom_gap() -> Double {
-  let fixed = 22.0 + 40.0 + 18.0 + 44.0 * 4.0 + 40.0 * 2.0 + 6.0 * 8.0
+  let fixed = 22.0 + 40.0 + 18.0 + 44.0 * 5.0 + 40.0 + 6.0 * 8.0
   (ui_window_height.val - 16.0 - fixed).max(24.0)
 }
 

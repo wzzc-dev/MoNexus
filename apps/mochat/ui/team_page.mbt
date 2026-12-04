@@ -20,8 +20,12 @@ fn team_page(model : Model) -> @moui.View[Msg] {
     Some(chat) => conversation_panel(model, chat)
     None => empty_conversation(model)
   }
+  let active_id = match active {
+    Some(chat) => chat.id
+    None => ""
+  }
   let columns : Array[@moui.View[Msg]] = [
-    chat_list(model, chats),
+    chat_list(model, chats, active_id),
     vline(ui_window_height.val),
     conversation,
   ]

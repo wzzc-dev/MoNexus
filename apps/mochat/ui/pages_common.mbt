@@ -24,24 +24,28 @@ fn work_header(
   subtitle : String,
   trailing : @moui.View[Msg],
 ) -> @moui.View[Msg] {
+  let inner_width = (work_width() - 44.0).max(0.0)
   @views.container(
     @views.padding_edges(
-      @views.row(
-        [
-          @views.expanded(
-            @views.column(
-              [
-                wd_text(title, 16.0, 600, ui_text()),
-                wd_text(subtitle, 10.5, 400, ui_dim()),
-              ],
-              spacing=3.0,
-              align=@style.CrossAlign::Start,
+      wd_fill_width(
+        inner_width,
+        @views.row(
+          [
+            @views.expanded(
+              @views.column(
+                [
+                  wd_text(title, 16.0, 600, ui_text()),
+                  wd_text(subtitle, 10.5, 400, ui_dim()),
+                ],
+                spacing=3.0,
+                align=@style.CrossAlign::Start,
+              ),
             ),
-          ),
-          trailing,
-        ],
-        spacing=12.0,
-        align=@style.CrossAlign::Center,
+            trailing,
+          ],
+          spacing=12.0,
+          align=@style.CrossAlign::Center,
+        ),
       ),
       top=0.0,
       right=20.0,
@@ -62,12 +66,15 @@ fn info_card(
   width : Double,
 ) -> @moui.View[Msg] {
   @views.container(
-    @views.column(children, spacing=0.0, align=@style.CrossAlign::Start),
+    wd_fill_width(
+      width,
+      @views.column(children, spacing=0.0, align=@style.CrossAlign::Stretch),
+    ),
     width~,
     background=ui_surface(),
-    corner_radius=8.0,
+    corner_radius=10.0,
     padding=0.0,
-  )
+  ).shadow(ui_card_shadow())
 }
 
 ///|
