@@ -106,6 +106,19 @@ test "task filter cycles through all active and done" {
 }
 
 ///|
+test "mark all read clears chat and inbox unread state" {
+  let model = demo_model()
+  assert_true(unread_total(model) > 0)
+  assert_eq(inbox_unread_total(model), 2)
+  let read = update(model, MarkAllRead)
+  assert_eq(unread_total(read), 0)
+  assert_eq(inbox_unread_total(read), 0)
+  for item in read.inbox {
+    assert_false(item.unread)
+  }
+}
+
+///|
 test "theme toggles and explicit theme selection" {
   let model = demo_model()
   assert_true(model.theme == Light)

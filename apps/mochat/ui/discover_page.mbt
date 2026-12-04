@@ -214,7 +214,7 @@ fn discover_work(model : Model) -> @moui.View[Msg] {
   let trailing = match model.discover_tab {
     DiscoverTab::Inbox =>
       if inbox_unread_total(model) > 0 {
-        wd_primary_button("全部已读", Msg::MarkAllRead)
+        wd_text_action("全部已读", Msg::MarkAllRead)
       } else {
         @views.spacer(weight=0.0)
       }
@@ -275,7 +275,7 @@ fn discover_work(model : Model) -> @moui.View[Msg] {
     }
     DiscoverTab::Inbox =>
       for item in model.inbox {
-        cards.push(inbox_card(item, card_width))
+        cards.push(inbox_card(model, item, card_width))
       }
     DiscoverTab::Machines =>
       for machine in model.machines {

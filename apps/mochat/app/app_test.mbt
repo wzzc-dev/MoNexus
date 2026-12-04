@@ -52,3 +52,19 @@ test "tasks board filters and sorts through header actions" {
   harness.tap_at(x=1178.0, y=32.0)
   assert_false(harness.has_text("搜索任务"))
 }
+
+///|
+test "inbox mark all read clears the unread header action" {
+  @env.set_env_var("MOCHAT_SCENE", "inbox")
+  let harness = @test_support.WidgetHarness::from_program(
+    program=program(),
+    width=1280.0,
+    height=800.0,
+  )
+  @env.unset_env_var("MOCHAT_SCENE")
+  assert_true(harness.has_text("2 条未读"))
+  assert_true(harness.has_text("全部已读"))
+  harness.tap_text("全部已读")
+  assert_true(harness.has_text("0 条未读"))
+  assert_false(harness.has_text("全部已读"))
+}

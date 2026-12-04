@@ -164,6 +164,18 @@ fn wd_status_dot(color : @core.Color, size : Double) -> @moui.View[Msg] {
 }
 
 ///|
+fn wd_unread_dot(unread : Bool) -> @moui.View[Msg] {
+  @views.container(
+    @views.spacer(),
+    width=ui_unread_dot,
+    height=ui_unread_dot,
+    background=if unread { ui_danger() } else { clear_color() },
+    corner_radius=ui_unread_dot / 2.0,
+    padding=0.0,
+  )
+}
+
+///|
 fn wd_unread_badge(count : Int32) -> @moui.View[Msg] {
   let label = if count > 99 { "99+" } else { count.to_string() }
   @views.container(
@@ -319,6 +331,26 @@ fn wd_primary_button(label : String, msg : Msg) -> @moui.View[Msg] {
   )
   .on_tap(msg)
   .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+}
+
+///|
+fn wd_text_action(label : String, msg : Msg) -> @moui.View[Msg] {
+  @views.container(
+    @views.padding_xy(
+      @views.text(label, wrap=false)
+      .font(ui_font(13.0, 500))
+      .foreground(ui_accent()),
+      horizontal=16.0,
+      vertical=0.0,
+    ),
+    height=ui_header_action,
+    background=clear_color(),
+    corner_radius=4.0,
+    padding=0.0,
+  )
+  .on_tap(msg)
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+  .accessibility_label(label)
 }
 
 ///|
