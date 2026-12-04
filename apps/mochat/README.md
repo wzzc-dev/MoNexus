@@ -2,7 +2,7 @@
 
 MoChat 是 MoNexus 仓库内的一个**实验性 UI 分支**，不是独立产品，也不是独立
 仓库。它用 MoUI 重新描述 MoNexus 的信息架构，视觉语言取自微信桌面版：
-深色窄导航、会话列表、气泡时间线、通讯录与右侧详情栏。
+灰色工具导航、会话列表、气泡时间线、通讯录与可收起的右侧详情栏。
 
 当前只使用演示数据，尚未连接 `monexus-host`。接入 RPC 是实验的下一阶段。
 
@@ -29,16 +29,19 @@ MoChat 是 MoNexus 仓库内的一个**实验性 UI 分支**，不是独立产�
 
 参考窗口 1280×800，边到边布局：
 
-- 左侧深色导航 `64pt`
-- 会话 / 通讯录列表 `288pt`
-- 会话头部 `60pt`
-- 输入区 `172pt`
-- 右侧详情栏 `280pt`
+- 左侧工具导航 `76pt`
+- 会话 / 通讯录列表 `336pt`
+- 会话头部 `64pt`
+- 会话行 `68pt`
+- 输入区 `158pt`
+- 右侧详情栏 `300pt`，窗口宽度不小于 `1180pt` 时才显示，默认收起
 
-浅色主色：`#F5F5F5` 背景、`#F7F7F7` 列表、`#E2E2E2` 选中、`#07C160`
-微信绿、`#95EC69` 发出气泡。深色：`#1E1E1E` 导航、`#222222` 列表、
-`#141414` 主区、`#2C2C2C` 收到气泡、`#3EB575` 发出气泡。没有渐变、
-玻璃拟态或岛屿边距；1px hairline、42px 方圆角头像、5px 气泡圆角。
+浅色：`#E3E4E6` 工具导航、`#F2F2F2` 列表、`#F7F7F7` 主区、
+`#0FAE6B` 整行选中绿、白色收到气泡、`#95EC69` 发出气泡。深色：
+`#1E1E20` 导航、`#242426` 列表、`#19191B` 主区、`#159E68` 选中绿、
+`#313133` 收到气泡、`#3EB575` 发出气泡。没有渐变、玻璃拟态或岛屿边距；
+1px hairline、38–40px 圆角方形头像、6px 气泡圆角。输入工具栏位于
+输入框下方，和微信 4.x 桌面版一致。
 
 ## 构建与测试
 
@@ -59,11 +62,12 @@ LIBRARY_PATH="$PWD/apps/mochat/linux_skia/third_party/vulkan" \
 
 ## 截图
 
-`MOCHAT_SCENE` 选择初始页面与主题：
+`MOCHAT_SCENE` 选择初始页面与主题。完整场景包含浅色与 `dark-*`：
 
 ```sh
 cd apps/mochat
-for scene in chats contacts team tasks inbox machines me; do
+for scene in chats contacts team discover tasks inbox machines me \
+  dark-chats dark-contacts dark-team dark-tasks dark-inbox dark-machines dark-me; do
   MOCHAT_SCENE="$scene" \
     LIBRARY_PATH="$PWD/linux_skia/third_party/vulkan" \
     ~/.moon/bin/moui screenshot --app app \

@@ -434,7 +434,7 @@ pub fn demo_model() -> Model {
     search: "",
     contact_search: "",
     draft: "",
-    detail_open: true,
+    detail_open: false,
     hovered_row: "",
     discover_tab: Tasks,
     toast: "",

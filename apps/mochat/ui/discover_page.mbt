@@ -1,12 +1,12 @@
 ///|
 /// Discover hosts the work surfaces that are not conversations: tasks,
-/// inbox and machines. The 288pt nav selects the active work board.
+/// inbox and machines. The 336pt nav selects the active work board.
 
 ///|
 fn discover_page(model : Model) -> @moui.View[Msg] {
   @views.container(
     @views.row(
-      [discover_nav(model), hline(ui_window_height.val), discover_work(model)],
+      [discover_nav(model), vline(ui_window_height.val), discover_work(model)],
       spacing=0.0,
       align=@style.CrossAlign::Start,
     ),
@@ -24,14 +24,14 @@ fn discover_nav(model : Model) -> @moui.View[Msg] {
       [
         @views.container(
           @views.padding_edges(
-            wd_text("发现", 14.0, 600, ui_text()),
+            wd_text("发现", 14.5, 600, ui_text()),
             top=0.0,
-            right=16.0,
+            right=20.0,
             bottom=0.0,
-            left=16.0,
+            left=20.0,
           ),
           width=ui_list_width,
-          height=56.0,
+          height=ui_list_header_height,
           background=ui_list_header(),
           padding=0.0,
         ),
@@ -44,18 +44,21 @@ fn discover_nav(model : Model) -> @moui.View[Msg] {
                 model,
                 DiscoverTab::Tasks,
                 "list",
+                ui_accent(),
                 model.tasks.length().to_string() + " 项任务",
               ),
               discover_entry(
                 model,
                 DiscoverTab::Inbox,
-                "inbox",
+                "mail",
+                rgb8(76, 141, 246),
                 inbox_unread_total(model).to_string() + " 条未读",
               ),
               discover_entry(
                 model,
                 DiscoverTab::Machines,
-                "monitor",
+                "server",
+                rgb8(154, 120, 230),
                 online_machines(model).to_string() + " 台在线",
               ),
             ],
@@ -63,7 +66,9 @@ fn discover_nav(model : Model) -> @moui.View[Msg] {
             align=@style.CrossAlign::Start,
           ),
           width=ui_list_width,
-          height=(ui_window_height.val - 57.0).max(200.0),
+          height=(ui_window_height.val - ui_list_header_height - 1.0).max(
+            200.0,
+          ),
           shows_indicator=false,
         ),
       ],
@@ -82,13 +87,14 @@ fn discover_entry(
   model : Model,
   tab : DiscoverTab,
   icon : String,
+  color : @core.Color,
   subtitle : String,
 ) -> @moui.View[Msg] {
   let active = model.discover_tab == tab
   let key = "discover-" + tab.label()
   let hovered = model.hovered_row == key && !active
   let background = if active {
-    ui_list_selected()
+    ui_selection()
   } else if hovered {
     ui_list_hover()
   } else {
@@ -99,23 +105,41 @@ fn discover_entry(
       @views.row(
         [
           @views.container(
-            wd_icon(icon, 17.0, if active { ui_accent() } else { ui_muted() }),
-            width=36.0,
-            height=36.0,
+            wd_icon(
+              icon,
+              17.0,
+              if active {
+                ui_selection_text()
+              } else {
+                color
+              },
+            ),
+            width=34.0,
+            height=34.0,
             background=if active {
-              ui_accent().mix(ui_list_bg(), 0.84)
+              @core.Color::white().with_alpha(0.18)
             } else {
-              ui_chip_bg()
+              color.mix(ui_list_bg(), 0.84)
             },
-            corner_radius=6.0,
+            corner_radius=7.0,
             padding=0.0,
           ),
           @views.padding_edges(
             @views.expanded(
               @views.column(
                 [
-                  wd_text(tab.label(), 13.0, 500, ui_text()),
-                  wd_text(subtitle, 10.0, 400, ui_dim()),
+                  wd_text(
+                    tab.label(),
+                    13.5,
+                    600,
+                    if active { ui_selection_text() } else { ui_text() },
+                  ),
+                  wd_text(
+                    subtitle,
+                    10.5,
+                    400,
+                    if active { ui_selection_muted() } else { ui_dim() },
+                  ),
                 ],
                 spacing=3.0,
                 align=@style.CrossAlign::Start,
@@ -124,7 +148,7 @@ fn discover_entry(
             left=10.0,
           ),
           if active {
-            wd_icon("chevron-right", 14.0, ui_dim())
+            wd_icon("chevron-right", 14.0, ui_selection_dim())
           } else {
             @views.spacer()
           },
@@ -132,10 +156,10 @@ fn discover_entry(
         spacing=0.0,
         align=@style.CrossAlign::Center,
       ),
-      top=8.0,
-      right=12.0,
-      bottom=8.0,
-      left=12.0,
+      top=10.0,
+      right=14.0,
+      bottom=10.0,
+      left=16.0,
     ),
     width=ui_list_width,
     height=56.0,
@@ -368,7 +392,7 @@ fn machine_card(machine : MachineRow, width : Double) -> @moui.View[Msg] {
       @views.row(
         [
           @views.container(
-            wd_icon("monitor", 17.0, ui_muted()),
+            wd_icon("server", 17.0, ui_muted()),
             width=38.0,
             height=38.0,
             background=ui_chip_bg(),

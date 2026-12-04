@@ -22,7 +22,7 @@ fn team_page(model : Model) -> @moui.View[Msg] {
   }
   let columns : Array[@moui.View[Msg]] = [
     chat_list(model, chats),
-    hline(ui_window_height.val),
+    vline(ui_window_height.val),
     conversation,
   ]
   let show_detail = match active {
@@ -30,7 +30,7 @@ fn team_page(model : Model) -> @moui.View[Msg] {
     None => false
   }
   if show_detail {
-    columns.push(hline(ui_window_height.val))
+    columns.push(vline(ui_window_height.val))
     match active {
       Some(chat) => columns.push(chat_detail_panel_for(model, chat))
       None => ()

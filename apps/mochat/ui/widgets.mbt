@@ -5,7 +5,12 @@ fn wd_text(
   weight : Int32,
   color : @core.Color,
 ) -> @moui.View[Msg] {
-  @views.text(value, align=@core.TextAlign::TextStart, wrap=false)
+  @views.text(
+    value,
+    align=@core.TextAlign::TextStart,
+    wrap=false,
+    ellipsis=true,
+  )
   .font(ui_font(size, weight))
   .foreground(color)
 }
@@ -141,15 +146,15 @@ fn wd_unread_badge(count : Int32) -> @moui.View[Msg] {
   let label = if count > 99 { "99+" } else { count.to_string() }
   @views.container(
     @views.padding_xy(
-      @views.text(label, height=16.0, align=@core.TextAlign::TextCenter)
-      .font(ui_font(9.5, 600))
+      @views.text(label, height=18.0, align=@core.TextAlign::TextCenter)
+      .font(ui_font(10.0, 600))
       .foreground(@core.Color::white()),
-      horizontal=5.0,
+      horizontal=5.5,
       vertical=0.0,
     ),
-    height=16.0,
+    height=18.0,
     background=ui_danger(),
-    corner_radius=8.0,
+    corner_radius=9.0,
     padding=0.0,
   )
 }
@@ -160,7 +165,37 @@ fn wd_icon(
   size : Double,
   color : @core.Color,
 ) -> @moui.View[Msg] {
-  @views.lucide_icon(name, size~, color~, stroke_width=1.7)
+  @views.lucide_icon(name, size~, color~, stroke_width=1.8)
+}
+
+///|
+/// The emoji entry is a WeChat toolbar staple; Lucide has no smiley in the
+/// vendored subset, so draw the same 24pt vocabulary as a small SVG path.
+fn wd_smile_icon(size : Double, color : @core.Color) -> @moui.View[Msg] {
+  @views.icon_svg(
+    "<svg viewBox=\"0 0 24 24\"><path d=\"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z\"/><path d=\"M8 14s1.5 2 4 2 4-2 4-2\"/><path d=\"M9 9h.01\"/><path d=\"M15 9h.01\"/></svg>",
+    size~,
+    color~,
+    stroke_width=1.8,
+    label="表情",
+  )
+}
+
+///|
+fn wd_tinted_tile(
+  icon : String,
+  color : @core.Color,
+  size : Double,
+  radius : Double,
+) -> @moui.View[Msg] {
+  @views.container(
+    wd_icon(icon, size * 0.46, color),
+    width=size,
+    height=size,
+    background=color.mix(ui_list_bg(), 0.84),
+    corner_radius=radius,
+    padding=0.0,
+  )
 }
 
 ///|
@@ -187,23 +222,17 @@ fn wd_icon_button(
 fn wd_send_button(enabled : Bool) -> @moui.View[Msg] {
   let bg = if enabled { ui_accent() } else { ui_line() }
   @views.container(
-    @views.padding_xy(
-      @views.row(
-        [
-          wd_icon("send", 13.0, ui_on_accent()),
-          @views.text("发送", wrap=false)
-          .font(ui_font(12.5, 500))
-          .foreground(ui_on_accent()),
-        ],
-        spacing=5.0,
-        align=@style.CrossAlign::Center,
-      ),
-      horizontal=14.0,
-      vertical=0.0,
+    @views.center(
+      @views.text("发送", wrap=false)
+      .font(ui_font(12.5, 500))
+      .foreground(ui_on_accent()),
+      width=66.0,
+      height=30.0,
     ),
+    width=66.0,
     height=30.0,
     background=bg,
-    corner_radius=5.0,
+    corner_radius=6.0,
     padding=0.0,
   )
   .on_tap(Msg::Send)
@@ -293,8 +322,8 @@ fn wd_search_field(
           variant=@style.TextFieldVariant::Plain,
           theme=app_theme(),
           style=search_field_style(),
-          width=width - 34.0,
-          height=28.0,
+        width=width - 34.0,
+        height=26.0,
         ),
       ],
       spacing=4.0,
@@ -302,12 +331,12 @@ fn wd_search_field(
     ),
     top=5.0,
     bottom=5.0,
-    left=9.0,
+    left=10.0,
     right=4.0,
   )
-  .frame(width~, height=38.0)
+  .frame(width~, height=36.0)
   .background(ui_search_bg())
-  .corner_radius(4.0)
+  .corner_radius(6.0)
 }
 
 ///|
@@ -315,13 +344,13 @@ fn search_field_style() -> @views.TextFieldStyle {
   let normal = @views.new_control_state_style(
     foreground=ui_text(),
     background=@core.Brush::solid(ui_search_bg()),
-    radius=3.0,
+    radius=4.0,
   )
   let focused = @views.new_control_state_style(
     foreground=ui_text(),
     background=@core.Brush::solid(ui_search_bg()),
     border=edge(ui_accent(), 1.0),
-    radius=3.0,
+    radius=4.0,
   )
   @views.TextFieldStyle::new(
     normal~,
@@ -367,11 +396,11 @@ fn wd_tail(color : @core.Color, pointing_left : Bool) -> @moui.View[Msg] {
 ///|
 fn wd_time_chip(label : String) -> @moui.View[Msg] {
   @views.row(
-    [wd_text(label, 10.5, 400, ui_dim())],
+    [wd_text(label, 11.0, 400, ui_dim())],
     spacing=0.0,
     justify=@style.MainAlign::Center,
   )
-  .frame(width=ui_conversation_width.val, height=24.0)
+  .frame(width=ui_conversation_width.val, height=26.0)
   .align(alignment=@core.Alignment::center())
 }
 

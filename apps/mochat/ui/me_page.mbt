@@ -6,7 +6,7 @@
 fn me_page(model : Model) -> @moui.View[Msg] {
   @views.container(
     @views.row(
-      [me_nav(model), hline(ui_window_height.val), me_work(model)],
+      [me_nav(model), vline(ui_window_height.val), me_work(model)],
       spacing=0.0,
       align=@style.CrossAlign::Start,
     ),
@@ -24,14 +24,14 @@ fn me_nav(model : Model) -> @moui.View[Msg] {
       [
         @views.container(
           @views.padding_edges(
-            wd_text("我", 14.0, 600, ui_text()),
+            wd_text("我", 14.5, 600, ui_text()),
             top=0.0,
-            right=16.0,
+            right=20.0,
             bottom=0.0,
-            left=16.0,
+            left=20.0,
           ),
           width=ui_list_width,
-          height=56.0,
+          height=ui_list_header_height,
           background=ui_list_header(),
           padding=0.0,
         ),
@@ -46,7 +46,7 @@ fn me_nav(model : Model) -> @moui.View[Msg] {
                     @views.padding_edges(
                       @views.column(
                         [
-                          wd_text("王自成", 14.0, 600, ui_text()),
+                          wd_text("王自成", 14.5, 600, ui_text()),
                           @views.padding_edges(
                             wd_text("Owner · 本机", 10.0, 400, ui_dim()),
                             top=4.0,
@@ -62,10 +62,10 @@ fn me_nav(model : Model) -> @moui.View[Msg] {
                   spacing=0.0,
                   align=@style.CrossAlign::Center,
                 ),
-                top=16.0,
-                right=16.0,
-                bottom=16.0,
-                left=16.0,
+                top=18.0,
+                right=20.0,
+                bottom=18.0,
+                left=20.0,
               ),
               hline(ui_list_width),
               wd_section("设置"),
@@ -77,7 +77,9 @@ fn me_nav(model : Model) -> @moui.View[Msg] {
             align=@style.CrossAlign::Start,
           ),
           width=ui_list_width,
-          height=(ui_window_height.val - 57.0).max(200.0),
+          height=(ui_window_height.val - ui_list_header_height - 1.0).max(
+            200.0,
+          ),
           shows_indicator=false,
         ),
       ],

@@ -70,8 +70,7 @@ pub fn update(model : Model, msg : Msg) -> Model {
       }
     }
     SelectBot(id) => { ..model, selected_bot: id, toast: "", }
-    OpenBotProfile(id) =>
-      { ..model, selected_bot: id, page: Contacts, toast: "", }
+    OpenBotProfile(id) => { ..model, selected_bot: id, page: Contacts, toast: "", }
     OpenChatWithBot(bot_id) =>
       match bot_chat(model, bot_id) {
         Some(chat) =>

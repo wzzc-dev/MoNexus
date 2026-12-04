@@ -1,6 +1,6 @@
 ///|
 /// Contacts is WeChat's address book: Agents and the shared Team entry in a
-/// 288pt list, with the selected agent's profile on the work surface.
+/// 336pt list, with the selected agent's profile on the work surface.
 
 ///|
 fn contacts_page(model : Model) -> @moui.View[Msg] {
@@ -16,7 +16,7 @@ fn contacts_page(model : Model) -> @moui.View[Msg] {
   }
   @views.container(
     @views.row(
-      [contact_list(model, bots), hline(ui_window_height.val), profile],
+      [contact_list(model, bots), vline(ui_window_height.val), profile],
       spacing=0.0,
       align=@style.CrossAlign::Start,
     ),
@@ -43,7 +43,36 @@ fn empty_pane(message : String) -> @moui.View[Msg] {
 ///|
 fn contact_list(model : Model, bots : Array[Bot]) -> @moui.View[Msg] {
   let rows : Array[@moui.View[Msg]] = []
-  rows.push(wd_section("Agents"))
+  rows.push(
+    contact_function_row(
+      "user",
+      ui_accent(),
+      "新的朋友",
+      "邀请 Agent 加入工作区",
+    ),
+  )
+  rows.push(
+    contact_function_row(
+      "message-circle",
+      ui_accent(),
+      "群聊",
+      "Team Lite 交付组",
+    )
+    .on_tap(Msg::SelectPage(Page::Team))
+    .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer)),
+  )
+  rows.push(
+    contact_function_row(
+      "server",
+      rgb8(76, 141, 246),
+      "机器",
+      online_machines(model).to_string() +
+      " 台在线 · " +
+      model.machines.length().to_string() +
+      " 台已登记",
+    ),
+  )
+  rows.push(wd_section("联系人"))
   for bot in bots {
     rows.push(contact_row(model, bot))
   }
@@ -56,8 +85,6 @@ fn contact_list(model : Model, bots : Array[Bot]) -> @moui.View[Msg] {
       ),
     )
   }
-  rows.push(wd_section("协作组"))
-  rows.push(team_entry_row(model))
   @views.container(
     @views.column(
       [
@@ -70,13 +97,13 @@ fn contact_list(model : Model, bots : Array[Bot]) -> @moui.View[Msg] {
               "contact-search",
               276.0,
             ),
-            top=9.0,
-            right=6.0,
-            bottom=9.0,
-            left=6.0,
+            top=14.0,
+            right=10.0,
+            bottom=14.0,
+            left=14.0,
           ),
           width=ui_list_width,
-          height=56.0,
+          height=ui_list_header_height,
           background=ui_list_header(),
           padding=0.0,
         ),
@@ -84,7 +111,9 @@ fn contact_list(model : Model, bots : Array[Bot]) -> @moui.View[Msg] {
         @views.scroll_view(
           @views.column(rows, spacing=0.0, align=@style.CrossAlign::Start),
           width=ui_list_width,
-          height=(ui_window_height.val - 57.0).max(200.0),
+          height=(ui_window_height.val - ui_list_header_height - 1.0).max(
+            200.0,
+          ),
           shows_indicator=false,
         ),
       ],
@@ -99,12 +128,54 @@ fn contact_list(model : Model, bots : Array[Bot]) -> @moui.View[Msg] {
 }
 
 ///|
+fn contact_function_row(
+  icon : String,
+  color : @core.Color,
+  label : String,
+  subtitle : String,
+) -> @moui.View[Msg] {
+  @views.container(
+    @views.padding_edges(
+      @views.row(
+        [
+          wd_tinted_tile(icon, color, 34.0, 7.0),
+          @views.padding_edges(
+            @views.expanded(
+              @views.column(
+                [
+                  wd_text(label, 13.5, 500, ui_text()),
+                  wd_text_ellipsis(subtitle, 10.5, 400, ui_dim()),
+                ],
+                spacing=3.0,
+                align=@style.CrossAlign::Start,
+              ),
+            ),
+            left=10.0,
+          ),
+          wd_icon("chevron-right", 14.0, ui_dim()),
+        ],
+        spacing=0.0,
+        align=@style.CrossAlign::Center,
+      ),
+      top=8.0,
+      right=14.0,
+      bottom=8.0,
+      left=16.0,
+    ),
+    width=ui_list_width,
+    height=56.0,
+    background=clear_color(),
+    padding=0.0,
+  )
+}
+
+///|
 fn contact_row(model : Model, bot : Bot) -> @moui.View[Msg] {
   let selected = bot.id == model.selected_bot
   let key = "contact-" + bot.id
   let hovered = model.hovered_row == key && !selected
   let background = if selected {
-    ui_list_selected()
+    ui_selection()
   } else if hovered {
     ui_list_hover()
   } else {
@@ -119,8 +190,18 @@ fn contact_row(model : Model, bot : Bot) -> @moui.View[Msg] {
             @views.expanded(
               @views.column(
                 [
-                  wd_text_ellipsis(bot.name, 13.5, 500, ui_text()),
-                  wd_text_ellipsis(bot.role, 10.5, 400, ui_muted()),
+                  wd_text_ellipsis(
+                    bot.name,
+                    13.5,
+                    600,
+                    if selected { ui_selection_text() } else { ui_text() },
+                  ),
+                  wd_text_ellipsis(
+                    bot.role,
+                    10.5,
+                    400,
+                    if selected { ui_selection_muted() } else { ui_muted() },
+                  ),
                 ],
                 spacing=3.0,
                 align=@style.CrossAlign::Start,
@@ -133,7 +214,12 @@ fn contact_row(model : Model, bot : Bot) -> @moui.View[Msg] {
             [
               wd_status_dot(state_color(bot.state), 7.0),
               @views.padding_edges(
-                wd_text(state_label(bot.state), 9.5, 400, ui_dim()),
+                wd_text(
+                  state_label(bot.state),
+                  9.5,
+                  400,
+                  if selected { ui_selection_dim() } else { ui_dim() },
+                ),
                 left=5.0,
               ),
             ],
@@ -144,10 +230,10 @@ fn contact_row(model : Model, bot : Bot) -> @moui.View[Msg] {
         spacing=0.0,
         align=@style.CrossAlign::Center,
       ),
-      top=8.0,
-      right=12.0,
-      bottom=8.0,
-      left=14.0,
+      top=9.0,
+      right=14.0,
+      bottom=9.0,
+      left=16.0,
     ),
     width=ui_list_width,
     height=58.0,
@@ -158,59 +244,6 @@ fn contact_row(model : Model, bot : Bot) -> @moui.View[Msg] {
   .on_hover(fn(value) { Msg::HoverRow(key, value) })
   .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
   .accessibility_label(bot.name)
-}
-
-///|
-fn team_entry_row(model : Model) -> @moui.View[Msg] {
-  let groups = visible_chats({ ..model, page: Page::Team, })
-  @views.container(
-    @views.padding_edges(
-      @views.row(
-        [
-          @views.container(
-            wd_icon("users", 16.0, ui_accent()),
-            width=38.0,
-            height=38.0,
-            background=ui_accent().mix(ui_list_bg(), 0.84),
-            corner_radius=6.0,
-            padding=0.0,
-          ),
-          @views.padding_edges(
-            @views.expanded(
-              @views.column(
-                [
-                  wd_text("Team Lite 交付组", 12.5, 500, ui_text()),
-                  wd_text(
-                    groups.length().to_string() + " 个协作组",
-                    10.0,
-                    400,
-                    ui_dim(),
-                  ),
-                ],
-                spacing=3.0,
-                align=@style.CrossAlign::Start,
-              ),
-            ),
-            left=10.0,
-          ),
-          wd_icon("chevron-right", 14.0, ui_dim()),
-        ],
-        spacing=0.0,
-        align=@style.CrossAlign::Center,
-      ),
-      top=8.0,
-      right=12.0,
-      bottom=8.0,
-      left=14.0,
-    ),
-    width=ui_list_width,
-    height=56.0,
-    background=clear_color(),
-    padding=0.0,
-  )
-  .on_tap(Msg::SelectPage(Page::Team))
-  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
-  .accessibility_label("Team Lite 交付组")
 }
 
 ///|

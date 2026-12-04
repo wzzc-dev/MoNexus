@@ -1,10 +1,10 @@
 ///|
-/// MoChat visual system: a WeChat-inspired shell for MoNexus.
+/// MoChat visual system: a WeChat 4.x shell for MoNexus.
 ///
-/// The structure follows WeChat desktop: a dark 64pt navigation rail, a
-/// 288pt conversation/contact list, and a light work surface. Accent green is
-/// reserved for presence, selection and the send action. Every colour used by
-/// a view comes from the resolved `Palette`; no view names a hex value.
+/// The structure follows WeChat desktop: a light grey 76pt utility rail, a
+/// 336pt conversation/contact column, and a flexible work surface. Selection
+/// is a full green row, as in recent WeChat 4.x builds. Every colour used by a
+/// view comes from the resolved `Palette`; no view names a hex value.
 
 ///|
 fn rgb8(r : Int32, g : Int32, b : Int32) -> @core.Color {
@@ -21,13 +21,13 @@ priv struct Palette {
   frame : @core.Color
   rail : @core.Color
   rail_hover : @core.Color
-  rail_active : @core.Color
   rail_icon : @core.Color
   rail_icon_active : @core.Color
   list_bg : @core.Color
   list_header : @core.Color
   list_hover : @core.Color
   list_selected : @core.Color
+  selection : @core.Color
   main_bg : @core.Color
   header_bg : @core.Color
   surface : @core.Color
@@ -47,7 +47,6 @@ priv struct Palette {
   success : @core.Color
   search_bg : @core.Color
   chip_bg : @core.Color
-  system_bg : @core.Color
   is_dark : Bool
 }
 
@@ -55,74 +54,72 @@ priv struct Palette {
 fn palette_for(mode : ThemeMode) -> Palette {
   match mode {
     ThemeMode::Light => {
-      let text = rgb8(22, 22, 22)
+      let text = rgb8(24, 24, 24)
       {
-        frame: rgb8(245, 245, 245),
-        rail: rgb8(43, 43, 43),
-        rail_hover: rgb8(54, 54, 54),
-        rail_active: rgb8(58, 58, 58),
-        rail_icon: rgb8(154, 154, 154),
-        rail_icon_active: rgb8(255, 255, 255),
-        list_bg: rgb8(247, 247, 247),
-        list_header: rgb8(247, 247, 247),
-        list_hover: rgb8(236, 236, 236),
+        frame: rgb8(242, 242, 242),
+        rail: rgb8(227, 228, 230),
+        rail_hover: rgb8(216, 217, 219),
+        rail_icon: rgb8(104, 106, 110),
+        rail_icon_active: rgb8(7, 193, 96),
+        list_bg: rgb8(242, 242, 242),
+        list_header: rgb8(242, 242, 242),
+        list_hover: rgb8(232, 232, 232),
         list_selected: rgb8(226, 226, 226),
-        main_bg: rgb8(245, 245, 245),
-        header_bg: rgb8(245, 245, 245),
+        selection: rgb8(15, 174, 107),
+        main_bg: rgb8(247, 247, 247),
+        header_bg: rgb8(247, 247, 247),
         surface: rgb8(255, 255, 255),
         surface_alt: rgb8(250, 250, 250),
         detail_bg: rgb8(242, 242, 242),
         bubble_in: rgb8(255, 255, 255),
         bubble_out: rgb8(149, 236, 105),
-        bubble_out_text: rgb8(12, 18, 10),
+        bubble_out_text: rgb8(18, 24, 14),
         text,
-        muted: rgb8(107, 107, 107),
-        dim: rgb8(156, 156, 156),
-        line: rgb8(226, 226, 226),
+        muted: rgb8(104, 104, 106),
+        dim: rgb8(154, 154, 156),
+        line: rgb8(227, 227, 229),
         accent: rgb8(7, 193, 96),
         on_accent: rgb8(255, 255, 255),
         danger: rgb8(250, 81, 81),
         warning: rgb8(250, 157, 59),
         success: rgb8(7, 193, 96),
-        search_bg: rgb8(231, 231, 231),
-        chip_bg: rgb8(228, 228, 228),
-        system_bg: rgb8(218, 218, 218),
+        search_bg: rgb8(229, 229, 231),
+        chip_bg: rgb8(235, 235, 237),
         is_dark: false,
       }
     }
     ThemeMode::Dark => {
       let text = rgb8(232, 232, 232)
       {
-        frame: rgb8(17, 17, 17),
-        rail: rgb8(30, 30, 30),
-        rail_hover: rgb8(42, 42, 42),
-        rail_active: rgb8(50, 50, 50),
-        rail_icon: rgb8(140, 140, 140),
-        rail_icon_active: rgb8(255, 255, 255),
-        list_bg: rgb8(34, 34, 34),
-        list_header: rgb8(34, 34, 34),
-        list_hover: rgb8(45, 45, 45),
-        list_selected: rgb8(54, 54, 54),
-        main_bg: rgb8(20, 20, 20),
-        header_bg: rgb8(26, 26, 26),
-        surface: rgb8(38, 38, 38),
-        surface_alt: rgb8(44, 44, 44),
-        detail_bg: rgb8(30, 30, 30),
-        bubble_in: rgb8(44, 44, 44),
+        frame: rgb8(26, 26, 28),
+        rail: rgb8(30, 30, 32),
+        rail_hover: rgb8(42, 42, 44),
+        rail_icon: rgb8(145, 145, 148),
+        rail_icon_active: rgb8(25, 199, 119),
+        list_bg: rgb8(36, 36, 38),
+        list_header: rgb8(36, 36, 38),
+        list_hover: rgb8(46, 46, 48),
+        list_selected: rgb8(58, 58, 60),
+        selection: rgb8(21, 158, 104),
+        main_bg: rgb8(25, 25, 27),
+        header_bg: rgb8(29, 29, 31),
+        surface: rgb8(43, 43, 45),
+        surface_alt: rgb8(49, 49, 51),
+        detail_bg: rgb8(33, 33, 35),
+        bubble_in: rgb8(49, 49, 51),
         bubble_out: rgb8(62, 181, 117),
-        bubble_out_text: rgb8(10, 26, 16),
+        bubble_out_text: rgb8(8, 26, 16),
         text,
-        muted: rgb8(160, 160, 160),
-        dim: rgb8(118, 118, 118),
-        line: rgb8(51, 51, 51),
-        accent: rgb8(7, 193, 96),
+        muted: rgb8(164, 164, 168),
+        dim: rgb8(120, 120, 124),
+        line: rgb8(53, 53, 56),
+        accent: rgb8(25, 199, 119),
         on_accent: rgb8(255, 255, 255),
         danger: rgb8(255, 104, 104),
         warning: rgb8(255, 176, 84),
-        success: rgb8(7, 193, 96),
-        search_bg: rgb8(50, 50, 50),
-        chip_bg: rgb8(52, 52, 52),
-        system_bg: rgb8(58, 58, 58),
+        success: rgb8(25, 199, 119),
+        search_bg: rgb8(51, 51, 54),
+        chip_bg: rgb8(56, 56, 59),
         is_dark: true,
       }
     }
@@ -153,11 +150,6 @@ fn ui_rail_hover() -> @core.Color {
 }
 
 ///|
-fn ui_rail_active() -> @core.Color {
-  palette_state.val.rail_active
-}
-
-///|
 fn ui_rail_icon() -> @core.Color {
   palette_state.val.rail_icon
 }
@@ -185,6 +177,36 @@ fn ui_list_hover() -> @core.Color {
 ///|
 fn ui_list_selected() -> @core.Color {
   palette_state.val.list_selected
+}
+
+///|
+fn ui_selection() -> @core.Color {
+  palette_state.val.selection
+}
+
+///|
+fn ui_selection_hover() -> @core.Color {
+  ui_selection().darken(0.06)
+}
+
+///|
+fn ui_selection_soft() -> @core.Color {
+  ui_selection().mix(ui_rail(), 0.86)
+}
+
+///|
+fn ui_selection_text() -> @core.Color {
+  @core.Color::white()
+}
+
+///|
+fn ui_selection_muted() -> @core.Color {
+  @core.Color::white().with_alpha(0.82)
+}
+
+///|
+fn ui_selection_dim() -> @core.Color {
+  @core.Color::white().with_alpha(0.62)
 }
 
 ///|
@@ -275,11 +297,6 @@ fn ui_search_bg() -> @core.Color {
 ///|
 fn ui_chip_bg() -> @core.Color {
   palette_state.val.chip_bg
-}
-
-///|
-fn ui_system_bg() -> @core.Color {
-  palette_state.val.system_bg
 }
 
 ///|

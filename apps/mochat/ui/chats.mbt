@@ -37,17 +37,7 @@ fn vline(height : Double) -> @moui.View[Msg] {
 ///|
 fn chat_list(model : Model, chats : Array[Chat]) -> @moui.View[Msg] {
   let rows : Array[@moui.View[Msg]] = []
-  let mut in_pinned = false
-  let mut in_all = false
   for chat in chats {
-    if chat.pinned && !in_pinned {
-      rows.push(wd_section("置顶"))
-      in_pinned = true
-    }
-    if !chat.pinned && !in_all {
-      rows.push(wd_section("全部消息"))
-      in_all = true
-    }
     rows.push(chat_row(model, chat))
   }
   if chats.is_empty() {
@@ -67,7 +57,9 @@ fn chat_list(model : Model, chats : Array[Chat]) -> @moui.View[Msg] {
         @views.scroll_view(
           @views.column(rows, spacing=0.0, align=@style.CrossAlign::Start),
           width=ui_list_width,
-          height=(ui_window_height.val - 57.0).max(200.0),
+          height=(ui_window_height.val - ui_list_header_height - 1.0).max(
+            200.0,
+          ),
           shows_indicator=false,
         ),
       ],
@@ -92,30 +84,30 @@ fn chat_list_top(model : Model) -> @moui.View[Msg] {
             "搜索",
             fn(value) { Msg::SearchChanged(value) },
             "chat-search",
-            238.0,
+            276.0,
           ),
           @views.container(
-            wd_icon("plus", 16.0, ui_muted()),
+            wd_icon("plus", 18.0, ui_muted()),
             width=32.0,
             height=32.0,
             background=clear_color(),
-            corner_radius=4.0,
+            corner_radius=6.0,
             padding=0.0,
           )
           .on_tap(Msg::SelectPage(Page::Chats))
           .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
           .accessibility_label("新对话"),
         ],
-        spacing=4.0,
+        spacing=6.0,
         align=@style.CrossAlign::Center,
       ),
-      top=9.0,
-      right=9.0,
-      bottom=9.0,
-      left=6.0,
+      top=14.0,
+      right=10.0,
+      bottom=14.0,
+      left=14.0,
     ),
     width=ui_list_width,
-    height=56.0,
+    height=ui_list_header_height,
     background=ui_list_header(),
     padding=0.0,
   )
@@ -127,7 +119,11 @@ fn chat_row(model : Model, chat : Chat) -> @moui.View[Msg] {
   let key = "chat-" + chat.id
   let hovered = model.hovered_row == key && !selected
   let background = if selected {
-    ui_list_selected()
+    if hovered {
+      ui_selection_hover()
+    } else {
+      ui_selection()
+    }
   } else if hovered {
     ui_list_hover()
   } else {
@@ -147,19 +143,34 @@ fn chat_row(model : Model, chat : Chat) -> @moui.View[Msg] {
             @views.expanded(
               @views.column(
                 [
-                  wd_text_ellipsis(chat.title, 14.0, 500, ui_text()),
-                  wd_text_ellipsis(chat.last_message, 11.5, 400, ui_muted()),
+                  wd_text_ellipsis(
+                    chat.title,
+                    14.5,
+                    600,
+                    if selected { ui_selection_text() } else { ui_text() },
+                  ),
+                  wd_text_ellipsis(
+                    chat.last_message,
+                    12.0,
+                    400,
+                    if selected { ui_selection_muted() } else { ui_muted() },
+                  ),
                 ],
-                spacing=4.0,
+                spacing=5.0,
                 align=@style.CrossAlign::Start,
               ),
               weight=1.0,
             ),
-            left=10.0,
+            left=11.0,
           ),
           @views.column(
             [
-              wd_text(chat.last_time, 10.0, 400, ui_dim()),
+              wd_text(
+                chat.last_time,
+                10.5,
+                400,
+                if selected { ui_selection_dim() } else { ui_dim() },
+              ),
               @views.spacer(weight=1.0),
               if chat.unread > 0 {
                 wd_unread_badge(chat.unread)
@@ -174,13 +185,13 @@ fn chat_row(model : Model, chat : Chat) -> @moui.View[Msg] {
         spacing=0.0,
         align=@style.CrossAlign::Center,
       ),
-      top=10.0,
-      right=12.0,
-      bottom=10.0,
-      left=14.0,
+      top=11.0,
+      right=14.0,
+      bottom=11.0,
+      left=16.0,
     ),
     width=ui_list_width,
-    height=66.0,
+    height=ui_row_height,
     background~,
     padding=0.0,
   )
@@ -248,7 +259,7 @@ fn conversation_header(model : Model, chat : Chat) -> @moui.View[Msg] {
           @views.expanded(
             @views.column(
               [
-                wd_text(chat.title, 16.0, 600, ui_text()),
+                wd_text(chat.title, 16.5, 600, ui_text()),
                 @views.row(
                   [
                     wd_status_dot(
@@ -259,7 +270,7 @@ fn conversation_header(model : Model, chat : Chat) -> @moui.View[Msg] {
                       7.0,
                     ),
                     @views.padding_edges(
-                      wd_text(chat_status(model, chat), 11.0, 400, ui_muted()),
+                      wd_text(chat_status(model, chat), 11.5, 400, ui_muted()),
                       left=6.0,
                     ),
                   ],
@@ -280,18 +291,19 @@ fn conversation_header(model : Model, chat : Chat) -> @moui.View[Msg] {
                 wd_icon_button("users", Msg::ToggleDetail, false, 32.0)
               },
               wd_icon_button("panel-right", Msg::ToggleDetail, false, 32.0),
+              wd_icon_button("more-horizontal", Msg::ToggleDetail, false, 32.0),
             ],
-            spacing=4.0,
+            spacing=2.0,
             align=@style.CrossAlign::Center,
           ),
         ],
-        spacing=12.0,
+        spacing=8.0,
         align=@style.CrossAlign::Center,
-      ),
+      ).frame(width=ui_conversation_width.val - 36.0),
       top=0.0,
-      right=16.0,
+      right=14.0,
       bottom=0.0,
-      left=20.0,
+      left=22.0,
     ),
     width=ui_conversation_width.val,
     height=ui_header_height,
@@ -336,10 +348,10 @@ fn transcript(model : Model, chat : Chat) -> @moui.View[Msg] {
   }
   @views.scroll_view(
     @views.padding_edges(
-      @views.column(entries, spacing=2.0, align=@style.CrossAlign::Start),
-      top=8.0,
+      @views.column(entries, spacing=12.0, align=@style.CrossAlign::Start),
+      top=14.0,
       right=0.0,
-      bottom=12.0,
+      bottom=18.0,
       left=0.0,
     ),
     width=ui_conversation_width.val,
@@ -354,7 +366,7 @@ fn transcript(model : Model, chat : Chat) -> @moui.View[Msg] {
 fn chat_scroll_request(model : Model) -> @core.ScrollRequest {
   @core.ScrollRequest::new(
     id=model.scroll_request_id,
-    offset=@core.Point::new(x=0.0, y=100000.0),
+    offset=@core.Point::new(x=0.0, y=0.0),
   )
 }
 
@@ -387,17 +399,17 @@ fn incoming_message(
   }
   let bot = find_bot(model, bot_id)
   let avatar = match bot {
-    Some(record) => wd_avatar(record.name, record.avatar_tone, 36.0)
-    None => wd_avatar(message.sender, 0, 36.0)
+    Some(record) => wd_avatar(record.name, record.avatar_tone, 38.0)
+    None => wd_avatar(message.sender, 0, 38.0)
   }
   let bubble = message_bubble(message, false)
   let block = @views.column(
     [
       if chat.kind == ChatKind::Group {
         @views.padding_edges(
-          wd_text(message.sender, 10.5, 400, ui_dim()),
-          bottom=4.0,
-          left=2.0,
+          wd_text(message.sender, 11.5, 400, ui_dim()),
+          bottom=5.0,
+          left=1.0,
         )
       } else {
         @views.spacer(min_length=0.0, weight=0.0)
@@ -409,15 +421,15 @@ fn incoming_message(
   )
   @views.padding_edges(
     @views.row(
-      [avatar, @views.padding_edges(block, left=8.0)],
+      [avatar, @views.padding_edges(block, left=9.0)],
       spacing=0.0,
       align=@style.CrossAlign::Start,
-    ),
-    top=3.0,
-    right=72.0,
-    bottom=3.0,
-    left=18.0,
-  ).frame(width=ui_conversation_width.val)
+    ).frame(width=ui_conversation_width.val - 104.0),
+    top=0.0,
+    right=84.0,
+    bottom=0.0,
+    left=20.0,
+  )
 }
 
 ///|
@@ -438,17 +450,17 @@ fn outgoing_message(model : Model, message : Message) -> @moui.View[Msg] {
     @views.row(
       [
         @views.spacer(weight=1.0),
-        @views.padding_edges(bubble, right=8.0),
-        wd_avatar("王自成", 4, 36.0),
+        @views.padding_edges(bubble, right=9.0),
+        wd_avatar("王自成", 4, 38.0),
       ],
       spacing=0.0,
       align=@style.CrossAlign::Start,
-    ),
-    top=3.0,
-    right=18.0,
-    bottom=3.0,
-    left=72.0,
-  ).frame(width=ui_conversation_width.val)
+    ).frame(width=ui_conversation_width.val - 104.0),
+    top=0.0,
+    right=20.0,
+    bottom=0.0,
+    left=84.0,
+  )
 }
 
 ///|
@@ -476,21 +488,23 @@ fn message_bubble(message : Message, outgoing : Bool) -> @moui.View[Msg] {
 ///|
 fn plain_bubble(message : Message, outgoing : Bool) -> @moui.View[Msg] {
   let text_color = if outgoing { ui_bubble_out_text() } else { ui_text() }
+  let estimated_width = (message.text.char_length().to_double() * 14.0 +
+    26.0).min(ui_bubble_max_width())
   @views.container(
     @views.padding_xy(
       @views.text(
         message.text,
-        width=ui_bubble_max_width() - 26.0,
+        width=estimated_width - 26.0,
         align=@core.TextAlign::TextStart,
         wrap=true,
       )
       .font(ui_font_lh(14.0, 400, 21.0))
       .foreground(text_color),
-      horizontal=13.0,
-      vertical=9.0,
+      horizontal=12.0,
+      vertical=10.0,
     ),
     background=if outgoing { ui_bubble_out() } else { ui_bubble_in() },
-    corner_radius=5.0,
+    corner_radius=6.0,
     padding=0.0,
   )
 }
@@ -541,7 +555,7 @@ fn file_card(message : Message, outgoing : Bool) -> @moui.View[Msg] {
       left=10.0,
     ),
     background=bg,
-    corner_radius=5.0,
+    corner_radius=6.0,
     padding=0.0,
   )
 }
@@ -575,7 +589,7 @@ fn task_message_card(message : Message, outgoing : Bool) -> @moui.View[Msg] {
       left=12.0,
     ),
     background=bg,
-    corner_radius=5.0,
+    corner_radius=6.0,
     padding=0.0,
   )
 }
@@ -583,18 +597,13 @@ fn task_message_card(message : Message, outgoing : Bool) -> @moui.View[Msg] {
 ///|
 fn system_bubble(message : Message) -> @moui.View[Msg] {
   @views.center(
-    @views.container(
-      @views.padding_xy(
-        wd_text(message.text, 11.0, 400, ui_muted()),
-        horizontal=8.0,
-        vertical=4.0,
-      ),
-      background=ui_system_bg(),
-      corner_radius=3.0,
-      padding=0.0,
+    @views.padding_edges(
+      wd_text(message.text, 11.5, 400, ui_dim()),
+      top=2.0,
+      bottom=2.0,
     ),
     width=ui_conversation_width.val,
-    height=30.0,
+    height=26.0,
   )
 }
 
@@ -604,34 +613,6 @@ fn composer(model : Model) -> @moui.View[Msg] {
     @views.padding_edges(
       @views.column(
         [
-          @views.container(
-            @views.padding_edges(
-              @views.row(
-                [
-                  wd_icon("paperclip", 15.0, ui_muted()),
-                  wd_icon("image", 15.0, ui_muted()),
-                  wd_icon("list", 15.0, ui_muted()),
-                  @views.spacer(weight=1.0),
-                  wd_text(
-                    "Enter 发送 · Shift+Enter 换行",
-                    10.0,
-                    400,
-                    ui_dim(),
-                  ),
-                ],
-                spacing=12.0,
-                align=@style.CrossAlign::Center,
-              ),
-              top=0.0,
-              right=4.0,
-              bottom=0.0,
-              left=4.0,
-            ),
-            width=ui_conversation_width.val - 32.0,
-            height=28.0,
-            background=clear_color(),
-            padding=0.0,
-          ),
           @views.container(
             @views.padding_edges(
               @views.text_area(
@@ -645,43 +626,38 @@ fn composer(model : Model) -> @moui.View[Msg] {
                 line_height=21.0,
                 on_submit=Some(Msg::Send),
               ),
-              top=8.0,
+              top=10.0,
               right=12.0,
-              bottom=8.0,
+              bottom=10.0,
               left=12.0,
             ),
             width=ui_conversation_width.val - 32.0,
-            height=82.0,
+            height=88.0,
             background=ui_surface(),
-            corner_radius=6.0,
+            corner_radius=8.0,
             border=Some(edge(ui_line(), 1.0)),
             padding=0.0,
           ),
           @views.row(
             [
-              wd_text(
-                if model.toast == "" {
-                  "MoNexus 演示数据 · 未连接主机"
-                } else {
-                  model.toast
-                },
-                10.0,
-                400,
-                ui_dim(),
-              ),
+              wd_smile_icon(18.0, ui_muted()),
+              wd_icon("folder", 18.0, ui_muted()),
+              wd_icon("image", 18.0, ui_muted()),
+              wd_icon("camera", 18.0, ui_muted()),
+              wd_icon("star", 18.0, ui_muted()),
               @views.spacer(weight=1.0),
               wd_send_button(model.draft.trim() != ""),
             ],
-            spacing=8.0,
+            spacing=18.0,
             align=@style.CrossAlign::Center,
-          ).frame(width=ui_conversation_width.val - 32.0, height=30.0),
+          ).frame(width=ui_conversation_width.val - 32.0, height=32.0),
         ],
-        spacing=7.0,
+        spacing=8.0,
         align=@style.CrossAlign::Center,
       ),
-      top=10.0,
+      top=12.0,
       right=16.0,
-      bottom=8.0,
+      bottom=10.0,
       left=16.0,
     ),
     width=ui_conversation_width.val,

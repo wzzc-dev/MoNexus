@@ -1,5 +1,5 @@
 ///|
-/// The 280pt chat detail column: profile, shared projects, agents, members,
+/// The 300pt chat detail column: profile, shared projects, agents, members,
 /// plan progress, files, tasks and the profile action.
 
 ///|
@@ -26,7 +26,7 @@ fn chat_detail_panel_for(model : Model, chat : Chat) -> @moui.View[Msg] {
         @views.scroll_view(
           body,
           width=ui_detail_width,
-          height=(ui_window_height.val - 61.0).max(200.0),
+          height=(ui_window_height.val - ui_header_height - 1.0).max(200.0),
           shows_indicator=false,
         ),
       ],
@@ -46,7 +46,7 @@ fn chat_detail_header() -> @moui.View[Msg] {
     @views.padding_edges(
       @views.row(
         [
-          @views.expanded(wd_text("聊天信息", 13.5, 600, ui_text())),
+          @views.expanded(wd_text("聊天信息", 14.0, 600, ui_text())),
           wd_icon_button("x", Msg::CloseDetail, false, 28.0),
         ],
         spacing=6.0,
@@ -103,13 +103,13 @@ fn chat_detail_body(model : Model, chat : Chat) -> @moui.View[Msg] {
 ///|
 fn detail_profile_card(model : Model, chat : Chat) -> @moui.View[Msg] {
   let avatar = if chat.kind == ChatKind::Group {
-    wd_group_avatar(model, chat, 48.0)
+    wd_group_avatar(model, chat, 56.0)
   } else {
-    wd_avatar(chat.title, chat.avatar_tone, 48.0)
+    wd_avatar(chat.title, chat.avatar_tone, 56.0)
   }
   @views.container(
     @views.padding_edges(
-      @views.row(
+      @views.column(
         [
           avatar,
           @views.padding_edges(
@@ -124,19 +124,18 @@ fn detail_profile_card(model : Model, chat : Chat) -> @moui.View[Msg] {
                 ),
               ],
               spacing=4.0,
-              align=@style.CrossAlign::Start,
+              align=@style.CrossAlign::Center,
             ),
-            left=10.0,
+            top=9.0,
           ),
-          @views.spacer(weight=1.0),
         ],
         spacing=0.0,
         align=@style.CrossAlign::Center,
       ),
-      top=12.0,
-      right=12.0,
-      bottom=12.0,
-      left=12.0,
+      top=18.0,
+      right=14.0,
+      bottom=16.0,
+      left=14.0,
     ),
     width=ui_detail_width - 24.0,
     background=ui_surface(),
