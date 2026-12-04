@@ -80,6 +80,12 @@ for scene in chats contacts team discover tasks inbox machines me \
 done
 ```
 
+批次 C 的 15 张证据、修复前后对照和几何锚点见
+`docs/batch-c-evidence.md`。截图尺寸/MD5/浅暗覆盖由
+`python3 scripts/audit_batch_c.py` 检查；零宽文本、水平溢出和右缘锚点
+由 `moon test --target native apps/mochat/app` 中的 `batch_c_test.mbt`
+断言。
+
 支持的场景：`chats`、`contacts`、`team`、`discover`、`tasks`、`inbox`、
 `machines`、`me`、`settings`，以及对应的 `dark-*`。
 
