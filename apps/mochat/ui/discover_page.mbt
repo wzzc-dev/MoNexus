@@ -207,19 +207,19 @@ fn discover_work(model : Model) -> @moui.View[Msg] {
       " 项任务 · " +
       inbox_unread_total(model).to_string() +
       " 条未读"
-    DiscoverTab::Tasks =>
-      model.tasks.length().to_string() +
-      " 项 · " +
-      (model.tasks.length() - tasks_done(model)).to_string() +
-      " 项进行中"
+    DiscoverTab::Tasks => task_subtitle(model)
     DiscoverTab::Inbox => inbox_unread_total(model).to_string() + " 条未读"
     DiscoverTab::Machines => online_machines(model).to_string() + " 台在线"
   }
-  let trailing = if model.discover_tab == DiscoverTab::Inbox &&
-    inbox_unread_total(model) > 0 {
-    wd_primary_button("全部已读", Msg::MarkAllRead)
-  } else {
-    @views.spacer(weight=0.0)
+  let trailing = match model.discover_tab {
+    DiscoverTab::Inbox =>
+      if inbox_unread_total(model) > 0 {
+        wd_primary_button("全部已读", Msg::MarkAllRead)
+      } else {
+        @views.spacer(weight=0.0)
+      }
+    DiscoverTab::Tasks => task_actions(model)
+    _ => @views.spacer(weight=0.0)
   }
   let card_width = (work_width() - 48.0).max(320.0)
   let cards : Array[@moui.View[Msg]] = []
@@ -265,10 +265,14 @@ fn discover_work(model : Model) -> @moui.View[Msg] {
         ),
       )
     }
-    DiscoverTab::Tasks =>
-      for task in model.tasks {
+    DiscoverTab::Tasks => {
+      if model.task_menu_open {
+        cards.push(task_sort_menu(model, card_width))
+      }
+      for task in visible_tasks(model) {
         cards.push(task_card(task, card_width))
       }
+    }
     DiscoverTab::Inbox =>
       for item in model.inbox {
         cards.push(inbox_card(item, card_width))
@@ -279,16 +283,26 @@ fn discover_work(model : Model) -> @moui.View[Msg] {
       }
   }
   if cards.is_empty() {
+    let empty_label = if model.discover_tab == DiscoverTab::Tasks {
+      "无匹配任务"
+    } else {
+      "暂时没有内容"
+    }
     cards.push(
       @views.padding_edges(
-        wd_text("暂时没有内容", 12.0, 400, ui_dim()),
+        wd_text(empty_label, 12.0, 400, ui_dim()),
         top=24.0,
         left=4.0,
       ),
     )
   }
+  let header = if model.discover_tab == DiscoverTab::Tasks {
+    work_header_with_left(task_header_left(model), trailing)
+  } else {
+    work_header(title, subtitle, trailing)
+  }
   work_surface(
-    work_header(title, subtitle, trailing),
+    header,
     work_scroll_below_header(
       @views.padding_edges(
         @views.column(
@@ -360,6 +374,7 @@ fn overview_card(
     width~,
     background=ui_surface(),
     corner_radius=ui_card_radius,
+    border=Some(edge(ui_line(), 1.0)),
     padding=0.0,
   )
   .shadow(ui_card_shadow())

@@ -98,6 +98,7 @@ fn contact_list(model : Model, bots : Array[Bot]) -> @moui.View[Msg] {
                     model.contact_search,
                     "搜索联系人",
                     fn(value) { Msg::ContactSearchChanged(value) },
+                    Msg::ClearSearch,
                     "contact-search",
                     252.0,
                   ),

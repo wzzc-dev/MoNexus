@@ -17,6 +17,8 @@ using @model {
   type Page,
   type Project,
   type TaskRow,
+  type TaskFilter,
+  type TaskSort,
   type ThemeMode,
   chat_bot,
   chat_status,
@@ -29,5 +31,6 @@ using @model {
   state_label,
   team_unread_total,
   unread_total,
+  visible_tasks,
   visible_chats,
 }

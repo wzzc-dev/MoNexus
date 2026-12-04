@@ -179,6 +179,38 @@ pub fn DiscoverTab::label(self : DiscoverTab) -> String {
 }
 
 ///|
+#derive(Eq)
+pub(all) enum TaskFilter {
+  All
+  Active
+  Done
+}
+
+///|
+pub fn TaskFilter::label(self : TaskFilter) -> String {
+  match self {
+    All => "全部任务"
+    Active => "进行中"
+    Done => "已完成"
+  }
+}
+
+///|
+#derive(Eq)
+pub(all) enum TaskSort {
+  Due
+  Priority
+}
+
+///|
+pub fn TaskSort::label(self : TaskSort) -> String {
+  match self {
+    Due => "按截止时间"
+    Priority => "按优先级"
+  }
+}
+
+///|
 pub(all) struct Model {
   page : Page
   theme : ThemeMode
@@ -186,6 +218,11 @@ pub(all) struct Model {
   bots : Array[Bot]
   projects : Array[Project]
   tasks : Array[TaskRow]
+  task_search : String
+  task_filter : TaskFilter
+  task_sort : TaskSort
+  task_search_open : Bool
+  task_menu_open : Bool
   inbox : Array[InboxRow]
   machines : Array[MachineRow]
   selected_chat : String
@@ -328,6 +365,73 @@ pub fn visible_chats(model : Model) -> Array[Chat] {
     }
   }
   chats
+}
+
+///|
+fn task_matches(task : TaskRow, query : String) -> Bool {
+  let q = query.trim().to_lower()
+  if q == "" {
+    return true
+  }
+  task.title.to_lower().contains(q) ||
+  task.id.to_lower().contains(q) ||
+  task.owner.to_lower().contains(q)
+}
+
+///|
+fn task_due_rank(due : String) -> Int32 {
+  match due {
+    "今天" => 0
+    "明天" => 1
+    "周五" => 2
+    _ => 3
+  }
+}
+
+///|
+fn task_priority_rank(priority : String) -> Int32 {
+  match priority {
+    "high" => 0
+    "medium" => 1
+    _ => 2
+  }
+}
+
+///|
+pub fn visible_tasks(model : Model) -> Array[TaskRow] {
+  let tasks : Array[TaskRow] = []
+  for task in model.tasks {
+    let state_matches = match model.task_filter {
+      All => true
+      Active => task.state != "done"
+      Done => task.state == "done"
+    }
+    if state_matches && task_matches(task, model.task_search) {
+      tasks.push(task)
+    }
+  }
+  match model.task_sort {
+    Due =>
+      tasks.sort_by(fn(left : TaskRow, right : TaskRow) -> Int32 {
+        let by_due = task_due_rank(left.due) - task_due_rank(right.due)
+        if by_due != 0 {
+          by_due
+        } else {
+          task_priority_rank(left.priority) - task_priority_rank(right.priority)
+        }
+      })
+    Priority =>
+      tasks.sort_by(fn(left : TaskRow, right : TaskRow) -> Int32 {
+        let by_priority = task_priority_rank(left.priority) -
+          task_priority_rank(right.priority)
+        if by_priority != 0 {
+          by_priority
+        } else {
+          task_due_rank(left.due) - task_due_rank(right.due)
+        }
+      })
+  }
+  tasks
 }
 
 ///|

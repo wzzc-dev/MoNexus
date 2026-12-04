@@ -364,6 +364,7 @@ fn wd_search_field(
   value : String,
   placeholder : String,
   on_input : (String) -> Msg,
+  on_cancel : Msg,
   key : String,
   width : Double,
 ) -> @moui.View[Msg] {
@@ -374,7 +375,7 @@ fn wd_search_field(
         @views.text_field(
           value,
           on_input~,
-          on_cancel=Msg::ClearSearch,
+          on_cancel~,
           key~,
           placeholder~,
           variant=@style.TextFieldVariant::Plain,

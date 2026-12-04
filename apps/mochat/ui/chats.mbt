@@ -87,6 +87,7 @@ fn chat_list_top(model : Model) -> @moui.View[Msg] {
               model.search,
               "搜索",
               fn(value) { Msg::SearchChanged(value) },
+              Msg::ClearSearch,
               "chat-search",
               252.0,
             ),

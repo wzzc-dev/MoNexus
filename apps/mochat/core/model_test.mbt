@@ -69,6 +69,43 @@ test "contact search is case-insensitive" {
 }
 
 ///|
+test "task filter and search operate on the existing task rows" {
+  let done = { ..demo_model(), task_filter: Done, }
+  let done_tasks = visible_tasks(done)
+  assert_eq(done_tasks.length(), 1)
+  assert_eq(done_tasks[0].id, "T-132")
+  let active = { ..demo_model(), task_filter: Active, }
+  assert_eq(visible_tasks(active).length(), 4)
+  let searched = { ..demo_model(), task_search: "代码", }
+  let matches = visible_tasks(searched)
+  assert_eq(matches.length(), 1)
+  assert_eq(matches[0].id, "T-121")
+  let no_match = { ..demo_model(), task_search: "nobody", }
+  assert_eq(visible_tasks(no_match).length(), 0)
+}
+
+///|
+test "task sorting orders by due date or priority" {
+  let by_due = visible_tasks(demo_model())
+  assert_eq(by_due[0].due, "今天")
+  assert_eq(by_due[by_due.length() - 1].due, "周五")
+  let by_priority = { ..demo_model(), task_sort: Priority, }
+  let tasks = visible_tasks(by_priority)
+  assert_eq(tasks[0].priority, "high")
+  assert_eq(tasks[tasks.length() - 1].priority, "low")
+}
+
+///|
+test "task filter cycles through all active and done" {
+  let model = demo_model()
+  let active = update(model, CycleTaskFilter)
+  assert_true(active.task_filter == Active)
+  let done = update(active, CycleTaskFilter)
+  assert_true(done.task_filter == Done)
+  assert_true(update(done, CycleTaskFilter).task_filter == All)
+}
+
+///|
 test "theme toggles and explicit theme selection" {
   let model = demo_model()
   assert_true(model.theme == Light)

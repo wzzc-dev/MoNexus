@@ -8,25 +8,31 @@ fn work_header(
   subtitle : String,
   trailing : @moui.View[Msg],
 ) -> @moui.View[Msg] {
+  work_header_with_left(
+    @views.column(
+      [
+        wd_text(title, 16.0, 600, ui_text()),
+        wd_text(subtitle, 10.5, 400, ui_dim()),
+      ],
+      spacing=3.0,
+      align=@style.CrossAlign::Start,
+    ),
+    trailing,
+  )
+}
+
+///|
+fn work_header_with_left(
+  left : @moui.View[Msg],
+  trailing : @moui.View[Msg],
+) -> @moui.View[Msg] {
   let inner_width = (work_width() - 44.0).max(0.0)
   @views.container(
     @views.padding_edges(
       wd_fill_width(
         inner_width,
         @views.row(
-          [
-            @views.expanded(
-              @views.column(
-                [
-                  wd_text(title, 16.0, 600, ui_text()),
-                  wd_text(subtitle, 10.5, 400, ui_dim()),
-                ],
-                spacing=3.0,
-                align=@style.CrossAlign::Start,
-              ),
-            ),
-            trailing,
-          ],
+          [@views.expanded(left), trailing],
           spacing=12.0,
           align=@style.CrossAlign::Center,
         ),

@@ -17,6 +17,12 @@ pub(all) enum Msg {
   SetTheme(ThemeMode)
   HoverRow(String, Bool)
   SelectDiscover(DiscoverTab)
+  TaskSearchChanged(String)
+  ToggleTaskSearch
+  ClearTaskSearch
+  CycleTaskFilter
+  ToggleTaskMenu
+  SetTaskSort(TaskSort)
   ClearSearch
   MarkAllRead
   ChatScrolled(Double)
@@ -46,6 +52,9 @@ pub fn update(model : Model, msg : Msg) -> Model {
         page,
         selected_chat: next_selected,
         search: "",
+        task_search: "",
+        task_search_open: false,
+        task_menu_open: false,
         detail_open: if page == Chats {
           model.detail_open
         } else {
@@ -165,7 +174,33 @@ pub fn update(model : Model, msg : Msg) -> Model {
       } else {
         model
       }
-    SelectDiscover(tab) => { ..model, discover_tab: tab, }
+    SelectDiscover(tab) =>
+      {
+        ..model,
+        discover_tab: tab,
+        task_search: "",
+        task_search_open: false,
+        task_menu_open: false,
+      }
+    TaskSearchChanged(value) =>
+      { ..model, task_search: value, task_menu_open: false, }
+    ToggleTaskSearch =>
+      if model.task_search_open {
+        { ..model, task_search_open: false, task_search: "", }
+      } else {
+        { ..model, task_search_open: true, task_menu_open: false, }
+      }
+    ClearTaskSearch => { ..model, task_search: "", }
+    CycleTaskFilter => {
+      let next = match model.task_filter {
+        All => Active
+        Active => Done
+        Done => All
+      }
+      { ..model, task_filter: next, task_menu_open: false, }
+    }
+    ToggleTaskMenu => { ..model, task_menu_open: !model.task_menu_open, }
+    SetTaskSort(sort) => { ..model, task_sort: sort, task_menu_open: false, }
     ClearSearch => { ..model, search: "", contact_search: "", }
     MarkAllRead => {
       let chats : Array[Chat] = []

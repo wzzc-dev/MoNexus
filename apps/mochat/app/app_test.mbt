@@ -21,3 +21,34 @@ test "widget harness renders the shell and navigates pages" {
   assert_true(harness.has_text("计划进度"))
   assert_true(harness.has_text("计划已更新 · 3/5 完成"))
 }
+
+///|
+test "tasks board filters and sorts through header actions" {
+  @env.set_env_var("MOCHAT_SCENE", "tasks")
+  let harness = @test_support.WidgetHarness::from_program(
+    program=program(),
+    width=1280.0,
+    height=800.0,
+  )
+  @env.unset_env_var("MOCHAT_SCENE")
+  assert_true(harness.has_text("任务"))
+  assert_true(harness.has_text("5 项 · 4 项进行中"))
+  assert_true(harness.has_text("T-121"))
+  // Filter cycles All -> Active -> Done from the 28pt header action.
+  harness.tap_at(x=1212.0, y=32.0)
+  assert_true(harness.has_text("4 项 · 进行中"))
+  harness.tap_at(x=1212.0, y=32.0)
+  assert_true(harness.has_text("1 项 · 已完成"))
+  assert_true(harness.has_text("T-132"))
+  assert_false(harness.has_text("T-121"))
+  // The more action opens the sort menu; picking priority reorders rows.
+  harness.tap_at(x=1246.0, y=32.0)
+  assert_true(harness.has_text("按优先级"))
+  harness.tap_text("按优先级")
+  assert_false(harness.has_text("按优先级"))
+  // The search action swaps the title block for an inline field.
+  harness.tap_at(x=1178.0, y=32.0)
+  assert_true(harness.has_text("搜索任务"))
+  harness.tap_at(x=1178.0, y=32.0)
+  assert_false(harness.has_text("搜索任务"))
+}
